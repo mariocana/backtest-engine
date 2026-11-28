@@ -74,3 +74,6 @@ htmlcov/
 ### Motore
 # strategie: fuori dalla history di backtest-engine
 strategie/
+
+# cache del motore
+.cache/

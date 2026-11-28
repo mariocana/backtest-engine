@@ -1,11 +1,11 @@
-"""python3 -m unittest backtest_engine.test_misura -v
+"""python3 -m unittest discover -s backtest-engine -p test_misura.py -v
 
 La calibrazione ha bisogno dei dati (datalake/data/multicharts/NQ_1min.csv): senza, si salta.
 """
 import os, unittest
 
-from . import dati
-from .misura import misura, misura_strategia
+import dati
+from misura import misura, misura_strategia
 
 
 class Definizione(unittest.TestCase):

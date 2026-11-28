@@ -17,9 +17,9 @@ In sola lettura da `datalake/` di questo repository, variabile `DATALAKE_DATA`, 
 `trading-lab/datalake/data`. File `multicharts/<SIMBOLO>_1min.csv`: export di
 MC da TradeStation, ora di Chicago, sessione 17-16 senza pause. Le barre da 5/15 minuti si
 costruiscono da quelle a 1 minuto, che restano dentro ogni barra per il Bar Magnifier. Nessun dato
-nel repo: la cache sta in `backtest_engine/.cache/` (ignorata).
+nel repo: la cache sta in `backtest-engine/.cache/` (ignorata).
 
-**Export** con l'indicatore `backtest_engine/ExportBars.txt` (copia di quello di datalake, con le regole in
+**Export** con l'indicatore `backtest-engine/ExportBars.txt` (copia di quello di datalake, con le regole in
 testa): storico `<SIMBOLO>_1min.csv` dal 2016, riesportato a ogni rollover, e recente
 `<SIMBOLO>_recent.csv` dal workspace sempre aperto, con "From date" 2 giorni prima della fine dello
 storico. Il motore li unisce e si ferma se non combaciano (rollover) o se fra i due c'e' un buco.
@@ -54,19 +54,19 @@ Gli scarti di DPB: 3 trade OOS con l'entrata a 0,25-0,50 punti (dati di TradeSta
 report) e un giorno, il 18/07/2024, che nel report MC non c'e' (4 trade in piu' nel motore).
 
 ```bash
-python3 -m backtest_engine.calibra dpb strategies/DriftPullback/reports/DPB_S2_IS_mode0.xlsx --diff
-python3 -m backtest_engine.calibra obo strategies/OvernightBiasORB/reports/OBO_S2_IS_2020-2024.xlsx --diff
-python3 -m backtest_engine.calibra gar strategies/GoldAsianRange/reports/GAR_S4_IS_A_pct1.xlsx --set=MaxRangePct=1 --diff
+python3 backtest-engine/calibra.py dpb multicharts/strategies/DriftPullback/reports/DPB_S2_IS_mode0.xlsx --diff
+python3 backtest-engine/calibra.py obo multicharts/strategies/OvernightBiasORB/reports/OBO_S2_IS_2020-2024.xlsx --diff
+python3 backtest-engine/calibra.py gar multicharts/strategies/GoldAsianRange/reports/GAR_S4_IS_A_pct1.xlsx --set=MaxRangePct=1 --diff
 ```
 
 ## Nella pipeline (`lab.py`)
 
 ```bash
-python3 -m backtest_engine.esegui obo s1  strategies/OvernightBiasORB/SPEC.md     # + report _x10
-python3 -m backtest_engine.esegui obo is  strategies/OvernightBiasORB/SPEC.md
-python3 -m backtest_engine.esegui obo oos strategies/OvernightBiasORB/SPEC.md
-python3 docs/lab.py giudica <SPEC> <fase> <report _motore>               # come per MC
-python3 docs/lab.py replica <SPEC> <fase> <report MC>                    # MC replica il motore
+python3 backtest-engine/esegui.py obo s1  multicharts/strategies/OvernightBiasORB/SPEC.md     # + report _x10
+python3 backtest-engine/esegui.py obo is  multicharts/strategies/OvernightBiasORB/SPEC.md
+python3 backtest-engine/esegui.py obo oos multicharts/strategies/OvernightBiasORB/SPEC.md
+python3 multicharts/docs/lab.py giudica <SPEC> <fase> <report _motore>               # come per MC
+python3 multicharts/docs/lab.py replica <SPEC> <fase> <report MC>                    # MC replica il motore
 ```
 
 - Il report del motore ha la forma di quello di MC: `check_report`, i controlli dello Stage 1,

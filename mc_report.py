@@ -2,7 +2,7 @@
 import datetime as dt
 import openpyxl
 
-from .motore import Trade
+from motore import Trade
 
 
 def _quando(d, t):

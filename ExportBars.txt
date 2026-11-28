@@ -1,6 +1,6 @@
 // ==========================================================================
 // Copia da datalake/applications/ExportBars_multicharts.txt (12/11/2026),
-// codice identico. Per il motore (backtest_engine/README.md, sezione Dati) valgono queste regole, che
+// codice identico. Per il motore (backtest-engine/README.md, sezione Dati) valgono queste regole, che
 // correggono le note originali sotto:
 //  - @NQ, @ES, @GC, @CL continui di TradeStation, 1 minuto, sessione 17:00-16:00 CT senza pause;
 //  - Time Zone LOCAL (il VPS e' a Chicago): con TradeStation "Exchange" per COMEX/NYMEX e' New York;

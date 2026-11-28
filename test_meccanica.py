@@ -1,8 +1,8 @@
-"""python3 -m unittest backtest_engine.test_meccanica -v"""
+"""python3 -m unittest discover -s backtest-engine -p test_meccanica.py -v"""
 import contextlib, datetime as dt, io, unittest
 
-from .meccanica import del_giorno, meccanica, stampa
-from .motore import Trade
+from meccanica import del_giorno, meccanica, stampa
+from motore import Trade
 
 
 def trade(t_in, t_out, p_in, p_out, nome_out, lato=1):

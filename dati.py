@@ -7,7 +7,7 @@ di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Og
 sue barre da 1 minuto per il Bar Magnifier.
 
 Percorso dei dati: variabile DATALAKE_DATA, default `datalake/data` di questo stesso repository.
-Cache delle barre lette in backtest_engine/.cache (ignorata da git): si rifa' quando il CSV cambia.
+Cache delle barre lette in backtest-engine/.cache (ignorata da git): si rifa' quando il CSV cambia.
 """
 import csv, os, pickle, datetime as dt
 

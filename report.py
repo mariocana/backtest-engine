@@ -7,7 +7,7 @@ P&L come MC: contratti NQ full-size, valore del punto e commissione per lato nel
 import datetime as dt, subprocess, os
 import openpyxl
 
-FONTE = 'motore Python (backtest_engine/)'
+FONTE = 'motore Python (backtest-engine/)'
 
 
 def _sha():

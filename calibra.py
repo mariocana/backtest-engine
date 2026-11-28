@@ -1,6 +1,6 @@
 """Il motore contro un report MultiCharts: quanti trade coincidono, e di quanto differisce il net.
 
-    python3 -m backtest_engine.calibra dpb strategies/DriftPullback/reports/DPB_S5_OOS_2025-2026.xlsx
+    python3 backtest-engine/calibra.py dpb multicharts/strategies/DriftPullback/reports/DPB_S5_OOS_2025-2026.xlsx
 
 Soglia per approvare il motore su una strategia (scritta prima del primo confronto, 10/11/2026):
 almeno il 90% dei trade MC ritrovati con stessa entrata (ora e lato), e net entro il 10%.
@@ -9,9 +9,9 @@ Si confronta solo sui giorni coperti da tutti e due: il report e i dati di datal
 import sys, datetime as dt
 from collections import Counter
 
-from . import dati, mc_report
-from .motore import Motore
-from .strategie import STRATEGIE
+import dati, mc_report
+from motore import Motore
+from strategie import STRATEGIE
 
 SOGLIA_TRADE, SOGLIA_NET = 0.90, 0.10
 
