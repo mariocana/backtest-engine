@@ -1,8 +1,8 @@
 """Gira una fase della pipeline col motore e scrive il report nella cartella della strategia.
 
-    python3 -m motore.esegui dpb s1  strategies/DriftPullback/SPEC.md
-    python3 -m motore.esegui dpb is  strategies/DriftPullback/SPEC.md --set LongTPpts=40
-    python3 -m motore.esegui dpb oos strategies/DriftPullback/SPEC.md
+    python3 -m backtest_engine.esegui dpb s1  strategies/DriftPullback/SPEC.md
+    python3 -m backtest_engine.esegui dpb is  strategies/DriftPullback/SPEC.md --set LongTPpts=40
+    python3 -m backtest_engine.esegui dpb oos strategies/DriftPullback/SPEC.md
 
 Finestre: s1 = gli ultimi 100 giorni di dati (con anche il report x10, per lo scaling);
 is = 2020-01-01 -> 2024-12-31; oos = 2025-01-01 -> ultimo giorno completo dei dati.

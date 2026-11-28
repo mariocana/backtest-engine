@@ -1,4 +1,4 @@
-"""PYTHONPATH=multicharts python3 -m unittest motore.test_meccanica -v"""
+"""python3 -m unittest backtest_engine.test_meccanica -v"""
 import contextlib, datetime as dt, io, unittest
 
 from .meccanica import del_giorno, meccanica, stampa

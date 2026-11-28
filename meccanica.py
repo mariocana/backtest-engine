@@ -1,8 +1,8 @@
 """La meccanica di una strategia sull'in-sample, senza un solo numero di performance.
 
-    PYTHONPATH=multicharts python3 -m motore.meccanica monday_long
-    PYTHONPATH=multicharts python3 -m motore.meccanica monday_long --giorno 2020-03-16
-    PYTHONPATH=multicharts python3 -m motore.meccanica dpb DriftMode=1
+    python3 -m backtest_engine.meccanica monday_long
+    python3 -m backtest_engine.meccanica monday_long --giorno 2020-03-16
+    python3 -m backtest_engine.meccanica dpb DriftMode=1
 
 Serve a chi scrive la strategia per controllare che i trade stiano dove la regola dice: quanti
 sono, in che giorni e a che ora si entra e si esce, quanti al giorno, quanti a cavallo di due
@@ -88,7 +88,7 @@ def stampa(m):
 def main():
     from . import dati, esegui
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('nome', help='la strategia nel registro del motore (motore/strategie/__init__.py)')
+    ap.add_argument('nome', help='la strategia nel registro del motore (backtest_engine/strategie/__init__.py)')
     ap.add_argument('input', nargs='*', help='input della strategia, chiave=valore')
     ap.add_argument('--giorno', type=dt.date.fromisoformat,
                     help='elenca i trade entrati o usciti quel giorno (AAAA-MM-GG): segnale e orari')

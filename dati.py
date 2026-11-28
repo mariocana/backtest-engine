@@ -1,4 +1,4 @@
-"""Barre da quantlake (agentic-quant-lab) in sola lettura.
+"""Barre da datalake (trading-lab/datalake) in sola lettura.
 
 Il file e' l'export di MultiCharts a 1 minuto (`<SIMBOLO>_1min.csv`, piu' `<SIMBOLO>_recent.csv`): ora di Chicago, `time` = ora di
 CHIUSURA della barra (HHMM), sessione 17:00-16:00 senza pause, continuous back-adjusted di
@@ -6,13 +6,13 @@ TradeStation. Le barre piu' lunghe si costruiscono come le costruisce MultiChart
 di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Ogni barra tiene le
 sue barre da 1 minuto per il Bar Magnifier.
 
-Percorso dei dati: variabile QUANTLAKE_DATA, default `quantlake/data` di questo stesso repository.
-Cache delle barre lette in motore/.cache (ignorata da git): si rifa' quando il CSV cambia.
+Percorso dei dati: variabile DATALAKE_DATA, default `datalake/data` di questo stesso repository.
+Cache delle barre lette in backtest_engine/.cache (ignorata da git): si rifa' quando il CSV cambia.
 """
 import csv, os, pickle, datetime as dt
 
-DATI = os.environ.get('QUANTLAKE_DATA', os.path.join(
-    os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))), 'quantlake', 'data'))
+DATI = os.environ.get('DATALAKE_DATA', os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'datalake', 'data'))
 CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
 
 
@@ -66,7 +66,7 @@ def minuti(simbolo, dal, al):
     si ferma, va riesportato lo storico."""
     p = file_1min(simbolo)
     if not os.path.exists(p):
-        raise SystemExit('mancano i dati: %s (QUANTLAKE_DATA=%s)' % (p, DATI))
+        raise SystemExit('mancano i dati: %s (DATALAKE_DATA=%s)' % (p, DATI))
     d0, d1 = int(dal.strftime('%Y%m%d')), int(al.strftime('%Y%m%d'))
     out = _leggi(p, d0, d1)
     pr = file_recente(simbolo)

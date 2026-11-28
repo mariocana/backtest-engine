@@ -1,6 +1,6 @@
-"""PYTHONPATH=multicharts python3 -m unittest motore.test_misura -v
+"""python3 -m unittest backtest_engine.test_misura -v
 
-La calibrazione ha bisogno dei dati (quantlake/data/multicharts/NQ_1min.csv): senza, si salta.
+La calibrazione ha bisogno dei dati (datalake/data/multicharts/NQ_1min.csv): senza, si salta.
 """
 import os, unittest
 

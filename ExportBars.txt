@@ -1,6 +1,6 @@
 // ==========================================================================
-// Copia da agentic-quant-lab/quantlake/applications/ExportBars_multicharts.txt (12/11/2026),
-// codice identico. Per il motore (motore/README.md, sezione Dati) valgono queste regole, che
+// Copia da datalake/applications/ExportBars_multicharts.txt (12/11/2026),
+// codice identico. Per il motore (backtest_engine/README.md, sezione Dati) valgono queste regole, che
 // correggono le note originali sotto:
 //  - @NQ, @ES, @GC, @CL continui di TradeStation, 1 minuto, sessione 17:00-16:00 CT senza pause;
 //  - Time Zone LOCAL (il VPS e' a Chicago): con TradeStation "Exchange" per COMEX/NYMEX e' New York;
@@ -8,13 +8,13 @@
 //    sempre aperto, Data Range "From date" 2 giorni prima della fine dello storico, non "5 days back");
 //  - storico riesportato a ogni rollover (NQ/ES trimestrale, GC ~ogni 2 mesi, CL ogni mese).
 // ==========================================================================
-// ExportBars: esporta le barre del grafico in CSV per quantlake.
+// ExportBars: esporta le barre del grafico in CSV per datalake.
 // MultiCharts gira su un PC Windows separato. Due modi per far arrivare il file al Mac:
 //  A) (consigliato) cartella condivisa dal Mac via SMB: sul Mac
 //     Impostazioni di Sistema > Generali > Condivisione > Condivisione file, aggiungi la
-//     cartella python/quantlake/data/multicharts. Su Windows apri \\<IP del Mac>\multicharts
+//     cartella datalake/data/multicharts. Su Windows apri \\<IP del Mac>\multicharts
 //     una volta con le credenziali del Mac. Il FilePath sotto punta lì: il file è sempre aggiornato.
-//  B) cartella locale (es. C:\Dati) e copia a mano sul Mac in python/quantlake/data/multicharts.
+//  B) cartella locale (es. C:\Dati) e copia a mano sul Mac in datalake/data/multicharts.
 // Due usi, stesso indicatore (cambia solo FilePath e la storia caricata nel grafico).
 // Sessione sempre 17:00-16:00 CT senza pause, Time Zone Exchange. Passo passo: applications/MULTICHARTS_EXPORT.md
 //  1) STORICO (una volta, e dopo ogni rollover trimestrale): @ES 1 minuto, storia dal 2016,

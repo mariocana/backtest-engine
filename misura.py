@@ -1,7 +1,7 @@
 """La misura preliminare: l'eccesso sul caso di una regola, dai trade del motore.
 
-    PYTHONPATH=multicharts python3 -m motore.misura dpb
-    PYTHONPATH=multicharts python3 -m motore.misura dpb DriftMode=1 --json
+    python3 -m backtest_engine.misura dpb
+    python3 -m backtest_engine.misura dpb DriftMode=1 --json
 
 Cosa misura. Il caso e' il win rate di pareggio al R:R realizzato: null = 1 / (1 + R:R), con
 R:R = vincita media / perdita media, al netto dei costi. L'eccesso e' WR - null. E' la
@@ -82,7 +82,7 @@ def stampa(m):
 def main():
     from . import esegui
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('nome', help='la strategia nel registro del motore (motore/strategie/__init__.py)')
+    ap.add_argument('nome', help='la strategia nel registro del motore (backtest_engine/strategie/__init__.py)')
     ap.add_argument('input', nargs='*', help='input della strategia, chiave=valore')
     ap.add_argument('--json', action='store_true')
     a = ap.parse_args()
