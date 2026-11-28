@@ -70,3 +70,7 @@ htmlcov/
 
 # pyenv
 # .python-version
+
+### Motore
+# strategie: fuori dalla history di backtest-engine
+strategie/
