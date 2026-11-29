@@ -28,12 +28,19 @@ Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, 
     GET  /api/report/{id}                                     solo Mario: settings e trade
     GET  /api/report/{id}/xlsx                                solo Mario: il file
 
+Fase 4, run del motore (il lavoratore gira dentro il servizio; LAB_WORKER=0 lo spegne):
+    POST /api/strategie/{slug}/run                            {tipo: misura|s1|is, parametri?, codice_versione?}
+    GET  /api/strategie/{slug}/run                            le run della strategia
+    GET  /api/run/{id}                                        una run; all'agente niente metriche di misura e IS
+
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
 Le migrazioni si applicano all'avvio.
 """
 from __future__ import annotations
 
 import json
+import os
+import threading
 from contextlib import asynccontextmanager
 from typing import Annotated
 
@@ -43,7 +50,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni, strategie
+from lab import auth, catena, db, impostazioni, run, strategie
 from lab.schemi import TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -51,7 +58,8 @@ from lab.schemi import TIPI
 # un campo nuovo resta nascosto finché qualcuno non lo aggiunge qui.
 CAMPI_AGENTE = ("seq", "ts", "kind", "idea", "title", "door", "horizon", "market", "destination",
                 "parent", "step", "perimetro_versione", "tipo", "versione", "linguaggio", "spec_versione",
-                "fase", "fonte", "sostituisce", "pipeline_versione")
+                "fase", "fonte", "sostituisce", "pipeline_versione",
+                "ipotesi_versione", "run_id", "esito")
 
 
 @asynccontextmanager
@@ -63,7 +71,15 @@ async def ciclo(app: FastAPI):
     with app.state.pool.connection() as conn:
         app.state.migrazioni = db.migra(conn)
         strategie.allinea(conn)
+    ferma = threading.Event()
+    lavoratore = None
+    if os.environ.get("LAB_WORKER", "1") != "0":
+        lavoratore = threading.Thread(target=run.ciclo, args=(app.state.pool, ferma), name="lab-run", daemon=True)
+        lavoratore.start()
     yield
+    ferma.set()
+    if lavoratore:
+        lavoratore.join(timeout=10)
     app.state.pool.close()
 
 
@@ -258,7 +274,8 @@ class Testo(BaseModel):
 class NuovoCodice(BaseModel):
     testo: str
     nome_file: str
-    spec_versione: int
+    spec_versione: int | None = None
+    ipotesi_versione: int | None = None            # solo python, solo per la misura
     motore: dict | None = None
 
 
@@ -309,7 +326,7 @@ def spec_blocca(r: Ruolo, c: Conn, slug: str, versione: int):
 @app.post("/api/strategie/{slug}/codice/{linguaggio}", status_code=201)
 def codice_nuovo(r: Ruolo, c: Conn, slug: str, linguaggio: str, body: NuovoCodice):
     return _esegui(strategie.carica_codice, c, slug, linguaggio, body.testo, body.nome_file, body.spec_versione,
-                   r, body.motore)
+                   r, body.motore, body.ipotesi_versione)
 
 
 @app.get("/api/strategie/{slug}/codice/{linguaggio}")
@@ -349,3 +366,26 @@ def report_file(r: Annotated[str, Depends(solo_mario)], c: Conn, report_id: int)
     nome, dati = _esegui(strategie.xlsx, c, report_id)
     return Response(dati, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
+
+
+# ---------------------------------------------------------------- run del motore (fase 4)
+
+class NuovaRun(BaseModel):
+    tipo: str
+    parametri: dict = {}
+    codice_versione: int | None = None
+
+
+@app.post("/api/strategie/{slug}/run", status_code=201)
+def run_nuova(r: Ruolo, c: Conn, slug: str, body: NuovaRun):
+    return run.per_ruolo(_esegui(run.chiedi, c, slug, body.tipo, r, body.parametri, body.codice_versione), r)
+
+
+@app.get("/api/strategie/{slug}/run")
+def run_elenco(r: Ruolo, c: Conn, slug: str):
+    return {"run": [run.per_ruolo(x, r) for x in _esegui(run.elenco, c, slug)]}
+
+
+@app.get("/api/run/{run_id}")
+def run_leggi(r: Ruolo, c: Conn, run_id: int):
+    return run.per_ruolo(_esegui(run.leggi, c, run_id), r)

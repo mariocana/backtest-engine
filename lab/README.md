@@ -120,6 +120,76 @@ curl -H "Authorization: Bearer $LAB_TOKEN_MARIO" -H "Content-Type: application/o
      --data-binary @OBO_S5_OOS.xlsx "$LAB_URL/api/strategie/obo/report?fase=oos&spec_versione=1&nome_file=OBO_S5_OOS.xlsx"
 ```
 
+## Fase 4 (29/11/2026): le run del motore
+
+| Tipo | Finestra | Codice Python | Chi |
+|---|---|---|---|
+| `misura` | `perimetro.misura.periodo` (2020-2024) | legato all'ipotesi o alla SPEC | Mario, agente |
+| `s1` | gli ultimi `s1_giorni` di dati, fino al giorno prima dell'ultimo (come `esegui.py`) | legato a una SPEC bloccata | Mario, agente |
+| `is` | `pipeline_prop.finestre` is_dal → is_al | legato a una SPEC bloccata | Mario |
+
+L'OOS non si gira da qui: si guarda una volta sola, dal passo di pipeline (fase 5).
+
+**Il codice Python della misura si lega all'ipotesi.** La misura preliminare gira sulla "Regola eseguibile"
+dell'ipotesi, prima che esista una SPEC. Il codice si carica con `ipotesi_versione` invece di `spec_versione`
+(migrazione 004).
+
+**Una run sono tre righe, mai modificate:** la richiesta (`run`), la presa in carico (`run_presa`) e l'esito
+(`run_esito`). La catena ha una voce `run` alla richiesta e una `run_esito` alla fine. Per la misura c'è anche la
+voce `measure`, come nel registro, con:
+- le metriche di `misura.misura()`;
+- la versione del perimetro;
+- `sotto_soglia` (i minimi della destinazione mancati: si dice, non si uccide);
+- `da_guardare`.
+
+**Tetto mensile della misura:** conta le idee la cui prima misura cade nel mese, per catena. Rimisurare
+un'idea non è uno sguardo nuovo.
+
+**Il lavoratore** è un thread nel servizio (`LAB_WORKER=0` lo spegne) e prende una run alla volta. Per ogni run:
+1. prepara i CSV (`lab/dati_lake.py`);
+2. lancia `python -m lab.esecutore` in un processo con un ambiente ridotto: niente `DATABASE_URL`, niente token,
+   memoria limitata da `LAB_RUN_MEMORIA_MB` (6144), tempo da `LAB_RUN_TIMEOUT` (1800 s);
+3. salva l'esito con il commit del motore, l'impronta dei dati (nome, dimensione, sha256), i parametri usati
+   e le metriche.
+
+I report `.xlsx` di S1 (x1 e x10) e IS entrano come report del motore, con le regole della fase 3.
+
+Una run presa e mai finita diventa "interrotta" dopo il timeout.
+
+**Sicurezza del codice caricato.** L'agente carica Python che il servizio esegue, quindi ci sono due difese.
+1. **Controllo prima di eseguirlo** (`strategie.controlla_python`):
+   - import solo di moduli di calcolo;
+   - nessun nome o attributo in `NOMI_VIETATI` (`sys`, `os`, `io`, `modules`, `environ`, `open`, `eval`…),
+     nemmeno dentro `from … import`;
+   - niente attributi che iniziano con `_`, tranne `self._x`, e niente dunder.
+
+   Chiude le fughe come `statistics.sys.modules` o `collections._sys`, che hanno un test ciascuna.
+2. **Esecuzione come utente `strategia`, senza privilegi**, quando il servizio gira come root (il container).
+   - L'utente nasce nel Dockerfile. Senza quell'utente, da root, il codice non si esegue.
+   - Il processo non legge l'ambiente del servizio (`/proc/1/environ`: `DATABASE_URL`, token), non ha i segreti
+     nel suo ambiente e ha memoria limitata (`RLIMIT_AS`, impostato dall'esecutore prima di caricare la strategia).
+
+**Resta aperto:** la rete. Il processo della strategia può raggiungere datalake sulla rete privata, e il `PUT` dei
+CSV di datalake non ha autenticazione: un codice malevolo potrebbe riscrivere `NQ_1min.csv`. Il controllo del
+codice rende la cosa difficile, ma non è una sandbox completa.
+
+**Lo S1 non si tara.** Guarda gli ultimi giorni di dati, che sono OOS: i parametri modificati vengono rifiutati
+per tutti, e l'agente vede di ogni run solo quanti trade.
+
+L'esecutore fa quello che fanno `esegui.gira()` e `misura.misura_strategia()`, con la strategia caricata
+dal testo nel DB. Il motore (`motore.py`, `dati.py`, `report.py`, `misura.py`) è lo stesso e non si tocca.
+
+**Dati:**
+- su Railway, `DATALAKE_URL=http://datalake.railway.internal:8080`: `HEAD` per l'ETag, `GET` solo se è cambiato
+  (endpoint aggiunto in datalake);
+- in locale, i CSV si mettono in `LAB_DATI/multicharts/`;
+- `LAB_DATI` va su un volume (es. `/data/lab-dati`), altrimenti si riscarica tutto a ogni deploy.
+
+| Endpoint | Accesso |
+|---|---|
+| `POST /api/strategie/{slug}/run` `{tipo, parametri?, codice_versione?}` | token (agente: misura e s1) |
+| `GET /api/strategie/{slug}/run`, `GET /api/run/{id}` | token; all'agente niente metriche di misura e IS, niente report e dati |
+
 ## Variabili
 
 | Variabile | Cosa |
@@ -128,6 +198,10 @@ curl -H "Authorization: Bearer $LAB_TOKEN_MARIO" -H "Content-Type: application/o
 | `LAB_TOKEN_MARIO` | token di Mario, almeno 32 caratteri |
 | `LAB_TOKEN_AGENTE` | token degli agenti, diverso da quello di Mario |
 | `PORT` | la dà Railway (default 8080) |
+| `DATALAKE_URL` | dove prendere i CSV a 1 minuto (`http://datalake.railway.internal:8080`); senza, solo `LAB_DATI` |
+| `LAB_DATI` | cache dei CSV, su un volume (`/data/lab-dati`) |
+| `LAB_WORKER` | `0` spegne il lavoratore delle run |
+| `LAB_RUN_TIMEOUT`, `LAB_RUN_MEMORIA_MB` | limiti del processo di una run (1800 s, 6144 MB) |
 
 Per generare un token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 

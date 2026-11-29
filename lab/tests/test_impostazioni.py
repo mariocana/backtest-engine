@@ -110,7 +110,7 @@ def test_riferimento_alla_prop_del_gate_marginale(seminato):
 
 
 def test_append_only(seminato):
-    for sql in ("UPDATE impostazione SET nota = 'x'", "DELETE FROM impostazione", "TRUNCATE impostazione"):
+    for sql in ("UPDATE impostazione SET nota = 'x'", "DELETE FROM impostazione", "TRUNCATE impostazione CASCADE"):
         with pytest.raises(psycopg.errors.RaiseException, match="append-only"):
             seminato.execute(sql)
 

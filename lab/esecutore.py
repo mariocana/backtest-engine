@@ -1,0 +1,123 @@
+"""Esegue UNA run del motore su codice preso dal DB, in un processo a parte.
+
+    python -m lab.esecutore <cartella>
+
+Il lavoratore (lab/run.py) prepara <cartella>/richiesta.json e lancia questo processo con un ambiente
+ridotto: niente DATABASE_URL, niente token, solo DATALAKE_DATA (i CSV) e PYTHONPATH (il motore). Il
+risultato va in <cartella>/risultato.json, i report .xlsx in <cartella>; lo stdout resta per i print
+della strategia.
+
+Fa quello che fanno esegui.gira() e misura.misura_strategia(), con la strategia caricata dal testo
+invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py, report.py,
+misura.py) è lo stesso, non una copia.
+
+richiesta.json:
+    {"tipo": "misura"|"s1"|"is", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+     riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
+     "s1_giorni": 100, "nome": "slug"}
+"""
+from __future__ import annotations
+
+import datetime as dt
+import importlib.util
+import json
+import sys
+import traceback
+from pathlib import Path
+
+MICRO = 10
+
+
+def _carica(testo: str, cartella: Path):
+    f = cartella / "strategia_lab.py"
+    f.write_text(testo)
+    spec = importlib.util.spec_from_file_location("strategia_lab", f)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
+
+
+def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1):
+    """Come esegui.gira(), con `st` già pronto (classe compresa)."""
+    import dati
+    from motore import Motore
+    caldo = dal - dt.timedelta(days=st["riscaldamento"])
+    serie = [dati.barre(st["simbolo"], tf, caldo, al, st.get("ore", 0)) for tf in st["tf"]]
+    s = st["classe"](*serie[1:], **inp)
+    m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25), molt=molt)
+    tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
+    return [t for t in tr if t.nome_out != "FINE"], s.p
+
+
+def esegui(req: dict, cartella: Path) -> dict:
+    import dati
+    import misura
+    import report
+
+    mod = _carica(req["codice"], cartella)
+    m = req["motore"]
+    st = dict(m, classe=getattr(mod, m["classe"]), tf=tuple(m["tf"]))
+    default = getattr(mod, "DEFAULT")
+    ignoti = sorted(set(req["parametri"]) - set(default))
+    if ignoti:
+        raise ValueError(f"parametri che la strategia non ha: {ignoti}; i suoi sono {sorted(default)}")
+
+    if req["tipo"] == "s1":                          # come esegui.finestra('s1')
+        ultimo = dati.ultimo_giorno(m["simbolo"])
+        if ultimo is None:
+            raise ValueError(f"nessun dato per {m['simbolo']}")
+        al = ultimo - dt.timedelta(days=1)          # l'ultimo giorno può essere parziale
+        dal = al - dt.timedelta(days=req["s1_giorni"])
+    else:
+        dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
+
+    trade, usati = _gira(st, dal, al, req["parametri"])
+    dollari = [t.dollari(m["punto"], m["comm_lato"]) for t in trade]
+    out = {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": []}
+
+    if req["tipo"] == "misura":                     # come misura.misura_strategia()
+        giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}
+        met = misura.misura(dollari, len(giorni))
+        met.update(strategia=req["nome"], simbolo=m["simbolo"], periodo=[dal.isoformat(), al.isoformat()],
+                   commissione_per_lato=m["comm_lato"], parametri=usati)
+        out["metriche"] = met
+        return out
+
+    out["metriche"] = {"trade": len(trade), "netto": round(sum(dollari), 2)}
+    comp = "%d Minutes" % m["tf"][0]
+    pref = req["nome"].upper()
+    giri = ([(1, f"{pref}_S1_100gg_motore"), (10, f"{pref}_S1_100gg_motore_x10")] if req["tipo"] == "s1"
+            else [(1, f"{pref}_S2_IS_{dal.year}-{al.year}_motore")])
+    for molt, base in giri:
+        tr, p = _gira(st, dal, al, req["parametri"], molt) if molt != 1 else (trade, usati)
+        path = cartella / f"{base}.xlsx"
+        report.scrivi(str(path), tr, st, p, req["nome"], comp, dal, al)
+        out["report"].append({"nome_file": path.name, "molt": molt})
+    return out
+
+
+def _limita_memoria(byte: int | None) -> None:
+    """Prima di caricare la strategia: soft e hard insieme, così lei non può rialzarli."""
+    if not byte:
+        return
+    try:
+        import resource
+        resource.setrlimit(resource.RLIMIT_AS, (byte, byte))
+    except (ImportError, ValueError, OSError):
+        pass                                          # macOS non applica RLIMIT_AS: in locale va bene così
+
+
+def main() -> None:
+    cartella = Path(sys.argv[1])
+    req = json.loads((cartella / "richiesta.json").read_text())
+    _limita_memoria(req.get("memoria_max"))
+    try:
+        ris = {"ok": True} | esegui(req, cartella)
+    except BaseException as e:                       # noqa: BLE001 - qualunque errore della strategia
+        ris = {"ok": False, "errore": f"{type(e).__name__}: {e}",
+               "traccia": "".join(traceback.format_exc(limit=8))[-4000:]}
+    (cartella / "risultato.json").write_text(json.dumps(ris, default=str))
+
+
+if __name__ == "__main__":
+    main()

@@ -13,6 +13,7 @@ def client(db_url, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", db_url)
     monkeypatch.setenv("LAB_TOKEN_MARIO", MARIO)
     monkeypatch.setenv("LAB_TOKEN_AGENTE", AGENTE)
+    monkeypatch.setenv("LAB_WORKER", "0")          # le run le esegue il test, in modo sincrono
     from lab.api import app
     with TestClient(app) as c:
         yield c
@@ -24,7 +25,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -189,3 +190,33 @@ def test_strategie_flusso_completo_e_permessi(seminato):
     assert el_["stato"] == "DEBUNKED"
     assert c.get("/api/strategie/inesistente", headers=M).status_code == 404
     assert c.get("/api/verifica", headers=M).json()["ok"]
+
+
+# ---------------------------------------------------------------- run (fase 4)
+
+def test_run_via_api(seminato, db_url, tmp_path, monkeypatch):
+    from lab import run
+    from lab.tests.test_run import MOTORE, STRATEGIA, scrivi_csv
+    monkeypatch.setenv("LAB_DATI", str(tmp_path / "dati"))
+    monkeypatch.delenv("DATALAKE_URL", raising=False)
+    scrivi_csv(tmp_path / "dati" / "multicharts" / "NQ_1min.csv")
+    c, M, A = seminato, h(MARIO), h(AGENTE)
+    c.post("/api/strategie", json={"slug": "via_api", "titolo": "t", "porta": "user", "orizzonte": "intraday",
+                                   "mercato": "NQ"}, headers=A)
+    c.post("/api/strategie/via_api/documenti/ipotesi", json={"testo": "regola"}, headers=A)
+    k = c.post("/api/strategie/via_api/codice/python", json={"testo": STRATEGIA, "nome_file": "p.py",
+                                                             "ipotesi_versione": 1, "motore": MOTORE}, headers=A)
+    assert k.status_code == 201 and k.json()["doc_tipo"] == "ipotesi"
+    r = c.post("/api/strategie/via_api/run", json={"tipo": "misura"}, headers=A)
+    assert r.status_code == 201 and r.json()["stato"] == "in coda"
+    assert c.post("/api/strategie/via_api/run", json={"tipo": "is"}, headers=A).status_code == 403
+    assert c.post("/api/strategie/via_api/run", json={"tipo": "s1"}, headers=A).status_code == 422   # niente SPEC
+    with db.connetti(db_url) as conn:
+        assert run.esegui_prossima(conn)["stato"] == "fatta"
+    rid = r.json()["id"]
+    agente = c.get(f"/api/run/{rid}", headers=A).json()
+    assert agente["stato"] == "fatta" and agente["metriche"] == {"trade": 22} and agente["dati"] is None
+    mario = c.get(f"/api/run/{rid}", headers=M).json()
+    assert "errori_standard" in mario["metriche"] and mario["dati"][0]["nome"] == "NQ_1min.csv"
+    assert [x["id"] for x in c.get("/api/strategie/via_api/run", headers=A).json()["run"]] == [rid]
+    assert c.get("/api/strategie/via_api", headers=A).json()["passo"] == "misurata"

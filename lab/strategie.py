@@ -41,8 +41,12 @@ FASI = ("s1", "is", "oos", "book")
 PASSI = ("nata", "ipotesi", "critica", "misurata", "spec", "spec bloccata", "codice",
          "s1", "is", "oos", "book")
 IMPORT_PERMESSI = {"datetime", "math", "statistics", "collections", "itertools", "functools", "bisect"}
+# Vietati come nome, come attributo e come nome importato: i moduli permessi ne importano altri
+# (statistics.sys, collections._sys) e da sys.modules si arriva a os e ai file.
 NOMI_VIETATI = {"eval", "exec", "compile", "open", "__import__", "globals", "locals", "vars", "getattr",
-                "setattr", "delattr", "input", "breakpoint", "memoryview"}
+                "setattr", "delattr", "input", "breakpoint", "memoryview", "sys", "modules", "builtins", "os",
+                "io", "environ", "system", "popen", "subprocess", "importlib", "socket", "shutil", "pathlib",
+                "ctypes", "signal", "resource", "posix", "nt", "gc", "inspect", "types", "code", "pty"}
 
 
 class ErroreStrategia(Exception):
@@ -125,7 +129,7 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
             passi.add("misurata")
         elif k == "spec_locked":
             passi.add("spec bloccata")
-        elif k == "codice":
+        elif k == "codice" and e.get("spec_versione") is not None:   # il codice della SPEC, non della misura
             passi.add("codice")
         elif k == "report":
             passi.add(e["fase"])
@@ -165,13 +169,15 @@ def documento(conn: psycopg.Connection, slug: str, tipo: str, versione: int | No
 
 
 def codice(conn: psycopg.Connection, slug: str, linguaggio: str, versione: int | None = None) -> dict:
-    sql = ("SELECT versione, nome_file, testo, sha256, spec_versione, motore, autore, creato_il FROM codice "
+    sql = ("SELECT versione, nome_file, testo, sha256, doc_tipo, doc_versione, motore, autore, creato_il FROM codice "
            "WHERE slug = %s AND linguaggio = %s" + (" AND versione = %s" if versione else " ORDER BY versione DESC LIMIT 1"))
     r = conn.execute(sql, (slug, linguaggio, versione) if versione else (slug, linguaggio)).fetchone()
     if r is None:
         raise NonTrovata(f"{slug}: nessun codice {linguaggio}" + (f" v{versione}" if versione else ""))
     return {"slug": slug, "linguaggio": linguaggio, "versione": r[0], "nome_file": r[1], "testo": r[2],
-            "sha256": r[3], "spec_versione": r[4], "motore": r[5], "autore": r[6], "creato_il": r[7].isoformat()}
+            "sha256": r[3], "doc_tipo": r[4], "doc_versione": r[5],
+            "spec_versione": r[5] if r[4] == "spec" else None, "ipotesi_versione": r[5] if r[4] == "ipotesi" else None,
+            "motore": r[6], "autore": r[7], "creato_il": r[8].isoformat()}
 
 
 def indice(conn: psycopg.Connection, slug: str) -> dict:
@@ -181,9 +187,9 @@ def indice(conn: psycopg.Connection, slug: str) -> dict:
                                       "WHERE slug = %s ORDER BY tipo, versione", (slug,)):
         docs.setdefault(t, []).append({"versione": v, "sha256": h, "autore": a, "creato_il": c.isoformat()})
     cod = {}
-    for l, v, f, h, s, c in conn.execute("SELECT linguaggio, versione, nome_file, sha256, spec_versione, creato_il "
-                                         "FROM codice WHERE slug = %s ORDER BY linguaggio, versione", (slug,)):
-        cod.setdefault(l, []).append({"versione": v, "nome_file": f, "sha256": h, "spec_versione": s,
+    for l, v, f, h, dtp, dv, c in conn.execute("SELECT linguaggio, versione, nome_file, sha256, doc_tipo, doc_versione, "
+                                               "creato_il FROM codice WHERE slug = %s ORDER BY linguaggio, versione", (slug,)):
+        cod.setdefault(l, []).append({"versione": v, "nome_file": f, "sha256": h, "doc_tipo": dtp, "doc_versione": dv,
                                       "creato_il": c.isoformat()})
     rep = [{"id": i, "fase": f, "fonte": fo, "spec_versione": s, "nome_file": n, "caricato_il": c.isoformat()}
            for i, f, fo, s, n, c in conn.execute("SELECT id, fase, fonte, spec_versione, nome_file, caricato_il "
@@ -368,17 +374,24 @@ def controlla_python(testo: str, motore: dict) -> dict:
     for n in ast.walk(albero):
         if isinstance(n, ast.Import):
             nomi = [a.name.split(".")[0] for a in n.names]
+            if any("." in a.name for a in n.names):
+                raise Rifiutata("import di sottomoduli non permesso")
         elif isinstance(n, ast.ImportFrom):
             nomi = [(n.module or "").split(".")[0]] if n.level == 0 else ["(import relativo)"]
+            for a in n.names:
+                if a.name == "*" or a.name.startswith("_") or a.name in NOMI_VIETATI:
+                    raise Rifiutata(f"nome importato non permesso: {a.name}")
         else:
             nomi = []
         cattivi = [x for x in nomi if x not in IMPORT_PERMESSI]
         if cattivi:
             raise Rifiutata(f"import non permesso: {cattivi}; permessi {sorted(IMPORT_PERMESSI)}")
-        if isinstance(n, ast.Name) and n.id in NOMI_VIETATI:
+        if isinstance(n, ast.Name) and (n.id in NOMI_VIETATI or n.id.startswith("__")):
             raise Rifiutata(f"nome non permesso: {n.id}")
-        if isinstance(n, ast.Attribute) and n.attr.startswith("__") and n.attr not in ("__init__",):
-            raise Rifiutata(f"attributo non permesso: {n.attr}")
+        if isinstance(n, ast.Attribute):
+            proprio = isinstance(n.value, ast.Name) and n.value.id == "self" and not n.attr.startswith("__")
+            if n.attr in NOMI_VIETATI or (n.attr.startswith("_") and not proprio):
+                raise Rifiutata(f"attributo non permesso: {n.attr} (solo self._x è ammesso fra quelli con _)")
     classi = {n.name: n for n in albero.body if isinstance(n, ast.ClassDef)}
     if m.classe not in classi:
         raise Rifiutata(f"manca la classe {m.classe} al primo livello")
@@ -392,7 +405,14 @@ def controlla_python(testo: str, motore: dict) -> dict:
 
 
 def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: str, nome_file: str,
-                  spec_versione: int, autore: str, motore: dict | None = None) -> dict:
+                  spec_versione: int | None, autore: str, motore: dict | None = None,
+                  ipotesi_versione: int | None = None) -> dict:
+    """Il codice si lega a una SPEC bloccata; il Python, solo per la misura preliminare, può legarsi
+    invece a una versione dell'ipotesi (la sua "Regola eseguibile"), che c'è prima della SPEC."""
+    if (spec_versione is None) == (ipotesi_versione is None):
+        raise Rifiutata("il codice si lega o a una SPEC (spec_versione) o a un'ipotesi (ipotesi_versione)")
+    if ipotesi_versione is not None and linguaggio != "python":
+        raise Rifiutata("solo il python della misura si lega a un'ipotesi; l'EasyLanguage vuole la SPEC bloccata")
     if linguaggio not in LINGUAGGI:
         raise Rifiutata(f"il linguaggio è uno di {LINGUAGGI}")
     if not testo.strip() or not nome_file.strip():
@@ -406,16 +426,21 @@ def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: s
     with conn.transaction():
         _lock(conn, slug)
         s, ev = _aperta(conn, slug, "il codice")
-        _spec_bloccata(ev, slug, spec_versione)
+        if spec_versione is not None:
+            doc_tipo, doc_v = "spec", spec_versione
+            _spec_bloccata(ev, slug, spec_versione)
+        else:
+            doc_tipo, doc_v = "ipotesi", ipotesi_versione
+            documento(conn, slug, "ipotesi", ipotesi_versione)          # deve esistere
         (n,) = conn.execute("SELECT coalesce(max(versione), 0) + 1 FROM codice WHERE slug = %s AND linguaggio = %s",
                             (slug, linguaggio)).fetchone()
         h = sha(testo)
-        conn.execute("INSERT INTO codice (slug, linguaggio, versione, nome_file, testo, sha256, spec_versione, motore, "
-                     "autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                     (slug, linguaggio, n, nome_file.strip(), testo, h, spec_versione,
+        conn.execute("INSERT INTO codice (slug, linguaggio, versione, nome_file, testo, sha256, doc_tipo, doc_versione, "
+                     "motore, autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                     (slug, linguaggio, n, nome_file.strip(), testo, h, doc_tipo, doc_v,
                       json.dumps(motore) if motore else None, autore))
         catena.aggiungi(conn, s["catena"], "codice", {"idea": slug, "linguaggio": linguaggio, "versione": n,
-                                                     "sha256": h, "spec_versione": spec_versione})
+                                                     "sha256": h, f"{doc_tipo}_versione": doc_v})
     return codice(conn, slug, linguaggio, n)
 
 

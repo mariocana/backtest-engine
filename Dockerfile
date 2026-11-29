@@ -7,5 +7,9 @@ ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev
 COPY . .
+# Il codice delle strategie (dal DB) gira come questo utente, non come root: non legge l'ambiente del
+# servizio (DATABASE_URL, token) da /proc/1/environ. Scrive solo la cache delle barre e la sua cartella.
+RUN useradd --system --no-create-home --shell /usr/sbin/nologin strategia \
+ && mkdir -p /app/.cache && chown strategia:strategia /app/.cache
 # "::" ascolta IPv6 e IPv4: la rete privata di Railway è IPv6
 CMD ["sh", "-c", "exec .venv/bin/uvicorn lab.api:app --host :: --port ${PORT:-8080}"]

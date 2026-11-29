@@ -198,6 +198,14 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    - **Da decidere nella fase 5**: il judge (`lab-judge`) deve leggere i report, ma ha lo stesso token degli
      agenti che non li devono vedere. Serve un terzo ruolo, `giudice`.
 4. **Run**: endpoint di datalake per i CSV, worker dentro `backtest-engine`, run a mano su S1 e IS.
+   **Fatta in locale il 29/11/2026**:
+   - `GET` dei CSV in datalake (branch `multicharts-csv-get`);
+   - cache con ETag;
+   - lavoratore con processo separato senza segreti;
+   - run `misura` (con tetto mensile e voce `measure`), `s1` e `is`; il codice Python della misura si lega all'ipotesi.
+
+   **Non provata sui dati veri**: i CSV di NQ ed ES stanno solo sul volume di datalake. Le prove sono su barre
+   sintetiche e su `obo.py` reale. Memoria e tempi sullo storico completo sono da verificare dopo il deploy.
 5. **Giudici**: adattatori e verdetti dal server (IS, OOS una volta, gate marginale).
 6. **Scheda Lab in mario-desk**: elenco con filtri di stato, pagina strategia (cronologia, verdetti, equity), impostazioni, run.
 7. **Skill e agenti**: `ricerca` e `lab.py` diventano client dell'API; si aggiornano le skill `/lab` e `/ricerca`.

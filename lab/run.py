@@ -1,0 +1,333 @@
+"""Le run del motore: chi può chiederle, su quali finestre, e il lavoratore che le esegue.
+
+Tre tipi, tutti sull'in-sample o sulla meccanica. L'OOS non si gira da qui: si guarda una volta sola,
+dal passo di pipeline (fase 5).
+
+| tipo   | finestra                                   | codice                       | chi           |
+|--------|--------------------------------------------|------------------------------|---------------|
+| misura | perimetro.misura.periodo (2020-2024)       | legato a ipotesi o SPEC      | Mario, agente |
+| s1     | gli ultimi s1_giorni di dati (meccanica)   | legato a una SPEC bloccata   | Mario, agente |
+| is     | pipeline_prop.finestre is_dal -> is_al     | legato a una SPEC bloccata   | Mario         |
+
+Le regole, da misura.py, cli.py e perimetro.yaml:
+- ogni run è uno sguardo ai dati e resta nella catena (voce `run`), anche se fallisce;
+- tetto mensile della misura (perimetro.misura.idee_al_mese_max): conta le idee la cui PRIMA misura
+  cade nel mese, per catena; rimisurare un'idea non è uno sguardo nuovo;
+- la misura si legge con i minimi della destinazione dell'idea, nella versione del perimetro della
+  richiesta: la voce `measure` dice SOPRA o SOTTO soglia, non uccide (lo decide chi legge);
+- un'idea uccisa non si rimisura e non si rigira.
+
+Il lavoratore prende una run alla volta (FOR UPDATE SKIP LOCKED), prepara i CSV da datalake e lancia
+lab.esecutore in un processo senza DATABASE_URL né token. Una run presa e mai finita (riavvio,
+processo ucciso) dopo TIMEOUT_S diventa un errore "interrotta".
+"""
+from __future__ import annotations
+
+import datetime as dt
+import json
+import os
+import socket
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from pathlib import Path
+
+import psycopg
+
+from lab import catena, dati_lake, impostazioni, strategie
+from lab.strategie import NonTrovata, Rifiutata, Vietato
+
+ENGINE = Path(__file__).resolve().parents[1]
+TIPI = ("misura", "s1", "is")
+TIPI_AGENTE = ("misura", "s1")
+TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
+MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
+
+
+# ---------------------------------------------------------------- richiesta
+
+def _mese(ts: str) -> str:
+    return ts[:7]
+
+
+def idee_misurate_nel_mese(conn: psycopg.Connection, catena_: str, mese: str) -> dict[str, str]:
+    """{idea: ts della prima misura} per le idee la cui prima misura (voce `measure` importata o
+    run di tipo misura) cade nel mese "AAAA-MM"."""
+    prima: dict[str, str] = {}
+    for (raw,) in conn.execute("SELECT raw FROM evento WHERE catena = %s AND kind IN ('measure', 'run') "
+                               "ORDER BY seq", (catena_,)):
+        v = json.loads(raw)
+        if v["kind"] == "measure" or v.get("tipo") == "misura":
+            prima.setdefault(v["idea"], v["ts"])
+    return {i: ts for i, ts in prima.items() if _mese(ts) == mese}
+
+
+def _parametri(p: dict) -> dict:
+    if not isinstance(p, dict):
+        raise Rifiutata("parametri: un oggetto nome -> valore")
+    for k, v in p.items():
+        if not isinstance(k, str) or not k.isidentifier():
+            raise Rifiutata(f"parametro {k!r}: nome non valido")
+        if not isinstance(v, (int, float, bool)):
+            raise Rifiutata(f"parametro {k}: solo numeri o true/false, come --set di esegui.py")
+    return p
+
+
+def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri: dict | None = None,
+           codice_versione: int | None = None) -> dict:
+    if tipo not in TIPI:
+        raise Rifiutata(f"il tipo è uno di {TIPI}; l'OOS non si gira da qui")
+    if ruolo != "mario" and tipo not in TIPI_AGENTE:
+        raise Vietato(f"un agente chiede solo {TIPI_AGENTE}")
+    parametri = _parametri(parametri or {})
+    if tipo == "s1" and parametri:
+        raise Rifiutata("lo S1 gira con gli input della SPEC: guarda gli ultimi giorni, che sono OOS, e non si tara "
+                        "(esegui.py: un input cambiato va scritto nella SPEC)")
+    with conn.transaction():
+        strategie._lock(conn, slug)
+        s, _ = strategie._aperta(conn, slug, "una run")
+        k = strategie.codice(conn, slug, "python", codice_versione)
+        if tipo in ("s1", "is") and k["doc_tipo"] != "spec":
+            raise Rifiutata(f"{tipo}: il codice python v{k['versione']} è legato all'ipotesi, non a una SPEC bloccata")
+        if tipo == "misura":
+            per = impostazioni.ultima(conn, "perimetro")
+            imp_tipo, imp_v = "perimetro", per["versione"]
+            mese = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+            gia = idee_misurate_nel_mese(conn, s["catena"], mese)
+            tetto = impostazioni.modello(conn, "perimetro", imp_v).misura.idee_al_mese_max
+            if not _misurata_prima(conn, s["catena"], slug) and len(gia) >= tetto:
+                raise Rifiutata(f"tetto mensile raggiunto: {len(gia)} idee misurate in {mese} nella catena "
+                                f"{s['catena']} (massimo {tetto}, perimetro v{imp_v}). L'idea aspetta il mese prossimo")
+        else:
+            pp = impostazioni.ultima(conn, "pipeline_prop")
+            imp_tipo, imp_v = "pipeline_prop", pp["versione"]
+        (rid,) = conn.execute(
+            "INSERT INTO run (slug, tipo, codice_versione, parametri, impostazione_tipo, impostazione_versione, autore) "
+            "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (slug, tipo, k["versione"], json.dumps(parametri), imp_tipo, imp_v, ruolo)).fetchone()
+        catena.aggiungi(conn, s["catena"], "run", {
+            "idea": slug, "run_id": rid, "tipo": tipo, "codice_versione": k["versione"], "codice_sha256": k["sha256"],
+            "parametri": parametri, f"{imp_tipo}_versione": imp_v})
+    return leggi(conn, rid)
+
+
+def _misurata_prima(conn: psycopg.Connection, catena_: str, slug: str) -> bool:
+    for (raw,) in conn.execute("SELECT raw FROM evento WHERE catena = %s AND idea = %s AND kind IN ('measure', 'run')",
+                               (catena_, slug)):
+        v = json.loads(raw)
+        if v["kind"] == "measure" or v.get("tipo") == "misura":
+            return True
+    return False
+
+
+# ---------------------------------------------------------------- lettura
+
+_COLS = ("r.id, r.slug, r.tipo, r.codice_versione, r.parametri, r.impostazione_tipo, r.impostazione_versione, "
+         "r.autore, r.chiesta_il, p.lavoratore, p.presa_il, e.esito, e.dal, e.al, e.motore_commit, e.dati, "
+         "e.parametri, e.metriche, e.report_ids, e.errore, e.durata_s, e.finita_il")
+_DA = "FROM run r LEFT JOIN run_presa p ON p.run_id = r.id LEFT JOIN run_esito e ON e.run_id = r.id"
+
+
+def _riga(t: tuple) -> dict:
+    (i, slug, tipo, cv, par, it, iv, aut, chiesta, lav, presa, esito, dal, al, commit, dati, usati, met,
+     rep, err, dur, finita) = t
+    stato = esito or ("in corso" if presa else "in coda")
+    iso = lambda x: x.isoformat() if x else None
+    return {"id": i, "slug": slug, "tipo": tipo, "codice_versione": cv, "parametri": par,
+            "impostazione": {"tipo": it, "versione": iv}, "autore": aut, "chiesta_il": iso(chiesta),
+            "stato": stato, "lavoratore": lav, "presa_il": iso(presa), "dal": iso(dal), "al": iso(al),
+            "motore_commit": commit, "dati": dati, "parametri_usati": usati, "metriche": met,
+            "report_ids": list(rep or []), "errore": err, "durata_s": float(dur) if dur is not None else None,
+            "finita_il": iso(finita)}
+
+
+def leggi(conn: psycopg.Connection, run_id: int) -> dict:
+    t = conn.execute(f"SELECT {_COLS} {_DA} WHERE r.id = %s", (run_id,)).fetchone()
+    if t is None:
+        raise NonTrovata(f"nessuna run {run_id}")
+    return _riga(t)
+
+
+def elenco(conn: psycopg.Connection, slug: str) -> list[dict]:
+    strategie.strategia(conn, slug)
+    return [_riga(t) for t in conn.execute(f"SELECT {_COLS} {_DA} WHERE r.slug = %s ORDER BY r.id", (slug,))]
+
+
+def per_ruolo(r: dict, ruolo: str) -> dict:
+    """Chi scrive non vede i numeri: all'agente solo quanti trade, niente report né dati. Anche per lo S1,
+    che guarda gli ultimi giorni (OOS): il netto lì sarebbe uno sguardo all'OOS."""
+    if ruolo == "mario":
+        return r
+    out = dict(r, report_ids=None, dati=None)
+    if r["metriche"] is not None:
+        out["metriche"] = {"trade": r["metriche"].get("trade")}
+    return out
+
+
+# ---------------------------------------------------------------- il lavoratore
+
+def recupera_interrotte(conn: psycopg.Connection) -> int:
+    """Run prese e mai finite da più di TIMEOUT_S: errore "interrotta" (il lavoratore è morto)."""
+    vecchie = conn.execute(
+        "SELECT p.run_id FROM run_presa p LEFT JOIN run_esito e ON e.run_id = p.run_id "
+        "WHERE e.run_id IS NULL AND p.presa_il < now() - make_interval(secs => %s)", (TIMEOUT_S + 60,)).fetchall()
+    for (rid,) in vecchie:
+        _chiudi(conn, rid, {"ok": False, "errore": "interrotta: il lavoratore si è fermato prima della fine"}, None, 0.0, [])
+    return len(vecchie)
+
+
+def prendi(conn: psycopg.Connection, lavoratore: str) -> int | None:
+    with conn.transaction():
+        r = conn.execute("SELECT r.id FROM run r WHERE NOT EXISTS (SELECT 1 FROM run_presa p WHERE p.run_id = r.id) "
+                         "ORDER BY r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED").fetchone()
+        if r is None:
+            return None
+        conn.execute("INSERT INTO run_presa (run_id, lavoratore) VALUES (%s, %s)", (r[0], lavoratore))
+    return r[0]
+
+
+def ambiente(dati_dir: Path) -> dict:
+    """L'ambiente del processo della strategia: niente segreti."""
+    env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ENGINE),
+           "DATALAKE_DATA": str(dati_dir), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    return env
+
+
+UTENTE = os.environ.get("LAB_RUN_UTENTE", "strategia")
+
+
+def utente_strategia() -> str | None:
+    """Se il servizio gira come root (il container), il codice della strategia gira come un utente senza
+    privilegi: non legge /proc/1/environ (DATABASE_URL, token) né scrive il codice del servizio.
+    Da root senza quell'utente non si esegue niente."""
+    if not hasattr(os, "geteuid") or os.geteuid() != 0:
+        return None
+    import pwd
+    try:
+        pwd.getpwnam(UTENTE)
+    except KeyError:
+        raise RuntimeError(f"il servizio gira come root e manca l'utente {UTENTE!r}: "
+                           "non eseguo codice di strategie come root (Dockerfile: useradd)") from None
+    return UTENTE
+
+
+def _commit_motore() -> str:
+    sha = os.environ.get("RAILWAY_GIT_COMMIT_SHA")
+    if sha:
+        return sha[:12]
+    try:
+        return subprocess.run(["git", "rev-parse", "--short=12", "HEAD"], cwd=ENGINE, capture_output=True,
+                              text=True, check=True).stdout.strip() or "?"
+    except (OSError, subprocess.CalledProcessError):
+        return "?"
+
+
+def esegui(conn: psycopg.Connection, run_id: int) -> dict:
+    r = leggi(conn, run_id)
+    k = strategie.codice(conn, r["slug"], "python", r["codice_versione"])
+    inizio = time.monotonic()
+    req = {"tipo": r["tipo"], "codice": k["testo"], "motore": k["motore"], "parametri": r["parametri"],
+           "nome": r["slug"], "dal": None, "al": None, "s1_giorni": None, "memoria_max": MEMORIA_MAX}
+    imp = impostazioni.modello(conn, r["impostazione"]["tipo"], r["impostazione"]["versione"])
+    if r["tipo"] == "misura":
+        req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
+    elif r["tipo"] == "is":
+        req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()
+    else:
+        req["s1_giorni"] = imp.finestre.s1_giorni
+    impronta = None
+    with tempfile.TemporaryDirectory(prefix=f"run{run_id}_") as tmp:
+        cart = Path(tmp)
+        try:
+            impronta = dati_lake.prepara(k["motore"]["simbolo"])
+            (cart / "richiesta.json").write_text(json.dumps(req))
+            utente = utente_strategia()
+            if utente:                                       # la cartella della run è sua
+                import pwd
+                u = pwd.getpwnam(utente)
+                os.chown(cart, u.pw_uid, u.pw_gid)
+                os.chown(cart / "richiesta.json", u.pw_uid, u.pw_gid)
+            p = subprocess.run([sys.executable, "-m", "lab.esecutore", str(cart)], cwd=ENGINE,
+                               env=ambiente(dati_lake.cartella()), timeout=TIMEOUT_S, capture_output=True,
+                               user=utente, group=utente)
+            f = cart / "risultato.json"
+            ris = json.loads(f.read_text()) if f.exists() else {
+                "ok": False, "errore": f"il processo non ha scritto un risultato (codice {p.returncode}; "
+                                       f"memoria oltre {MEMORIA_MAX // 2**20} MB?): "
+                                       + p.stderr.decode(errors="replace")[-1500:]}
+        except dati_lake.ErroreDati as e:
+            ris = {"ok": False, "errore": f"dati: {e}"}
+        except RuntimeError as e:
+            ris = {"ok": False, "errore": str(e)}
+        except subprocess.TimeoutExpired:
+            ris = {"ok": False, "errore": f"oltre {TIMEOUT_S} s"}
+        file_report = [(x["nome_file"], (cart / x["nome_file"]).read_bytes()) for x in ris.get("report", [])] if ris.get("ok") else []
+    return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)
+
+
+def _pulisci(x):
+    """NaN e infiniti (es. t con deviazione zero) diventano null: Postgres non li accetta nel JSON."""
+    if isinstance(x, float) and (x != x or x in (float("inf"), float("-inf"))):
+        return None
+    if isinstance(x, dict):
+        return {k: _pulisci(v) for k, v in x.items()}
+    if isinstance(x, list):
+        return [_pulisci(v) for v in x]
+    return x
+
+
+def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: float,
+            file_report: list[tuple[str, bytes]], k: dict | None = None) -> dict:
+    ris = _pulisci(ris)
+    r = leggi(conn, run_id)
+    s = strategie.strategia(conn, r["slug"])
+    rep_ids, errore = [], None if ris.get("ok") else ris.get("errore", "errore")
+    if ris.get("ok") and file_report:
+        try:
+            for nome, dati in file_report:
+                rep_ids.append(strategie.carica_report(conn, r["slug"], r["tipo"], k["doc_versione"], nome, dati,
+                                                       "motore")["id"])
+        except strategie.ErroreStrategia as e:            # es. idea uccisa mentre la run girava
+            errore = f"report non salvato: {e}"
+    esito = "fatta" if errore is None else "errore"
+    with conn.transaction():
+        conn.execute(
+            "INSERT INTO run_esito (run_id, esito, dal, al, motore_commit, dati, parametri, metriche, report_ids, "
+            "errore, durata_s) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+            (run_id, esito, ris.get("dal"), ris.get("al"), _commit_motore(), json.dumps(impronta),
+             json.dumps(ris.get("parametri")), json.dumps(ris.get("metriche")), rep_ids,
+             errore if errore is None else (errore + ("\n" + ris["traccia"] if ris.get("traccia") else ""))[:8000],
+             round(durata, 2)))
+        catena.aggiungi(conn, s["catena"], "run_esito", {"idea": r["slug"], "run_id": run_id, "esito": esito})
+        if esito == "fatta" and r["tipo"] == "misura":
+            per = impostazioni.modello(conn, "perimetro", r["impostazione"]["versione"])
+            dest = s["destinazione"] or "prop"
+            sotto = per.check_measure(ris["metriche"], dest)
+            catena.aggiungi(conn, s["catena"], "measure", {
+                "idea": r["slug"], "metrics": ris["metriche"], "run_id": run_id,
+                "perimetro_versione": r["impostazione"]["versione"], "destination": dest,
+                "sotto_soglia": sotto, "da_guardare": per.to_watch(ris["metriche"], dest)})
+    return leggi(conn, run_id)
+
+
+def esegui_prossima(conn: psycopg.Connection, lavoratore: str = "") -> dict | None:
+    rid = prendi(conn, lavoratore or socket.gethostname())
+    return esegui(conn, rid) if rid is not None else None
+
+
+def ciclo(pool, ferma: threading.Event, pausa_s: float = 2.0) -> None:
+    """Il lavoratore dentro il servizio: una run alla volta, finché `ferma` non è acceso."""
+    nome = f"{socket.gethostname()}:{os.getpid()}"
+    while not ferma.is_set():
+        try:
+            with pool.connection() as c:
+                recupera_interrotte(c)
+                fatta = esegui_prossima(c, nome)
+        except Exception:                                   # noqa: BLE001 - il lavoratore non muore
+            import traceback
+            traceback.print_exc()
+            fatta = None
+        if fatta is None:
+            ferma.wait(pausa_s)
