@@ -11,5 +11,6 @@ COPY . .
 # servizio (DATABASE_URL, token) da /proc/1/environ. Scrive solo la cache delle barre e la sua cartella.
 RUN useradd --system --no-create-home --shell /usr/sbin/nologin strategia \
  && mkdir -p /app/.cache && chown strategia:strategia /app/.cache
-# "::" ascolta IPv6 e IPv4: la rete privata di Railway è IPv6
-CMD ["sh", "-c", "exec .venv/bin/uvicorn lab.api:app --host :: --port ${PORT:-8080}"]
+# lab.avvia: su Railway "::" con un socket doppio IPv6 + IPv4 (la rete privata è IPv6, il controllo di salute
+# può arrivare in IPv4); in Docker Compose HOST=0.0.0.0
+CMD [".venv/bin/python", "-m", "lab.avvia"]
