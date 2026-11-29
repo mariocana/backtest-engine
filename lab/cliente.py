@@ -131,7 +131,8 @@ def c_stato(a):
 
 def c_cerca(a):
     r = get(a, "/cerca?q=" + q(" ".join(a.parole)))["risultati"]
-    _stampa(a, r, "\n".join(f"{x['slug']} [{x['stato']}, {x['passo']}] in {', '.join(x['trovato_in'])}: …{x['estratto']}…"
+    _stampa(a, r, "\n".join(f"{x['slug']} [{x['stato']}, {x['passo']}{', storico lab.py' if x['catena'] == 'storico' else ''}] "
+                            f"in {', '.join(x['trovato_in'])}: …{x['estratto']}…"
                             for x in r) or "niente nel Lab")
 
 
