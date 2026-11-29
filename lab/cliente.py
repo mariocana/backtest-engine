@@ -1,0 +1,376 @@
+#!/usr/bin/env python3
+"""Il client del Lab per le skill /ricerca e /lab e i loro agenti. Solo libreria standard, Python 3.9+.
+
+    python3 backtest-engine/lab/cliente.py --ruolo mario|agente|giudice [--json] <comando> ...
+
+Indirizzo e token dall'ambiente (mai nel repo): LAB_URL (default http://127.0.0.1:8010) e LAB_TOKEN_MARIO,
+LAB_TOKEN_AGENTE, LAB_TOKEN_GIUDICE. --ruolo sceglie quale token usare ed è obbligatorio: il desk usa mario,
+ricercatore, critico e coder usano agente, il judge usa giudice. Il server decide cosa ciascuno vede. Senza un
+default, un agente che dimentica il ruolo riceve un errore invece della vista di Mario.
+
+Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
+  stato [--catena registro|prova|tutte] [--tutti]   le strategie e a che punto sono (ricerca status, lab.py stato)
+  cerca <parole...>                                 cosa c'è già nel Lab (lab.py cerca)
+  idea <slug> --titolo T --porta user|researcher --orizzonte O --mercato M [--destinazione prop|live]
+       [--madre SLUG] [--catena registro|prova]     un'idea nasce, dentro il perimetro (ricerca idea)
+  mostra <slug>                                     stato, versioni, cronologia di una strategia
+  documento <slug> <tipo> <file|->                  carica ipotesi, critica, spec, dossier o nota (- = stdin)
+  leggi <slug> <tipo> [--versione N] [--a FILE]     l'ultima versione (o la N) di un documento
+  blocca <slug> [--versione N]                      pre-registra la SPEC (lab.py prereg + il commit)
+  codice <slug> <linguaggio> <file> (--spec N | --ipotesi N) [--motore-da CHIAVE | --motore JSON]
+                                                    carica EasyLanguage o Python; --motore-da prende i dati
+                                                    del motore da backtest-engine/strategie/__init__.py
+  esporta <slug> [--linguaggio easylanguage] [--versione N] [--a FILE]   il file per MultiCharts
+  run <slug> <misura|meccanica|s1|is|oos> [k=v ...] [--giorno AAAA-MM-GG] [--versione N] [--attendi]
+  run-leggi <id> [--attendi]
+  report <slug> <s1|is|oos> <file.xlsx> --spec N    carica un report di MultiCharts (solo mario)
+  giudica <slug> <fase> <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
+          [--micro M --book ID:MICRO[:COSTO_REPORT:COSTO_MICRO] ... --dal D --al D]
+  verbale <giudizio_id> [--esito invalido|sospeso|bug|passa|non passa] [--nota TESTO]
+  giudizi <slug>                                    i giudizi con i verdetti
+  replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
+  uccidi <slug> --passo critic|measure|user --motivo TESTO
+  annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
+  impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
+  verifica                                          le catene di hash
+"""
+from __future__ import annotations
+
+import argparse
+import ast
+import json
+import os
+import sys
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+
+ENGINE = Path(__file__).resolve().parents[1]
+RUOLI = ("mario", "agente", "giudice")
+
+
+class Errore(Exception):
+    pass
+
+
+# ---------------------------------------------------------------- HTTP
+
+def _chiama(a, metodo: str, percorso: str, corpo=None, dati: bytes | None = None, grezzo: bool = False):
+    url = os.environ.get("LAB_URL", "http://127.0.0.1:8010").rstrip("/") + "/api" + percorso
+    tok = os.environ.get(f"LAB_TOKEN_{a.ruolo.upper()}")
+    if not tok:
+        raise Errore(f"manca LAB_TOKEN_{a.ruolo.upper()} nell'ambiente (il token del ruolo {a.ruolo})")
+    h = {"Authorization": f"Bearer {tok}"}
+    body = None
+    if corpo is not None:
+        body, h["Content-Type"] = json.dumps(corpo).encode(), "application/json"
+    elif dati is not None:
+        body, h["Content-Type"] = dati, "application/octet-stream"
+    try:
+        with urllib.request.urlopen(urllib.request.Request(url, data=body, method=metodo, headers=h), timeout=600) as r:
+            b = r.read()
+            return b if grezzo else json.loads(b)
+    except urllib.error.HTTPError as e:
+        try:
+            d = json.loads(e.read()).get("detail")
+        except ValueError:
+            d = e.reason
+        if isinstance(d, dict):
+            dd = d.get("dettagli")
+            d = "; ".join(f"{'.'.join(map(str, x.get('loc', [])))}: {x.get('msg')}" for x in dd) if isinstance(dd, list) else dd
+        elif isinstance(d, list):
+            d = "; ".join(f"{'.'.join(map(str, x.get('loc', [])))}: {x.get('msg')}" for x in d)
+        raise Errore(f"{e.code}: {d}") from None
+    except urllib.error.URLError as e:
+        raise Errore(f"il Lab non risponde a {url}: {e.reason}") from None
+
+
+get = lambda a, p: _chiama(a, "GET", p)
+post = lambda a, p, c=None: _chiama(a, "POST", p, c if c is not None else {})
+q = urllib.parse.quote
+
+
+def _stampa(a, d, testo: str | None = None):
+    print(json.dumps(d, ensure_ascii=False, indent=2, default=str) if a.json or testo is None else testo)
+
+
+# ---------------------------------------------------------------- comandi
+
+def c_stato(a):
+    el = get(a, "/strategie")["strategie"]
+    if a.catena != "tutte":
+        el = [s for s in el if s["catena"] == a.catena]
+    if not a.tutti:
+        el = [s for s in el if s["stato"] != "DEBUNKED"]
+    righe = []
+    for s in sorted(el, key=lambda x: x["nata_il"]):
+        v = " ".join(f"{f}:{e}" for f, e in s.get("verdetti", {}).items())
+        extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" uccisa({s['uccisa']['passo']})" if s.get("uccisa") else ""
+        extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
+        righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} "
+                     f"{s.get('destinazione') or '':5} {v}{extra}")
+    _stampa(a, el, "\n".join(righe) or "nessuna strategia (--tutti mostra anche le DEBUNKED)")
+
+
+def c_cerca(a):
+    r = get(a, "/cerca?q=" + q(" ".join(a.parole)))["risultati"]
+    _stampa(a, r, "\n".join(f"{x['slug']} [{x['stato']}, {x['passo']}] in {', '.join(x['trovato_in'])}: …{x['estratto']}…"
+                            for x in r) or "niente nel Lab (per le strategie vecchie: python3 multicharts/docs/lab.py cerca ...)")
+
+
+def c_idea(a):
+    r = post(a, "/strategie", {"slug": a.slug, "titolo": a.titolo, "porta": a.porta, "orizzonte": a.orizzonte,
+                               "mercato": a.mercato, "destinazione": a.destinazione, "madre": a.madre, "catena": a.catena})
+    _stampa(a, r, f"idea {r['slug']} registrata ({r['porta']}, {r['orizzonte']}, {r['mercato']}, {r['destinazione']}, "
+                  f"catena {r['catena']}, perimetro v{r['perimetro_versione']})")
+
+
+def c_mostra(a):
+    d = get(a, f"/strategie/{q(a.slug)}")
+    doc = ", ".join(f"{t} v{v[-1]['versione']}" for t, v in d["documenti"].items())
+    cod = ", ".join(f"{l} v{v[-1]['versione']} ({v[-1]['doc_tipo']} v{v[-1]['doc_versione']})" for l, v in d["codice"].items())
+    rep = ", ".join(f"#{x['id']} {x['fase']} {x['fonte']}" for x in d["report"] or [])
+    t = [f"{d['slug']}: {d['titolo']}", f"  stato {d['stato']}, passo {d['passo']}, verdetti {d['verdetti']}",
+         f"  documenti: {doc or '—'}", f"  codice: {cod or '—'}"]
+    if d["report"] is not None:
+        t.append(f"  report: {rep or '—'}")
+    t.append("  cronologia:")
+    for e in d["cronologia"][-15:]:
+        info = {k: v for k, v in e.items() if k not in ("seq", "ts", "kind", "catena", "idea", "hash", "prev", "importato")}
+        t.append(f"    {e['ts'][:16]} {e['kind']:12} {json.dumps(info, ensure_ascii=False)[:150]}")
+    _stampa(a, d, "\n".join(t))
+
+
+def c_documento(a):
+    testo = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf8")
+    r = post(a, f"/strategie/{q(a.slug)}/documenti/{a.tipo}", {"testo": testo})
+    _stampa(a, r, f"{a.slug}: {a.tipo} v{r['versione']} caricata (sha {r['sha256'][:12]})")
+
+
+def c_leggi(a):
+    r = get(a, f"/strategie/{q(a.slug)}/documenti/{a.tipo}" + (f"?versione={a.versione}" if a.versione else ""))
+    if a.a:
+        Path(a.a).write_text(r["testo"], encoding="utf8")
+        print(f"{a.slug}: {a.tipo} v{r['versione']} scritta in {a.a}")
+    else:
+        _stampa(a, r, r["testo"])
+
+
+def c_blocca(a):
+    v = a.versione or get(a, f"/strategie/{q(a.slug)}/documenti/spec")["versione"]
+    r = post(a, f"/strategie/{q(a.slug)}/spec/{v}/blocca")
+    p = r["preregistrazione"]
+    t = [f"{a.slug}: SPEC v{v} bloccata il {r['bloccata_il']} (pre-registrata)",
+         f"  via {p['via']}, k dichiarato {p['k_dichiarato']}, varianti IS nella famiglia {p['varianti_is_famiglia']}, "
+         f"k usato {p['k']}, soglia t via B {p['soglia_t_via_b']}"]
+    t += [f"  ATTENZIONE: {x}" for x in p["avvisi"]]
+    _stampa(a, r, "\n".join(t))
+
+
+def motore_da_registro(chiave: str) -> tuple[dict, Path]:
+    """I dati del motore di una strategia da backtest-engine/strategie/__init__.py, letti senza importarlo."""
+    init = ENGINE / "strategie" / "__init__.py"
+    albero = ast.parse(init.read_text(encoding="utf8"))
+    moduli = {n.names[0].asname or n.names[0].name: n.module for n in albero.body
+              if isinstance(n, ast.ImportFrom) and n.level == 1}
+    for n in albero.body:
+        if isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "STRATEGIE" for t in n.targets):
+            for k, v in zip(n.value.keys, n.value.values):
+                if ast.literal_eval(k) != chiave:
+                    continue
+                m = {}
+                for kw in v.keywords:
+                    if kw.arg == "classe":
+                        m["classe"] = kw.value.id
+                    else:
+                        m[kw.arg] = ast.literal_eval(kw.value)
+                m["tf"] = list(m["tf"])
+                return m, ENGINE / "strategie" / f"{moduli[m['classe']]}.py"
+    raise Errore(f"{chiave!r} non è in backtest-engine/strategie/__init__.py")
+
+
+def c_codice(a):
+    motore = json.loads(a.motore) if a.motore else None
+    if a.motore_da:
+        motore, _ = motore_da_registro(a.motore_da)
+    r = post(a, f"/strategie/{q(a.slug)}/codice/{a.linguaggio}", {
+        "testo": Path(a.file).read_text(encoding="utf8"), "nome_file": Path(a.file).name,
+        "spec_versione": a.spec, "ipotesi_versione": a.ipotesi, "motore": motore})
+    _stampa(a, r, f"{a.slug}: {a.linguaggio} v{r['versione']} caricato, legato a {r['doc_tipo']} v{r['doc_versione']} "
+                  f"(sha {r['sha256'][:12]})")
+
+
+def c_esporta(a):
+    v = a.versione or get(a, f"/strategie/{q(a.slug)}/codice/{a.linguaggio}")["versione"]
+    b = _chiama(a, "GET", f"/strategie/{q(a.slug)}/codice/{a.linguaggio}/esporta?versione={v}", grezzo=True)
+    if a.a:
+        Path(a.a).write_bytes(b)
+        print(f"{a.slug}: {a.linguaggio} v{v} in {a.a}")
+    else:
+        sys.stdout.write(b.decode("utf8"))
+
+
+def _attendi(a, r):
+    while r["stato"] in ("in coda", "in corso"):
+        time.sleep(3)
+        r = get(a, f"/run/{r['id']}")
+    return r
+
+
+def _run_testo(r):
+    t = [f"run {r['id']} {r['tipo']} di {r['slug']}: {r['stato']}" + (f" ({r['dal']} -> {r['al']})" if r.get("dal") else "")]
+    if r.get("errore"):
+        t.append("  errore: " + r["errore"].splitlines()[0])
+    m = r.get("metriche") or {}
+    for k, v in m.items():
+        t.append(f"  {k:30} {json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}")
+    if r.get("report_ids"):
+        t.append(f"  report: {', '.join('#' + str(x) for x in r['report_ids'])}")
+    return "\n".join(t)
+
+
+def c_run(a):
+    par = {}
+    for x in a.parametri:
+        k, v = x.split("=", 1)
+        par[k] = (v.lower() == "true") if v.lower() in ("true", "false") else (int(v) if v.lstrip("-").isdigit() else float(v))
+    r = post(a, f"/strategie/{q(a.slug)}/run", {"tipo": a.tipo, "parametri": par, "codice_versione": a.versione,
+                                                "giorno": a.giorno})
+    if a.attendi:
+        r = _attendi(a, r)
+    _stampa(a, r, _run_testo(r))
+
+
+def c_run_leggi(a):
+    r = get(a, f"/run/{a.id}")
+    if a.attendi:
+        r = _attendi(a, r)
+    _stampa(a, r, _run_testo(r))
+
+
+def c_report(a):
+    r = _chiama(a, "POST", f"/strategie/{q(a.slug)}/report?fase={a.fase}&spec_versione={a.spec}&nome_file={q(Path(a.file).name)}",
+                dati=Path(a.file).read_bytes())
+    _stampa(a, r, f"{a.slug}: report #{r['id']} {r['fase']} ({r['fonte']}), {r['n_trade']} trade, SPEC v{r['spec_versione']}")
+
+
+def _giudizio_testo(g):
+    t = [g.get("output", "").rstrip()] if g.get("output") else []
+    t += [f"AVVISO: {x}" for x in g.get("avvisi", [])]
+    t += [f"DA CONFERMARE: {p[1]}" for p in g.get("prelim", []) if p[0] == "?"]
+    t += [f"PRELIMINARE NO: {p[1]}" for p in g.get("prelim", []) if p[0] == "NO"]
+    t.append(f"GIUDIZIO {g['id']} ({g['fase']}): esito dello script {g.get('esito_script')}"
+             + "".join(f" · verdetto {v['esito']}" for v in g.get("verdetti", [])))
+    return "\n".join(t)
+
+
+def c_giudica(a):
+    corpo = {"fase": a.fase, "report_id": a.report_id, "report_x10_id": a.x10, "entrata": a.entrata,
+             "max_giorno": a.max_giorno, "flat": a.flat, "micro": a.micro, "dal": a.dal, "al": a.al, "book": []}
+    for b in a.book:
+        p = b.split(":")
+        corpo["book"].append({"report_id": int(p[0]), "micro": float(p[1]),
+                              "costo_report": float(p[2]) if len(p) > 2 else None,
+                              "costo_micro": float(p[3]) if len(p) > 3 else None})
+    g = post(a, f"/strategie/{q(a.slug)}/giudizi", corpo)
+    _stampa(a, g, _giudizio_testo(g) + f"\nOra: verbale {g['id']} [--esito invalido|sospeso|bug] --nota \"...\"")
+
+
+def c_verbale(a):
+    g = post(a, f"/giudizi/{a.id}/verbale", {"esito": a.esito, "nota": a.nota})
+    v = g["verdetti"][-1]
+    _stampa(a, g, f"verbale del giudizio {a.id} ({g['fase']}): {v['esito']}")
+
+
+def c_giudizi(a):
+    gg = get(a, f"/strategie/{q(a.slug)}/giudizi")["giudizi"]
+    _stampa(a, gg, "\n".join(f"#{g['id']} {g['fase']:4} script {g.get('esito_script', '—')}"
+                             + "".join(f" · {v['esito']}" for v in g["verdetti"]) for g in gg) or "nessun giudizio")
+
+
+def c_replica(a):
+    r = post(a, f"/giudizi/{a.id}/replica", {"report_mc_id": a.report_mc_id})
+    _stampa(a, r, r["testo"])
+
+
+def c_uccidi(a):
+    r = post(a, f"/strategie/{q(a.slug)}/uccidi", {"passo": a.passo, "motivo": a.motivo})
+    _stampa(a, r, f"{a.slug}: chiusa al passo {a.passo} ({r['stato']})")
+
+
+def c_annota(a):
+    r = post(a, "/note", {"slug": None if a.slug == "-" else a.slug, "testo": a.testo})
+    _stampa(a, r, f"annotato ({'log generale' if a.slug == '-' else a.slug}, voce {r['seq']})")
+
+
+def c_impostazione(a):
+    r = get(a, f"/impostazioni/{a.tipo}" + (f"?versione={a.versione}" if a.versione else ""))
+    _stampa(a, r, f"{a.tipo} v{r['versione']} ({r['autore']}, {r['creata_il'][:10]}): {r['nota']}\n"
+                  + json.dumps(r["corpo"], ensure_ascii=False, indent=2))
+
+
+def c_verifica(a):
+    r = get(a, "/verifica")
+    righe = [f"{x['catena']:14} {x['voci']:5} voci  {'ok' if x['ok'] else 'ROTTA: ' + x['errore']}" for x in r["catene"]]
+    righe += [f"{x['tipo']:14} {x['versioni']:5} vers. {'ok' if x['ok'] else 'ROTTA: ' + x['errore']}" for x in r["impostazioni"]]
+    _stampa(a, r, "\n".join(righe))
+
+
+# ---------------------------------------------------------------- argomenti
+
+def parser() -> argparse.ArgumentParser:
+    ap = argparse.ArgumentParser(prog="cliente.py", description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--ruolo", choices=RUOLI, required=True, help="obbligatorio: nessun ruolo di default")
+    ap.add_argument("--json", action="store_true", help="l'uscita grezza dell'API")
+    sub = ap.add_subparsers(dest="cmd", required=True)
+
+    def cmd(nome, fn, *argomenti):
+        p = sub.add_parser(nome)
+        for nomi, kw in argomenti:
+            p.add_argument(*nomi, **kw)
+        p.set_defaults(fn=fn)
+
+    A = lambda *n, **k: (n, k)
+    cmd("stato", c_stato, A("--catena", default="registro", choices=["registro", "prova", "tutte"]), A("--tutti", action="store_true"))
+    cmd("cerca", c_cerca, A("parole", nargs="+"))
+    cmd("idea", c_idea, A("slug"), A("--titolo", required=True), A("--porta", required=True, choices=["user", "researcher"]),
+        A("--orizzonte", required=True), A("--mercato", required=True), A("--destinazione", default="prop"),
+        A("--madre"), A("--catena", default="registro", choices=["registro", "prova"]))
+    cmd("mostra", c_mostra, A("slug"))
+    cmd("documento", c_documento, A("slug"), A("tipo", choices=["ipotesi", "critica", "spec", "dossier", "nota"]), A("file"))
+    cmd("leggi", c_leggi, A("slug"), A("tipo"), A("--versione", type=int), A("--a"))
+    cmd("blocca", c_blocca, A("slug"), A("--versione", type=int))
+    cmd("codice", c_codice, A("slug"), A("linguaggio", choices=["easylanguage", "python"]), A("file"),
+        A("--spec", type=int), A("--ipotesi", type=int), A("--motore-da"), A("--motore"))
+    cmd("esporta", c_esporta, A("slug"), A("--linguaggio", default="easylanguage"), A("--versione", type=int), A("--a"))
+    cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos"]), A("parametri", nargs="*"),
+        A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
+    cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
+    cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
+    cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos", "book"]), A("report_id", type=int),
+        A("--x10", type=int), A("--entrata"), A("--max-giorno", type=int), A("--flat", action="store_true"),
+        A("--micro", type=float), A("--book", action="append", default=[]), A("--dal"), A("--al"))
+    cmd("verbale", c_verbale, A("id", type=int), A("--esito"), A("--nota"))
+    cmd("giudizi", c_giudizi, A("slug"))
+    cmd("replica", c_replica, A("id", type=int), A("report_mc_id", type=int))
+    cmd("uccidi", c_uccidi, A("slug"), A("--passo", required=True, choices=["critic", "measure", "user"]), A("--motivo", required=True))
+    cmd("annota", c_annota, A("slug"), A("testo"))
+    cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
+    cmd("verifica", c_verifica)
+    return ap
+
+
+def main(argv=None) -> int:
+    a = parser().parse_args(argv)
+    try:
+        a.fn(a)
+    except Errore as e:
+        print(f"lab: {e}", file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())

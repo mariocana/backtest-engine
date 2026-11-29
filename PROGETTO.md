@@ -234,6 +234,18 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    Il proxy `/lab/*` aggiunge il token di Mario (Caddyfile su Railway e in locale, vite in sviluppo). Verificata
    chiamata per chiamata attraverso il proxy; non vista in un browser (qui il browser headless non parte).
 7. **Skill e agenti**: `ricerca` e `lab.py` diventano client dell'API; si aggiornano le skill `/lab` e `/ricerca`.
+   **Fatta il 29/11/2026:**
+   - client `lab/cliente.py` (solo libreria standard, Python 3.9);
+   - run `meccanica`, `cerca`, `annota` e il controllo della pre-registrazione al blocco;
+   - `/ricerca`, `/lab` e i cinque agenti riscritti sul client, con un ruolo per ciascuno: desk `mario`,
+     ricercatore, critico e coder `agente`, judge `giudice`.
+
+   Le versioni di prima sono in `trading-lab/.claude/archivio-prima-del-lab/` (`.claude` non è in git).
+
+   **Aperti:**
+   - il book di riferimento (DPB) è una strategia vecchia, quindi il suo OOS non è nel Lab: per il gate
+     marginale va registrata (riesportando l'OOS) o importata con lo storico;
+   - le strategie vecchie restano su `lab.py`.
 
 ## Decisioni sul k
 

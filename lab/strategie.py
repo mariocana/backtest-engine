@@ -517,3 +517,65 @@ def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione:
             "idea": slug, "report_id": rid, "fase": fase, "fonte": r.fonte, "spec_versione": spec_versione,
             "pipeline_versione": pipe["versione"], "sha256": h, "export_time": r.export_time.isoformat()})
     return report(conn, rid, con_trade=False)
+
+
+# ---------------------------------------------------------------- diario e ricerca (fase 7)
+
+def annota(conn: psycopg.Connection, slug: str | None, testo: str, autore: str) -> dict:
+    """Il diario (lab.py annota): una voce `note` nella catena, come quelle del registro. Senza slug è il
+    log generale (catena registro): decisioni, idee scartate senza una strategia."""
+    if not testo.strip():
+        raise Rifiutata("nota vuota")
+    with conn.transaction():
+        if slug is None:
+            v = catena.aggiungi(conn, "registro", "note", {"idea": None, "text": testo.strip(), "autore": autore})
+        else:
+            _lock(conn, slug)
+            s = strategia(conn, slug)
+            v = catena.aggiungi(conn, s["catena"], "note", {"idea": slug, "text": testo.strip(), "autore": autore})
+    return v
+
+
+def note_generali(conn: psycopg.Connection, limite: int = 200) -> list[dict]:
+    return [json.loads(r[0]) for r in conn.execute(
+        "SELECT raw FROM evento WHERE catena = 'registro' AND kind = 'note' AND idea IS NULL ORDER BY seq DESC LIMIT %s",
+        (limite,))]
+
+
+def cerca(conn: psycopg.Connection, termini: list[str], vede_numeri: bool) -> list[dict]:
+    """Cosa c'è già su un'idea (lab.py cerca): nelle strategie del Lab, per slug e titolo, nell'ultima versione
+    dei documenti e nelle note. All'agente solo ipotesi, critiche e SPEC (niente dossier, note, motivi)."""
+    termini = [t.lower() for t in termini if t.strip()]
+    if not termini:
+        raise Rifiutata("cerca: almeno una parola")
+    tipi = DOC_TIPI if vede_numeri else DOC_AGENTE_LEGGE
+    testi: dict[str, list[tuple[str, str]]] = {}
+    for slug, titolo in conn.execute("SELECT slug, titolo FROM strategia"):
+        testi.setdefault(slug, []).append(("nome", f"{slug} {titolo}"))
+    for slug, tipo, testo in conn.execute(
+            "SELECT DISTINCT ON (slug, tipo) slug, tipo, testo FROM documento WHERE tipo = ANY(%s) "
+            "ORDER BY slug, tipo, versione DESC", (list(tipi),)):
+        testi.setdefault(slug, []).append((tipo, testo))
+    if vede_numeri:
+        for (raw,) in conn.execute("SELECT raw FROM evento WHERE kind IN ('note', 'killed') AND idea IS NOT NULL"):
+            v = json.loads(raw)
+            testi.setdefault(v["idea"], []).append(("nota" if v["kind"] == "note" else "uccisione",
+                                                    v.get("text") or v.get("reason") or ""))
+    out = []
+    for slug, voci in testi.items():
+        dove, estratto = [], ""
+        for nome, t in voci:
+            basso = t.lower()
+            if all(x in basso for x in termini):
+                dove.append(nome)
+                if not estratto:
+                    i = basso.find(termini[0])
+                    estratto = " ".join(t[max(0, i - 80):i + 160].split())
+        if dove:
+            try:
+                s = strategia(conn, slug)
+            except NonTrovata:
+                continue
+            out.append({"slug": slug, "titolo": s["titolo"], "catena": s["catena"], **stato(conn, slug),
+                        "trovato_in": dove, "estratto": estratto})
+    return sorted(out, key=lambda x: (x["catena"] != "registro", x["slug"]))[:50]

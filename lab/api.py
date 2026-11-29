@@ -39,6 +39,12 @@ Fase 5a, giudizi e verdetti (mario e giudice; l'agente vede solo fase ed esito):
     GET  /api/giudizi/{id}                                    un giudizio: esito dello script, metriche, preliminari, avvisi, testo
     POST /api/giudizi/{id}/verbale                            {esito?, nota?}: l'esito dello script, o invalido / sospeso / bug
 
+Fase 7, per i client locali (lab/cliente.py):
+    GET  /api/cerca?q=parole                                  cosa c'è già (lab.py cerca); all'agente niente dossier e note
+    POST /api/note {slug?, testo}                             il diario (lab.py annota); senza slug, il log generale
+    GET  /api/note                                            il log generale (mario, giudice)
+    GET  /api/strategie/{slug}/spec/{v}/preregistrazione      via, k, varianti della famiglia, soglia t (lab.py prereg)
+
 Fase 5b (mario e giudice):
     POST /api/strategie/{slug}/run {tipo: "oos"}              l'OOS dal motore: dopo l'IS passato, una volta sola
     POST /api/strategie/{slug}/giudizi {fase: "book", report_id, micro, book: [{report_id, micro, costo_report?,
@@ -346,7 +352,13 @@ def documento_leggi(r: Ruolo, c: Conn, slug: str, tipo: str, versione: Annotated
 
 @app.post("/api/strategie/{slug}/spec/{versione}/blocca", status_code=201)
 def spec_blocca(r: Scrive, c: Conn, slug: str, versione: int):
-    return _esegui(strategie.blocca_spec, c, slug, versione)
+    d = _esegui(strategie.blocca_spec, c, slug, versione)
+    return d | {"preregistrazione": verdetti.preregistrazione(c, slug, versione)}
+
+
+@app.get("/api/strategie/{slug}/spec/{versione}/preregistrazione")
+def spec_prereg(r: Ruolo, c: Conn, slug: str, versione: int):
+    return _esegui(verdetti.preregistrazione, c, slug, versione)
 
 
 @app.post("/api/strategie/{slug}/codice/{linguaggio}", status_code=201)
@@ -400,11 +412,12 @@ class NuovaRun(BaseModel):
     tipo: str
     parametri: dict = {}
     codice_versione: int | None = None
+    giorno: str | None = None                # solo meccanica: i trade di quel giorno
 
 
 @app.post("/api/strategie/{slug}/run", status_code=201)
 def run_nuova(r: Annotated[str, Depends(permessi("mario", "agente", "giudice"))], c: Conn, slug: str, body: NuovaRun):
-    return run.per_ruolo(_esegui(run.chiedi, c, slug, body.tipo, r, body.parametri, body.codice_versione), r)
+    return run.per_ruolo(_esegui(run.chiedi, c, slug, body.tipo, r, body.parametri, body.codice_versione, body.giorno), r)
 
 
 @app.get("/api/strategie/{slug}/run")
@@ -477,3 +490,26 @@ def giudizio_leggi(r: Ruolo, c: Conn, giudizio_id: int):
 @app.post("/api/giudizi/{giudizio_id}/verbale", status_code=201)
 def giudizio_verbale(r: Giudica, c: Conn, giudizio_id: int, body: Verbale):
     return _esegui(verdetti.verbale, c, giudizio_id, r, body.esito, body.nota)
+
+
+# ---------------------------------------------------------------- client locali (fase 7)
+
+class Nota(BaseModel):
+    slug: str | None = None
+    testo: str
+
+
+@app.get("/api/cerca")
+def cerca(r: Ruolo, c: Conn, q: str):
+    return {"risultati": _esegui(strategie.cerca, c, q.split(), auth.vede_numeri(r))}
+
+
+@app.post("/api/note", status_code=201)
+def nota_nuova(r: Ruolo, c: Conn, body: Nota):
+    v = _esegui(strategie.annota, c, body.slug, body.testo, r)
+    return per_ruolo(v, r)
+
+
+@app.get("/api/note")
+def note(r: Numeri, c: Conn, limite: Annotated[int, Query(ge=1, le=1000)] = 200):
+    return {"note": strategie.note_generali(c, limite)}

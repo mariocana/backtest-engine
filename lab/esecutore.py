@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"s1"|"is"|"oos", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -79,6 +79,16 @@ def esegui(req: dict, cartella: Path) -> dict:
     trade, usati = _gira(st, dal, al, req["parametri"])
     dollari = [t.dollari(m["punto"], m["comm_lato"]) for t in trade]
     out = {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": []}
+
+    if req["tipo"] == "meccanica":                  # come meccanica.py: niente che dica se guadagna
+        import meccanica
+        if req.get("giorno"):
+            g = dt.date.fromisoformat(req["giorno"])
+            out["metriche"] = {"giorno": req["giorno"], "trade": [list(x) for x in meccanica.del_giorno(trade, g)]}
+            return out
+        giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}
+        out["metriche"] = meccanica.meccanica(trade, len(giorni))
+        return out
 
     if req["tipo"] == "misura":                     # come misura.misura_strategia()
         giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}

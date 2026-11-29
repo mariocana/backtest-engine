@@ -1,0 +1,189 @@
+"""Il client delle skill (lab/cliente.py) contro un Lab vero, in un thread: il flusso di /ricerca e i ruoli."""
+import contextlib
+import io
+import json
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.request
+
+import pytest
+
+from lab import cliente
+from lab.semina import TRADING_LAB, semina
+from lab.tests.test_run import STRATEGIA, scrivi_csv
+
+TOK = {"mario": "m" * 40, "agente": "a" * 40, "giudice": "g" * 40}
+
+
+@pytest.fixture
+def lab_url(db_url, tmp_path, monkeypatch):
+    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
+        pytest.skip("serve research-engine accanto a backtest-engine")
+    from lab import db
+    with db.connetti(db_url) as c:
+        db.migra(c)
+        semina(c)
+    scrivi_csv(tmp_path / "dati" / "multicharts" / "NQ_1min.csv")
+    with socket.socket() as s:
+        s.bind(("127.0.0.1", 0))
+        porta = s.getsockname()[1]
+    for k, v in {"HOST": "127.0.0.1", "PORT": str(porta), "DATABASE_URL": db_url, "LAB_WORKER": "1",
+                 "LAB_DATI": str(tmp_path / "dati"), "LAB_URL": f"http://127.0.0.1:{porta}",
+                 **{f"LAB_TOKEN_{r.upper()}": t for r, t in TOK.items()}}.items():
+        monkeypatch.setenv(k, v)
+    monkeypatch.delenv("DATALAKE_URL", raising=False)
+    from lab import avvia
+    threading.Thread(target=avvia.main, daemon=True).start()
+    for _ in range(100):
+        try:
+            urllib.request.urlopen(f"http://127.0.0.1:{porta}/health", timeout=1)
+            break
+        except OSError:
+            time.sleep(0.1)
+    return f"http://127.0.0.1:{porta}"
+
+
+def lab(*argv, ruolo="mario", stdin=None):
+    out, err = io.StringIO(), io.StringIO()
+    vecchio = cliente.sys.stdin
+    if stdin is not None:
+        cliente.sys.stdin = io.StringIO(stdin)
+    try:
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(err):
+            rc = cliente.main(["--ruolo", ruolo, *argv])
+    finally:
+        cliente.sys.stdin = vecchio
+    return rc, out.getvalue(), err.getvalue()
+
+
+def test_il_flusso_di_ricerca_dal_client(lab_url, tmp_path):
+    rc, out, _ = lab("idea", "fine_mese", "--titolo", "Flussi di fine mese", "--porta", "user",
+                     "--orizzonte", "intraday", "--mercato", "NQ")
+    assert rc == 0 and "idea fine_mese registrata" in out and "perimetro v1" in out
+    rc, _, err = lab("idea", "oro", "--titolo", "t", "--porta", "user", "--orizzonte", "intraday", "--mercato", "GC")
+    assert rc == 1 and "mancano i dati" in err
+    ipotesi = tmp_path / "hypothesis.md"
+    ipotesi.write_text("## Regola eseguibile\nlong alle 9:30, fuori alle 14\n")
+    assert "ipotesi v1" in lab("documento", "fine_mese", "ipotesi", str(ipotesi), ruolo="agente")[1]
+    assert "critica v1" in lab("documento", "fine_mese", "critica", "-", ruolo="agente", stdin="VERDETTO: GO\n")[1]
+
+    # il coder carica la strategia legata all'ipotesi e guarda solo la meccanica
+    py = tmp_path / "fine_mese.py"
+    py.write_text(STRATEGIA)
+    motore = json.dumps(dict(classe="Prova", simbolo="NQ", tf=[5], punto=20.0, comm_lato=7.5, riscaldamento=1))
+    rc, out, err = lab("codice", "fine_mese", "python", str(py), "--ipotesi", "1", "--motore", motore, ruolo="agente")
+    assert rc == 0 and "legato a ipotesi v1" in out, err
+    rc, out, err = lab("run", "fine_mese", "meccanica", "--attendi", ruolo="agente")
+    assert rc == 0 and "meccanica di fine_mese: fatta" in out, err + out
+    assert "giorni_con_trade" in out and "ingressi_orari_piu_frequenti" in out and "netto" not in out
+    rc, out, _ = lab("run", "fine_mese", "meccanica", "--giorno", "2024-01-03", "--attendi", ruolo="agente")
+    assert rc == 0 and "P.L" in out
+
+    # la misura: il desk (mario) vede i numeri, l'agente no
+    rc, out, _ = lab("run", "fine_mese", "misura", "--attendi")
+    assert rc == 0 and "errori_standard" in out
+    rid = int(out.split()[1])
+    assert "errori_standard" not in lab("run-leggi", str(rid), ruolo="agente")[1]
+
+    assert lab("documento", "fine_mese", "dossier", "-", stdin="dossier con i numeri")[0] == 0
+    rc, _, err = lab("leggi", "fine_mese", "dossier", ruolo="agente")
+    assert rc == 1 and "403" in err
+    assert "dossier con i numeri" in lab("leggi", "fine_mese", "dossier", ruolo="giudice")[1]
+
+    # diario, ricerca, stato, uccisione
+    assert "annotato (fine_mese" in lab("annota", "fine_mese", "**Misurata.** sotto soglia")[1]
+    assert "annotato (log generale" in lab("annota", "-", "**Idea scartata: gap fade.** già morta")[1]
+    rc, out, _ = lab("cerca", "fine", "mese", ruolo="agente")
+    assert "fine_mese" in out and "dossier" not in out
+    assert "fine_mese" in lab("cerca", "sotto", "soglia")[1]
+    assert lab("uccidi", "fine_mese", "--passo", "user", "--motivo", "x", ruolo="agente")[0] == 1      # agente: solo critic
+    assert "chiusa al passo measure" in lab("uccidi", "fine_mese", "--passo", "measure", "--motivo", "sotto soglia")[1]
+    assert "fine_mese" not in lab("stato")[1] and "fine_mese" in lab("stato", "--tutti")[1]
+    assert "registro" in lab("verifica")[1] and "ROTTA" not in lab("verifica")[1]
+
+
+def test_dalla_spec_al_codice_easylanguage(lab_url, tmp_path):
+    lab("idea", "obo_cli", "--titolo", "OBO", "--porta", "user", "--orizzonte", "intraday", "--mercato", "NQ")
+    spec = tmp_path / "SPEC.md"
+    spec.write_text("# SPEC\n## Pre-registrazione\n- via: B\n- k-varianti: 2\n")
+    lab("documento", "obo_cli", "spec", str(spec), ruolo="agente")
+    rc, out, _ = lab("blocca", "obo_cli", ruolo="agente")
+    assert rc == 0 and "via B, k dichiarato 2" in out and "soglia t via B 0.56" in out and "ATTENZIONE" not in out
+    el = tmp_path / "ObCli.txt"
+    el.write_text("Inputs: x(1);\n")
+    assert "easylanguage v1" in lab("codice", "obo_cli", "easylanguage", str(el), "--spec", "1", ruolo="agente")[1]
+    dove = tmp_path / "esportato.txt"
+    lab("esporta", "obo_cli", "--a", str(dove))
+    assert dove.read_text() == "Inputs: x(1);\n"
+    rc, _, err = lab("giudica", "obo_cli", "s1", "1", ruolo="agente")
+    assert rc == 1 and "403" in err
+
+
+def test_motore_dal_registro_senza_importarlo():
+    if not (cliente.ENGINE / "strategie" / "__init__.py").exists():
+        pytest.skip("backtest-engine/strategie non c'è")
+    m, f = cliente.motore_da_registro("gar")
+    assert m == {"classe": "GAR", "simbolo": "GC", "tf": [15], "punto": 100.0, "comm_lato": 12.5, "riscaldamento": 5,
+                 "tick": 0.1, "ore": 1} and f.name == "gar.py"
+    with pytest.raises(cliente.Errore, match="non è in"):
+        cliente.motore_da_registro("inesistente")
+
+
+def test_senza_token_o_senza_lab(monkeypatch):
+    monkeypatch.delenv("LAB_TOKEN_AGENTE", raising=False)
+    assert "manca LAB_TOKEN_AGENTE" in lab("stato", ruolo="agente")[2]
+    monkeypatch.setenv("LAB_TOKEN_MARIO", "x" * 40)
+    monkeypatch.setenv("LAB_URL", "http://127.0.0.1:9")
+    assert "il Lab non risponde" in lab("stato")[2]
+
+
+@pytest.mark.skipif(not shutil.which("python3"), reason="niente python3 di sistema")
+def test_gira_col_python_di_sistema():
+    """Le skill lo lanciano con il python3 del Mac (3.9): niente sintassi più nuova."""
+    r = subprocess.run(["python3", str(cliente.Path(cliente.__file__)), "--help"], capture_output=True, text=True)
+    assert r.returncode == 0 and "stato" in r.stdout, r.stderr
+
+
+def test_il_ruolo_e_obbligatorio():
+    with pytest.raises(SystemExit) as e, contextlib.redirect_stderr(io.StringIO()):
+        cliente.main(["stato"])
+    assert e.value.code != 0
+
+
+def test_il_giudice_dal_client(lab_url):
+    """Quello che lanciano lab-judge e il desk di /lab: report, giudica s1 con le opzioni, verbale, giudizi."""
+    from lab.tests.test_verdetti import OBO, ridata
+    s1, x10 = OBO / "reports" / "OBO_S1_100gg.xlsx", OBO / "reports" / "OBO_S1_100gg_x10.xlsx"
+    if not s1.exists():
+        pytest.skip("servono i report di multicharts")
+    lab("idea", "obo_g", "--titolo", "OBO", "--porta", "user", "--orizzonte", "intraday", "--mercato", "NQ")
+    lab("documento", "obo_g", "spec", str(OBO / "SPEC.md"), ruolo="agente")
+    lab("blocca", "obo_g", ruolo="agente")
+    import tempfile
+    from pathlib import Path
+    with tempfile.TemporaryDirectory() as tmp:
+        ids = []
+        for f in (s1, x10):
+            p = Path(tmp) / f.name
+            p.write_bytes(ridata(f))
+            rc, out, err = lab("report", "obo_g", "s1", str(p), "--spec", "1")
+            assert rc == 0 and "33 trade" in out, err
+            ids.append(out.split("#")[1].split()[0])
+        rc, _, err = lab("report", "obo_g", "s1", str(p), "--spec", "1", ruolo="giudice")
+        assert rc == 1 and "403" in err                                       # il giudice non carica
+    rc, out, err = lab("giudica", "obo_g", "s1", ids[0], "--x10", ids[1], "--entrata", "0900-1215",
+                       "--max-giorno", "4", "--flat", ruolo="giudice")
+    assert rc == 0, err
+    assert "OK   scaling x10" in out and "esito dello script passa" in out and "Ora: verbale" in out
+    gid = out.split("GIUDIZIO ")[1].split()[0]
+    rc, out, _ = lab("verbale", gid, "--nota", "**Passa.** preliminari come da checklist", ruolo="giudice")
+    assert rc == 0 and "passa" in out
+    assert "verbale" not in lab("verbale", gid, "--nota", "di nuovo", ruolo="giudice")[1]   # già verbalizzato
+    assert "s1   script passa · passa" in lab("giudizi", "obo_g", ruolo="giudice")[1]
+    rc, out, _ = lab("mostra", "obo_g", ruolo="agente")
+    assert "verdetti {'s1': 'passa'}" in out and "report:" not in out
+    assert "report: #" in lab("mostra", "obo_g")[1]
+    assert '"idee_al_mese_max"' in lab("impostazione", "perimetro", ruolo="agente")[1]

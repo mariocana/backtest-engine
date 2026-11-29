@@ -264,6 +264,49 @@ Chi vede i numeri lo decide un solo predicato, `auth.vede_numeri`. L'agente vede
   trade di MC ritrovati (ora d'ingresso e lato) e il netto in punti entro il 10%, sui giorni coperti da tutti e due;
 - una replica "non ok" ferma la strategia: lo stato riporta `ferma`.
 
+## Fase 7 (29/11/2026): le skill e gli agenti sul Lab
+
+**Il client** `lab/cliente.py` sostituisce `ricerca` e `multicharts/docs/lab.py` per le strategie del Lab.
+- Usa solo la libreria standard, quindi le skill lo lanciano con il `python3` del Mac:
+  `python3 backtest-engine/lab/cliente.py --ruolo mario|agente|giudice <comando>`. Il ruolo è obbligatorio:
+  senza un default, un agente che lo dimentica riceve un errore invece della vista di Mario.
+- I comandi sono nel suo docstring (`--help`): `stato`, `cerca`, `idea`, `mostra`, `documento`, `leggi`,
+  `blocca`, `codice`, `esporta`, `run`, `report`, `giudica`, `verbale`, `giudizi`, `replica`, `uccidi`,
+  `annota`, `impostazione`, `verifica`.
+
+**Chi usa quale ruolo:**
+- `/ricerca` e `/lab` (il desk): `mario`;
+- ricercatore, critico e coder: `agente`. Il Lab non mostra loro misure, report, dossier, note e motivi;
+- `lab-judge`: `giudice`.
+
+È una regola che gli agenti seguono (`--ruolo`), non una sandbox: tutti i token stanno nello stesso ambiente.
+
+**Cosa cambia nel flusso:**
+- **L'ordine lo prova la catena.** L'ipotesi caricata prima della critica, la SPEC bloccata prima del codice e
+  dei report: non serve più committare.
+- **La cartella di lavoro** di un'idea è `research-engine/idee/<slug>/` (fuori da git).
+- **Il dossier** si carica dallo stdin (`documento <slug> dossier -`) e non sta in un file che gli agenti leggono.
+- **La meccanica** (come `meccanica.py`: conteggi, giorni e orari) è una run del Lab, perché i dati stanno lì;
+  non conta nel tetto mensile.
+- **Nuovi endpoint:**
+  - `GET /api/cerca?q=` (al posto di `lab.py cerca`; all'agente niente dossier e note);
+  - `POST /api/note` (il diario, al posto di `lab.py annota`);
+  - il controllo della pre-registrazione al blocco della SPEC (via, k, varianti della famiglia, soglia t:
+    al posto di `lab.py prereg`).
+- **Le strategie vecchie** di `pipeline_status.json` restano su `lab.py` finché non si importa lo storico:
+  una strategia vive in un posto solo.
+
+**L'ambiente delle skill.** Si imposta nelle variabili di Claude Code, in `trading-lab/.claude/settings.local.json`,
+che non è in nessun repo:
+
+```json
+{ "env": { "LAB_URL": "http://127.0.0.1:8010", "LAB_TOKEN_MARIO": "...", "LAB_TOKEN_AGENTE": "...",
+           "LAB_TOKEN_GIUDICE": "..." } }
+```
+
+I token sono gli stessi del Lab (`mario-desk/locale/.env` in locale, le Variables su Railway). Se il Lab è su
+Railway, `LAB_URL` è il suo dominio pubblico.
+
 ## Variabili
 
 | Variabile | Cosa |

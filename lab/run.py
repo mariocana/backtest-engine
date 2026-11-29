@@ -6,6 +6,7 @@ solo Mario e il giudice.
 | tipo   | finestra                                   | codice                       | chi           |
 |--------|--------------------------------------------|------------------------------|---------------|
 | misura | perimetro.misura.periodo (2020-2024)       | legato a ipotesi o SPEC      | Mario, agente |
+| meccanica | come la misura, ma solo conteggi, giorni e orari (meccanica.py): non conta nel tetto | ipotesi o SPEC | Mario, agente |
 | s1     | gli ultimi s1_giorni di dati (meccanica)   | legato a una SPEC bloccata   | Mario, agente |
 | is     | pipeline_prop.finestre is_dal -> is_al     | legato a una SPEC bloccata   | Mario         |
 | oos    | oos_dal -> ultimo giorno completo          | legato a una SPEC bloccata   | Mario, giudice|
@@ -41,8 +42,8 @@ from lab import catena, dati_lake, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
-TIPI = ("misura", "s1", "is", "oos")
-TIPI_AGENTE = ("misura", "s1")
+TIPI = ("misura", "meccanica", "s1", "is", "oos")
+TIPI_AGENTE = ("misura", "meccanica", "s1")
 TIPI_GIUDICE = ("oos",)
 TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
 MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
@@ -78,13 +79,21 @@ def _parametri(p: dict) -> dict:
 
 
 def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri: dict | None = None,
-           codice_versione: int | None = None) -> dict:
+           codice_versione: int | None = None, giorno: str | None = None) -> dict:
     if tipo not in TIPI:
         raise Rifiutata(f"il tipo è uno di {TIPI}")
     permessi = {"mario": TIPI, "agente": TIPI_AGENTE, "giudice": TIPI_GIUDICE}.get(ruolo, ())
     if tipo not in permessi:
         raise Vietato(f"il ruolo {ruolo} chiede solo {permessi}")
     parametri = _parametri(parametri or {})
+    if giorno is not None:
+        if tipo != "meccanica":
+            raise Rifiutata("giorno vale solo per la meccanica (come meccanica.py --giorno)")
+        try:
+            dt.date.fromisoformat(giorno)
+        except ValueError:
+            raise Rifiutata(f"giorno {giorno!r}: AAAA-MM-GG") from None
+        parametri = parametri | {"__giorno__": giorno}
     if tipo == "s1" and parametri:
         raise Rifiutata("lo S1 gira con gli input della SPEC: guarda gli ultimi giorni, che sono OOS, e non si tara "
                         "(esegui.py: un input cambiato va scritto nella SPEC)")
@@ -96,7 +105,9 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
             _oos_permesso(conn, slug)
         if tipo in ("s1", "is", "oos") and k["doc_tipo"] != "spec":
             raise Rifiutata(f"{tipo}: il codice python v{k['versione']} è legato all'ipotesi, non a una SPEC bloccata")
-        if tipo == "misura":
+        if tipo == "meccanica":
+            imp_tipo, imp_v = "perimetro", impostazioni.ultima(conn, "perimetro")["versione"]
+        elif tipo == "misura":
             per = impostazioni.ultima(conn, "perimetro")
             imp_tipo, imp_v = "perimetro", per["versione"]
             mese = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
@@ -189,7 +200,7 @@ def per_ruolo(r: dict, ruolo: str) -> dict:
     if vede_numeri(ruolo):
         return r
     out = dict(r, report_ids=None, dati=None)
-    if r["metriche"] is not None:
+    if r["metriche"] is not None and r["tipo"] != "meccanica":    # la meccanica è fatta per chi scrive
         out["metriche"] = {"trade": r["metriche"].get("trade")}
     return out
 
@@ -259,8 +270,9 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
     req = {"tipo": r["tipo"], "codice": k["testo"], "motore": k["motore"], "parametri": r["parametri"],
            "nome": r["slug"], "dal": None, "al": None, "s1_giorni": None, "memoria_max": MEMORIA_MAX}
     imp = impostazioni.modello(conn, r["impostazione"]["tipo"], r["impostazione"]["versione"])
-    if r["tipo"] == "misura":
+    if r["tipo"] in ("misura", "meccanica"):
         req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
+        req["giorno"] = req["parametri"].pop("__giorno__", None) if isinstance(req["parametri"], dict) else None
     elif r["tipo"] == "is":
         req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()
     elif r["tipo"] == "oos":

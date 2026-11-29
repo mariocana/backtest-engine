@@ -21,6 +21,7 @@ Una fase non passata chiude la strategia (cimitero): niente nuovi giudizi.
 from __future__ import annotations
 
 import json
+import re
 
 import psycopg
 
@@ -336,3 +337,26 @@ def per_ruolo(g: dict, vede: bool) -> dict:
         return g
     return {k: g[k] for k in ("id", "slug", "fase", "spec_versione", "creato_il")} | {
         "verdetti": [{k: v[k] for k in ("fase", "esito", "creato_il")} for v in g["verdetti"]]}
+
+
+def preregistrazione(conn: psycopg.Connection, slug: str, spec_versione: int) -> dict:
+    """Quello che stampava lab.py prereg: via e k dichiarati, le varianti IS già nella famiglia, il k che
+    userà la via B e la sua soglia t. Gli avvisi non bloccano il blocco della SPEC: sono da leggere."""
+    testo = strategie.documento(conn, slug, "spec", spec_versione)["testo"]
+    info = giudice.leggi_spec(testo)
+    fam = famiglia(conn, slug)
+    firme = {(s, firma_input(sett)) for s, sett in conn.execute(
+        "SELECT slug, settings FROM report WHERE fase = 'is' AND slug = ANY(%s)", (fam,))}
+    ha_is = any(s == slug for s, _ in firme)
+    k = max(info["k"], len(firme) + (0 if ha_is else 1))
+    pp = impostazioni.modello(conn, "pipeline_prop")
+    avvisi = []
+    if not info["blocco"]:
+        avvisi.append("manca il blocco '## Pre-registrazione' (via, k-varianti, attesa, kill, costi)")
+    if not re.search(r"^\s*[-*]?\s*via:", testo, re.M | re.I):
+        avvisi.append("manca la riga 'via:': si giudica come via A")
+    if k > info["k"]:
+        avvisi.append(f"k-varianti dichiarato {info['k']}, ma la famiglia ({', '.join(fam)}) ha già {len(firme)} "
+                      f"varianti IS: la via B userà k = {k}")
+    return {"via": info["via"], "k_dichiarato": info["k"], "varianti_is_famiglia": len(firme), "k": k,
+            "soglia_t_via_b": round(max(pp.via_b.t_min, giudice.soglia_k(k)), 2), "famiglia": fam, "avvisi": avvisi}
