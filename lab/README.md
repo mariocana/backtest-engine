@@ -1,7 +1,7 @@
 # lab: il Lab su Postgres
 
 Registro di ricerca, pipeline e run del motore in un servizio solo, accanto al motore. Il progetto completo è in
-`trading-lab/lab-terminal/PROGETTO.md`. I file del motore (`motore.py`, `dati.py`, …) non si toccano.
+`PROGETTO.md` (radice di backtest-engine). I file del motore (`motore.py`, `dati.py`, …) non si toccano.
 
 ## Fase 1 (29/11/2026): la catena degli eventi
 
