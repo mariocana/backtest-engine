@@ -123,6 +123,7 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     passata: il cimitero di lab.py), e il passo più avanti raggiunto."""
     ev = eventi(conn, slug) if ev is None else ev
     finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa")}
+    repliche = {e["fase"]: e["esito"] for e in ev if e["kind"] == "replica"}       # l'ultima per fase
     passi = {"nata"}
     for e in ev:
         k = e["kind"]
@@ -151,7 +152,9 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
         grande = "IDEA"
     return {"stato": grande, "passo": passo,
             "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None,
-            "verdetti": finali, "cimitero": cimitero}
+            "verdetti": finali, "cimitero": cimitero, "repliche": repliche,
+            # lab.py: una replica non ok ferma la strategia finché non si capisce la differenza
+            "ferma": sorted(f for f, e in repliche.items() if e == "non ok")}
 
 
 def elenco(conn: psycopg.Connection, catena_: str | None = None) -> list[dict]:

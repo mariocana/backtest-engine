@@ -1,6 +1,5 @@
 import datetime as dt
 import http.server
-import json
 import random
 import threading
 
@@ -32,17 +31,17 @@ ROTTA = STRATEGIA.replace('        p, b = self.p, ctx.b()', '        p, b = self
 MOTORE = dict(classe="Prova", simbolo="NQ", tf=[5], punto=20.0, comm_lato=7.5, riscaldamento=1)
 
 
-def scrivi_csv(path, giorni=22, seme=7):
+def scrivi_csv(path, giorni=22, seme=7, dal=dt.date(2024, 1, 2), deriva=0.0):
     """Barre da 1 minuto in formato export MultiCharts: data, ora di chiusura HHMM, OHLC, volume."""
     rnd, prezzo = random.Random(seme), 17000.0
     righe = ["Date,Time,Open,High,Low,Close,Vol"]
-    d = dt.date(2024, 1, 2)
+    d = dal
     while giorni:
         if d.weekday() < 5:
             t = dt.datetime.combine(d, dt.time(8, 31))
             while t.time() <= dt.time(15, 0):
                 o = prezzo
-                prezzo = round((prezzo + rnd.gauss(0, 3)) * 4) / 4
+                prezzo = round((prezzo + rnd.gauss(deriva, 3)) * 4) / 4
                 h, l = max(o, prezzo) + 0.25, min(o, prezzo) - 0.25
                 righe.append(f"{t:%Y%m%d},{t:%H%M},{o},{h},{l},{prezzo},10")
                 t += dt.timedelta(minutes=1)
@@ -142,7 +141,7 @@ def test_s1_e_is_solo_su_spec(lab):
     assert f["stato"] == "fatta" and f["dal"] == "2020-01-01" and f["al"] == "2024-12-31"
     assert st.report(lab, f["report_ids"][0], con_trade=False)["fase"] == "is"
     assert st.stato(lab, "prova_run")["passo"] == "is"
-    with pytest.raises(st.Rifiutata, match="l'OOS non si gira da qui"):
+    with pytest.raises(st.Rifiutata, match="l'OOS si gira solo dopo l'IS passato"):     # il passo di pipeline
         run.chiedi(lab, "prova_run", "oos", "mario")
     assert r["id"] < f["id"]
 
@@ -291,3 +290,40 @@ def test_da_root_la_strategia_gira_come_utente_senza_privilegi(lab, monkeypatch)
     assert visto["user"] == "strategia" and visto["group"] == "strategia" and "preexec_fn" not in visto
     assert "DATABASE_URL" not in visto["env"]
     assert f["stato"] == "errore" and "codice -9" in f["errore"] and "MemoryError" in f["errore"]
+
+
+
+def test_l_oos_del_motore_non_e_un_secondo_sguardo(lab, monkeypatch):
+    """Un OOS di MC già caricato, o una run OOS che ha calcolato prima di fallire, contano come lo sguardo."""
+    from lab import verdetti
+    k = _spec(lab)
+    monkeypatch.setattr(verdetti, "finale", lambda c, slug, fase: {"esito": "passa"} if fase == "is" else None)
+    monkeypatch.setattr(verdetti, "chiusa", lambda c, slug: None)
+    run._oos_permesso(lab, "prova_run")                               # niente ancora: si può
+
+    # una run OOS finita in errore DOPO il calcolo (metriche salvate) conta
+    rid = lab.execute("INSERT INTO run (slug, tipo, codice_versione, parametri, impostazione_tipo, impostazione_versione, "
+                      "autore) VALUES ('prova_run', 'oos', %s, '{}', 'pipeline_prop', 1, 'mario') RETURNING id",
+                      (k["versione"],)).fetchone()[0]
+    lab.execute("INSERT INTO run_esito (run_id, esito, metriche, errore) VALUES (%s, 'errore', 'null', 'dati: giù')", (rid,))
+    run._oos_permesso(lab, "prova_run")                               # errore prima del calcolo: si può rifare
+    rid2 = lab.execute("INSERT INTO run (slug, tipo, codice_versione, parametri, impostazione_tipo, impostazione_versione, "
+                       "autore) VALUES ('prova_run', 'oos', %s, '{}', 'pipeline_prop', 1, 'mario') RETURNING id",
+                       (k["versione"],)).fetchone()[0]
+    lab.execute("INSERT INTO run_esito (run_id, esito, metriche, errore) VALUES (%s, 'errore', %s, 'report non salvato')",
+                (rid2, '{"trade": 12, "netto": 340.0}'))
+    with pytest.raises(st.Doppione, match=f"run {rid2}"):
+        run._oos_permesso(lab, "prova_run")
+
+
+def test_un_oos_di_multicharts_blocca_il_motore(lab, monkeypatch):
+    from lab import verdetti
+    from lab.tests.test_strategie import xlsx
+    k = _spec(lab)
+    monkeypatch.setattr(verdetti, "finale", lambda c, slug, fase: {"esito": "passa"} if fase == "is" else None)
+    monkeypatch.setattr(verdetti, "chiusa", lambda c, slug: None)
+    ora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    tr = [(dt.datetime(2025, 2, 3, 9, 30), 1.0, dt.datetime(2025, 2, 3, 10, 0), 2.0, 20.0)]
+    st.carica_report(lab, "prova_run", "oos", k["doc_versione"], "oos_mc.xlsx", xlsx(tr, export=ora), "mario")
+    with pytest.raises(st.Doppione, match="c'è già un report OOS di prova_run \\(mc\\)"):
+        run._oos_permesso(lab, "prova_run")

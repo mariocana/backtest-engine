@@ -75,7 +75,8 @@ def test_nascita_dentro_il_perimetro(db):
     assert {k: idea[k] for k in ("kind", "idea", "door", "horizon", "market", "destination", "parent")} == {
         "kind": "idea", "idea": "fine_mese", "door": "user", "horizon": "intraday", "market": "NQ",
         "destination": "prop", "parent": None}
-    assert st.stato(db, "fine_mese") == {"stato": "IDEA", "passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None}
+    assert st.stato(db, "fine_mese") == {"stato": "IDEA", "passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None,
+                                          "repliche": {}, "ferma": []}
     with pytest.raises(st.Rifiutata, match="orizzonte 'daily' spento"):
         st.crea(db, "giornaliera", "t", "user", "daily", "NQ")
     with pytest.raises(st.Rifiutata, match="mancano i dati"):
@@ -128,7 +129,8 @@ def test_spec_bloccata_prima_del_codice(db):
         st.blocca_spec(db, "fine_mese", 2)
     k = st.carica_codice(db, "fine_mese", "easylanguage", "Inputs: x(1);", "FineMese.txt", 1, "agente")
     assert (k["versione"], k["spec_versione"], k["motore"]) == (1, 1, None)
-    assert st.stato(db, "fine_mese") == {"stato": "TESTING", "passo": "codice", "uccisa": None, "verdetti": {}, "cimitero": None}
+    assert st.stato(db, "fine_mese") == {"stato": "TESTING", "passo": "codice", "uccisa": None, "verdetti": {}, "cimitero": None,
+                                          "repliche": {}, "ferma": []}
 
 
 def test_codice_python_controllato_senza_eseguirlo(con_spec):

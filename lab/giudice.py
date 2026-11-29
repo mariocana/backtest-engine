@@ -314,3 +314,110 @@ def esito_verbale(fase: str, script: str | None, prelim: list, esito: str | None
     if esito in ('invalido', 'sospeso', 'bug') and not (nota or '').strip():
         raise ErroreGiudizio(f"{esito} richiede una nota con il motivo")
     return esito
+
+
+# ---------------------------------------------------------------- il book (fase 5b): gate_marginale
+
+CAMPI_INI = ("nome", "conto", "target", "mll", "trailing", "lock_sopra_conto", "consistency", "dll", "dll_tipo",
+             "giorni_max", "min_giorni", "target_fase2", "costo_tentativo", "attivazione", "comm_micro_rt",
+             "automazione", "max_micro", "fonte", "verificato")
+
+
+def ini_da_prop_eval(corpo: dict) -> str:
+    """prop_firms.ini dalla versione di prop_eval: letto da prop_sim.leggi_prop() dà le stesse regole
+    dell'originale (null -> none, comm_rt -> comm_<simbolo>_rt)."""
+    v = lambda x: "none" if x is None else str(x)
+    righe = ["# generato dal Lab da prop_eval: non si modifica a mano", ""]
+    for chiave, p in corpo["programmi"].items():
+        righe.append(f"[{chiave}]")
+        righe += [f"{k:<17}= {v(p.get(k))}" for k in CAMPI_INI]
+        righe += [f"comm_{s.lower()}_rt{'':<{max(0, 8 - len(s))}}= {v(x)}" for s, x in sorted(p.get("comm_rt", {}).items())]
+        righe.append("")
+    return "\n".join(righe)
+
+
+_WRAPPER = """
+import json, sys
+sys.path.insert(0, sys.argv[1])
+a = json.loads(open(sys.argv[2]).read())
+import prop_sim as ps
+import gate_marginale as gm
+gm.SOGLIA_IID, gm.N_SIM, gm.SEED = a["soglia_iid"], a["n_sim"], a["seed"]
+ps.PROP_DEFAULT = a["prop"]
+sys.argv = ["gate_marginale.py"] + a["argv"]
+gm.main()
+"""
+
+
+def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, bytes, float, float | None, float | None]],
+                 pipeline, prop_eval: dict, dal: str | None = None, al: str | None = None,
+                 timeout_s: int = 600) -> dict:
+    """Il gate marginale (fase 3b) come lab.py giudica book: la copia di gate_marginale.py in un processo a
+    parte, con prop_firms.ini generato da prop_eval e soglie, simulazioni, seme e prop da pipeline_prop.
+    candidata: (nome, xlsx, micro). book: [(nome, xlsx, micro, costo_report, costo_micro)].
+    L'esito è dato dalle soglie di pipeline_prop sui numeri che stampa il giudice."""
+    import json as _json
+    import subprocess
+    import sys
+    gm = pipeline.gate_marginale
+    prop = prop_eval["programmi"].get(gm.prop)
+    if prop is None:
+        raise ErroreGiudizio(f"la prop del gate marginale ({gm.prop}) non è in prop_eval")
+    if not book:
+        raise ErroreGiudizio("book: serve almeno una strategia del book (il book di riferimento)")
+    with tempfile.TemporaryDirectory(prefix="book_") as tmp:
+        for f in FILE_GIUDICI:                         # prop_sim importa check_report
+            Path(tmp, f).write_bytes((GIUDICI / f).read_bytes())
+        Path(tmp, "prop_firms.ini").write_text(ini_da_prop_eval(prop_eval), encoding="utf8")
+
+        def file(i, nome, dati):
+            p = Path(tmp, f"{i}_{os.path.basename(nome)}")
+            p.write_bytes(dati)
+            return str(p)
+
+        argv = []
+        for i, (nome, dati, micro, c_rep, c_mic) in enumerate(book):
+            spec = f"{file(i, nome, dati)}:{micro:g}"
+            if c_rep is not None or c_mic is not None:
+                if c_rep is None or c_mic is None:
+                    raise ErroreGiudizio("book: costo_report e costo_micro vanno insieme")
+                spec += f":{c_rep:g}:{c_mic:g}"
+            argv += ["--book", spec]
+        argv += ["--cand", f"{file('cand', candidata[0], candidata[1])}:{candidata[2]:g}"]
+        if dal:
+            argv += ["--dal", dal]
+        if al:
+            argv += ["--al", al]
+        Path(tmp, "args.json").write_text(_json.dumps({"soglia_iid": gm.delta_iid_min_pp, "n_sim": gm.n_sim,
+                                                       "seed": gm.seed, "prop": gm.prop, "argv": argv}))
+        try:
+            r = subprocess.run([sys.executable, "-c", _WRAPPER, tmp, str(Path(tmp, "args.json"))], cwd=tmp,
+                               capture_output=True, text=True, timeout=timeout_s,
+                               env={"PATH": os.environ.get("PATH", ""), "LANG": "C.UTF-8"})
+        except subprocess.TimeoutExpired:
+            raise ErroreGiudizio(f"gate_marginale oltre {timeout_s} s") from None
+        testo = (r.stdout + r.stderr).replace(tmp + os.sep, "")
+        if r.returncode:
+            raise ErroreGiudizio("gate_marginale è uscito con errore:\n" + testo[-3000:])
+    diff = re.search(r'differenza \(pp\)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)', testo)
+    pegg = re.search(r'giornata peggiore del book con la candidata: \$(-?[\d.]+)', testo)
+    cand = re.search(r'avg \$(-?[\d.]+) per micro', testo)
+    tc = re.search(r'per micro, t (-?[\d.]+)', testo)
+    if not (diff and pegg and cand):
+        raise ErroreGiudizio("non trovo i numeri nell'uscita di gate_marginale:\n" + testo[-2000:])
+    iid, cont, peggiore, avg = float(diff.group(1)), float(diff.group(2)), float(pegg.group(1)), float(cand.group(1))
+    dll = prop.get("dll") or 0.0
+    criteri = [(f"Δ iid >= {gm.delta_iid_min_pp:+.1f} pp", iid >= gm.delta_iid_min_pp),
+               (f"Δ contiguo >= {gm.delta_contiguo_min_pp:+.1f} pp", cont >= gm.delta_contiguo_min_pp),
+               (f"avg trade OOS della candidata > ${gm.avg_trade_candidata_min:g}", avg > gm.avg_trade_candidata_min)]
+    if gm.giornata_peggiore_entro_dll:
+        criteri.insert(2, (f"giornata peggiore del book >= -DLL (${dll:.0f})", peggiore >= -dll))
+    passa = all(ok for _, ok in criteri)
+    testo += ("\nSOGLIE DI pipeline_prop (il verdetto del Lab):\n"
+              + "".join(f"  {'OK  ' if ok else 'NO  '} {n}\n" for n, ok in criteri)
+              + f"\n  VERDETTO: {'PASSA: entra nel book' if passa else 'NON PASSA -> cimitero (gate marginale)'}\n")
+    return {"fase": "book", "via": None, "esito_script": "passa" if passa else "non passa",
+            "script_dice": "passa" if "VERDETTO: ENTRA NEL BOOK" in testo else "non passa",
+            "metriche": {"delta_iid_pp": iid, "delta_contiguo_pp": cont, "giornata_peggiore": peggiore,
+                         "avg_candidata_per_micro": avg, "t_candidata": float(tc.group(1)) if tc else None},
+            "prelim": [], "avvisi": [], "output": testo}

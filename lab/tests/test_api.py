@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -241,6 +241,7 @@ MATRICE = [  # metodo, percorso, corpo, ruoli che possono
     ("get", "/api/report/1/xlsx", None, {"mario", "giudice"}),
     ("post", "/api/strategie/x/giudizi", {"fase": "s1", "report_id": 1}, {"mario", "giudice"}),
     ("post", "/api/giudizi/1/verbale", {}, {"mario", "giudice"}),
+    ("post", "/api/giudizi/1/replica", {"report_mc_id": 1}, {"mario", "giudice"}),
     ("get", "/api/strategie/x/documenti/dossier", None, {"mario", "giudice"}),
 ]
 

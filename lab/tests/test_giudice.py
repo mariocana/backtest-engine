@@ -133,3 +133,58 @@ def test_regole_del_verbale():
         g.esito_verbale("is", "passa", [], "bug", "x")
     with pytest.raises(g.ErroreGiudizio, match="i controlli dicono bug"):
         g.esito_verbale("s1", "bug", [], "passa", None)
+
+
+# ---------------------------------------------------------------- book (fase 5b)
+
+@richiede_mc
+def test_ini_generato_si_legge_come_l_originale():
+    from lab.semina import leggi_prop_eval
+    ps = g._modulo("prop_sim")
+    originale = ps.PROP_FILE
+    ps.PROP_FILE = str(DOCS / "prop_firms.ini")
+    vecchio = ps.leggi_prop()
+    import tempfile
+    with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as f:
+        f.write(g.ini_da_prop_eval(leggi_prop_eval(DOCS / "prop_firms.ini")))
+    ps.PROP_FILE = f.name
+    try:
+        assert ps.leggi_prop() == vecchio
+    finally:
+        ps.PROP_FILE = originale
+
+
+def _book_verdetti():
+    out = []
+    for f in sorted(MC.glob("strategies/*/verdicts/*_book.md")) if MC.exists() else []:
+        out.append(pytest.param(f, id=f"{f.parent.parent.name}-{f.name}"))
+    return out
+
+
+@richiede_mc
+@pytest.mark.parametrize("vfile", _book_verdetti())
+def test_d_oro_book_come_lab_py(vfile):
+    from lab.semina import leggi_prop_eval
+    testo = vfile.read_text(encoding="utf8")
+    cmd = re.search(r"`gate_marginale.py docs/gate_marginale.py (.*?)`", testo).group(1).split()
+    book, cand, dal = [], None, None
+    it = iter(cmd)
+    for k in it:
+        v = next(it)
+        if k in ("--book", "--cand"):
+            p, m, *c = v.split(":")
+            if not (MC / p).exists():
+                pytest.skip(f"manca {p}")
+        if k == "--book":
+            book.append((p, (MC / p).read_bytes(), float(m), float(c[0]) if c else None, float(c[1]) if c else None))
+        elif k == "--cand":
+            cand = (p, (MC / p).read_bytes(), float(m))
+        elif k == "--dal":
+            dal = v
+    r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(DOCS / "prop_firms.ini"), dal=dal)
+    d = re.search(r"differenza \(pp\)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)", testo)
+    pegg = re.search(r"candidata: \$(-?[\d.]+)", testo)
+    fm = dict(x.split(":", 1) for x in re.match(r"^---\n(.*?)\n---", testo, re.S).group(1).splitlines())
+    assert (r["metriche"]["delta_iid_pp"], r["metriche"]["delta_contiguo_pp"]) == (float(d.group(1)), float(d.group(2)))
+    assert r["metriche"]["giornata_peggiore"] == float(pegg.group(1))
+    assert r["esito_script"] == r["script_dice"] == fm["esito_script"].strip()

@@ -149,3 +149,106 @@ def test_k_della_famiglia_conta_le_varianti(conn):
     c = st.carica_report(conn, "figlia", "is", 1, "c.xlsx", con_input(150), "mario")["id"]
     assert vd.famiglia(conn, "figlia") == ["figlia", "madre"]
     assert vd.k_famiglia(conn, "madre", a) == 3 and vd.k_famiglia(conn, "figlia", c) == 3
+
+
+# ---------------------------------------------------------------- fase 5b
+
+def test_obo_fino_a_live_con_il_book_di_dpb(obo):
+    conn, ids = obo
+    dpb_oos = MC / "DriftPullback" / "reports" / "DPB_S5_OOS_2025-2026.xlsx"
+    if not dpb_oos.exists():
+        pytest.skip("manca l'OOS di DriftPullback")
+    st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
+    st.scrivi_documento(conn, "dpb", "spec", "via: A", "agente")
+    st.blocca_spec(conn, "dpb", 1)
+    dpb = st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")["id"]
+    oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
+    with pytest.raises(st.Rifiutata, match="book richiede prima oos"):
+        vd.giudica_book(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
+    for fase, rep, kw in (("s1", ids["OBO_S1_100gg.xlsx"], {"report_x10_id": ids["OBO_S1_100gg_x10.xlsx"],
+                                                           "entrata": "0900-1215", "max_giorno": 4, "flat": True}),
+                          ("is", ids["OBO_S2_IS_2020-2024.xlsx"], {}), ("oos", oos, {})):
+        vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
+    with pytest.raises(st.Rifiutata, match="l'OOS di un'altra strategia"):
+        vd.giudica_book(conn, "obo", oos, 1, [{"report_id": oos, "micro": 1}], "giudice")
+    gb = vd.giudica_book(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
+    m = gb["metriche"]
+    assert (gb["esito_script"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == ("passa", 2.9, 6.5, -1104.0)
+    assert gb["prop_eval_versione"] == 1 and gb["opzioni"]["prop"] == "lucidflex_50k" and gb["avvisi"] == []
+    vd.verbale(conn, gb["id"], "giudice")
+    assert st.stato(conn, "obo")["stato"] == "LIVE"
+
+
+def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
+    """Tutto col motore su dati sintetici con deriva al rialzo: s1, is, l'OOS come passo di pipeline, la replica."""
+    from lab import run
+    from lab.tests.test_run import MOTORE, STRATEGIA, scrivi_csv
+    monkeypatch.setenv("LAB_DATI", str(tmp_path / "dati"))
+    monkeypatch.delenv("DATALAKE_URL", raising=False)
+    scrivi_csv(tmp_path / "dati" / "multicharts" / "NQ_1min.csv", giorni=165, dal=dt.date(2024, 8, 1), deriva=0.05)
+    semina(conn, TRADING_LAB)
+    st.crea(conn, "sintetica", "Sintetica", "user", "intraday", "NQ")
+    st.scrivi_documento(conn, "sintetica", "spec", "## Pre-registrazione\nvia: B\nk-varianti: 1\n", "agente")
+    st.blocca_spec(conn, "sintetica", 1)
+    st.carica_codice(conn, "sintetica", "python", STRATEGIA, "s.py", 1, "agente", MOTORE)
+
+    def gira(tipo, ruolo="mario"):
+        run.chiedi(conn, "sintetica", tipo, ruolo)
+        f = run.esegui_prossima(conn)
+        assert f["stato"] == "fatta", f["errore"]
+        return f
+
+    with pytest.raises(st.Rifiutata, match="solo dopo l'IS passato"):
+        run.chiedi(conn, "sintetica", "oos", "giudice")
+    f = gira("s1")
+    g1 = vd.giudica(conn, "sintetica", "s1", f["report_ids"][0], "giudice", report_x10_id=f["report_ids"][1],
+                    entrata="0935-0935", max_giorno=1, flat=True)   # MC scrive la chiusura della barra del fill
+    assert g1["esito_script"] == "passa", g1["output"][-1200:]
+    vd.verbale(conn, g1["id"], "giudice")
+    gi = vd.giudica(conn, "sintetica", "is", gira("is")["report_ids"][0], "giudice")
+    assert gi["esito_script"] == "passa", gi["output"][-800:]
+    vd.verbale(conn, gi["id"], "giudice")
+    with pytest.raises(st.Vietato):
+        run.chiedi(conn, "sintetica", "oos", "agente")
+    fo = gira("oos", "giudice")
+    assert fo["dal"] == "2025-01-01"
+    with pytest.raises(st.Doppione, match="una volta sola"):
+        run.chiedi(conn, "sintetica", "oos", "mario")
+    go = vd.giudica(conn, "sintetica", "oos", fo["report_ids"][0], "giudice")
+    assert "replica in MultiCharts" in " ".join(go["avvisi"])
+    vd.verbale(conn, go["id"], "giudice")
+    assert st.stato(conn, "sintetica")["stato"] == "VALIDATED"
+
+    # la replica: lo stesso report "da MultiCharts" (senza la riga Fonte del motore) è ok;
+    # uno con i prezzi d'uscita spostati non lo è, e ferma la strategia
+    _, motore = st.xlsx(conn, fo["report_ids"][0])
+
+    def come_mc(sposta=0.0):
+        wb = openpyxl.load_workbook(io.BytesIO(motore))
+        for r in wb["Settings"].iter_rows():
+            if r[0].value == "Fonte":
+                r[1].value = "MultiCharts"
+        if sposta:
+            for r in wb["List of Trades"].iter_rows():
+                if isinstance(r[2].value, str) and r[2].value.startswith("Exit"):
+                    r[6].value = r[6].value + sposta
+        b = io.BytesIO()
+        wb.save(b)
+        return b.getvalue()
+
+    mc_ok = st.carica_report(conn, "sintetica", "oos", 1, "SIN_S5_OOS_mc.xlsx", come_mc(), "mario")
+    assert mc_ok["fonte"] == "mc"
+    with pytest.raises(st.Rifiutata, match="è del motore"):
+        vd.replica(conn, go["id"], fo["report_ids"][0], "giudice")
+    r = vd.replica(conn, go["id"], mc_ok["id"], "giudice")
+    assert r["esito"] == "ok" and r["quota"] == 1.0 and abs(r["scarto"]) < 1e-9
+    assert st.stato(conn, "sintetica")["repliche"] == {"oos": "ok"} and st.stato(conn, "sintetica")["ferma"] == []
+
+    # una replica dello s1 con le uscite spostate di 3 punti non regge: la strategia si ferma
+    _, s1_motore = st.xlsx(conn, f["report_ids"][0])
+    motore = s1_motore
+    mc_ko = st.carica_report(conn, "sintetica", "s1", 1, "SIN_S1_mc.xlsx", come_mc(sposta=3.0), "mario")
+    r2 = vd.replica(conn, g1["id"], mc_ko["id"], "giudice")
+    assert r2["esito"] == "non ok" and r2["quota"] == 1.0 and abs(r2["scarto"]) > 0.10
+    s = st.stato(conn, "sintetica")
+    assert s["repliche"] == {"oos": "ok", "s1": "non ok"} and s["ferma"] == ["s1"]

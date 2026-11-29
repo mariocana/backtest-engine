@@ -39,6 +39,12 @@ Fase 5a, giudizi e verdetti (mario e giudice; l'agente vede solo fase ed esito):
     GET  /api/giudizi/{id}                                    un giudizio: esito dello script, metriche, preliminari, avvisi, testo
     POST /api/giudizi/{id}/verbale                            {esito?, nota?}: l'esito dello script, o invalido / sospeso / bug
 
+Fase 5b (mario e giudice):
+    POST /api/strategie/{slug}/run {tipo: "oos"}              l'OOS dal motore: dopo l'IS passato, una volta sola
+    POST /api/strategie/{slug}/giudizi {fase: "book", report_id, micro, book: [{report_id, micro, costo_report?,
+         costo_micro?}], dal?, al?}                           il gate marginale contro il book di riferimento
+    POST /api/giudizi/{id}/replica {report_mc_id}             il report MC che replica un giudizio del motore
+
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
 Le migrazioni si applicano all'avvio.
 """
@@ -397,7 +403,7 @@ class NuovaRun(BaseModel):
 
 
 @app.post("/api/strategie/{slug}/run", status_code=201)
-def run_nuova(r: Scrive, c: Conn, slug: str, body: NuovaRun):
+def run_nuova(r: Annotated[str, Depends(permessi("mario", "agente", "giudice"))], c: Conn, slug: str, body: NuovaRun):
     return run.per_ruolo(_esegui(run.chiedi, c, slug, body.tipo, r, body.parametri, body.codice_versione), r)
 
 
@@ -413,13 +419,28 @@ def run_leggi(r: Ruolo, c: Conn, run_id: int):
 
 # ---------------------------------------------------------------- giudizi e verdetti (fase 5a)
 
+class ParteBook(BaseModel):
+    report_id: int
+    micro: float
+    costo_report: float | None = None
+    costo_micro: float | None = None
+
+
 class NuovoGiudizio(BaseModel):
     fase: str
     report_id: int
-    report_x10_id: int | None = None
-    entrata: str | None = None
-    max_giorno: int | None = None
-    flat: bool = False
+    report_x10_id: int | None = None          # s1
+    entrata: str | None = None                # s1
+    max_giorno: int | None = None             # s1
+    flat: bool = False                        # s1
+    micro: float | None = None                # book: micro della candidata
+    book: list[ParteBook] = []                # book: gli OOS del book di riferimento
+    dal: str | None = None                    # book
+    al: str | None = None                     # book
+
+
+class Replica(BaseModel):
+    report_mc_id: int
 
 
 class Verbale(BaseModel):
@@ -429,8 +450,18 @@ class Verbale(BaseModel):
 
 @app.post("/api/strategie/{slug}/giudizi", status_code=201)
 def giudizio_nuovo(r: Giudica, c: Conn, slug: str, body: NuovoGiudizio):
+    if body.fase == "book":
+        if body.micro is None:
+            raise HTTPException(422, "book: serve micro (i micro della candidata)")
+        return _esegui(verdetti.giudica_book, c, slug, body.report_id, body.micro,
+                       [p.model_dump() for p in body.book], r, body.dal, body.al)
     return _esegui(verdetti.giudica, c, slug, body.fase, body.report_id, r, report_x10_id=body.report_x10_id,
                    entrata=body.entrata, max_giorno=body.max_giorno, flat=body.flat)
+
+
+@app.post("/api/giudizi/{giudizio_id}/replica", status_code=201)
+def giudizio_replica(r: Giudica, c: Conn, giudizio_id: int, body: Replica):
+    return _esegui(verdetti.replica, c, giudizio_id, body.report_mc_id, r)
 
 
 @app.get("/api/strategie/{slug}/giudizi")

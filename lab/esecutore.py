@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"s1"|"is", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"s1"|"is"|"oos", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -62,12 +62,17 @@ def esegui(req: dict, cartella: Path) -> dict:
     if ignoti:
         raise ValueError(f"parametri che la strategia non ha: {ignoti}; i suoi sono {sorted(default)}")
 
-    if req["tipo"] == "s1":                          # come esegui.finestra('s1')
+    if req["tipo"] in ("s1", "oos"):                 # come esegui.finestra('s1') e ('oos')
         ultimo = dati.ultimo_giorno(m["simbolo"])
         if ultimo is None:
             raise ValueError(f"nessun dato per {m['simbolo']}")
         al = ultimo - dt.timedelta(days=1)          # l'ultimo giorno può essere parziale
-        dal = al - dt.timedelta(days=req["s1_giorni"])
+        if req["tipo"] == "s1":
+            dal = al - dt.timedelta(days=req["s1_giorni"])
+        else:
+            dal = dt.date.fromisoformat(req["dal"])
+            if al < dal:
+                raise ValueError(f"nessun dato nell'OOS: i dati finiscono il {ultimo}, l'OOS comincia il {dal}")
     else:
         dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
 
@@ -86,8 +91,9 @@ def esegui(req: dict, cartella: Path) -> dict:
     out["metriche"] = {"trade": len(trade), "netto": round(sum(dollari), 2)}
     comp = "%d Minutes" % m["tf"][0]
     pref = req["nome"].upper()
-    giri = ([(1, f"{pref}_S1_100gg_motore"), (10, f"{pref}_S1_100gg_motore_x10")] if req["tipo"] == "s1"
-            else [(1, f"{pref}_S2_IS_{dal.year}-{al.year}_motore")])
+    giri = {"s1": [(1, f"{pref}_S1_100gg_motore"), (10, f"{pref}_S1_100gg_motore_x10")],
+            "is": [(1, f"{pref}_S2_IS_{dal.year}-{al.year}_motore")],
+            "oos": [(1, f"{pref}_S5_OOS_{dal.year}-{al.year}_motore")]}[req["tipo"]]
     for molt, base in giri:
         tr, p = _gira(st, dal, al, req["parametri"], molt) if molt != 1 else (trade, usati)
         path = cartella / f"{base}.xlsx"

@@ -235,6 +235,35 @@ Chi vede i numeri lo decide un solo predicato, `auth.vede_numeri`. L'agente vede
 | `POST /api/giudizi/{id}/verbale` `{esito?, nota?}` | mario, giudice |
 | `GET /api/strategie/{slug}/giudizi`, `GET /api/giudizi/{id}` | token (agente: solo fase ed esito) |
 
+## Fase 5b (29/11/2026): book, OOS dal motore, replica, LIVE
+
+**Il gate marginale (fase 3b).** `POST /api/strategie/{slug}/giudizi` con `fase: "book"`, l'OOS della candidata
+(`report_id`, `micro`) e il book di riferimento (`book: [{report_id, micro, costo_report?, costo_micro?}]`), come
+`lab.py giudica book --book ... --cand ...`.
+- **Esecuzione:** la copia di `gate_marginale.py` gira in un processo a parte, con `prop_firms.ini` generato
+  dalla versione di `prop_eval` (riletto da `prop_sim.leggi_prop()` dà le stesse regole dell'originale: test)
+  e con soglia Δ iid, simulazioni, seme e prop presi da `pipeline_prop`. Il codice del giudice non si tocca.
+  Circa 5 secondi.
+- **Verdetto:** l'esito lo danno le soglie di `pipeline_prop` sui numeri che stampa il giudice. Se differiscono
+  da quelle del codice, il giudizio lo segnala.
+- **Test d'oro:** i tre book reali (OBO, First5PreOpen, VaultBreak v8) danno gli stessi Δ iid, Δ contiguo,
+  giornata peggiore ed esito dei verdetti di multicharts.
+- **Stato:** il book passato porta a LIVE.
+
+**L'OOS dal motore** (`run` di tipo `oos`):
+- è il passo di pipeline: solo dopo l'IS passato, una volta sola. Il server rifiuta la run se:
+  - c'è già un OOS giudicato;
+  - c'è già un report OOS, anche di MultiCharts (la replica va dal motore a MC, non al contrario);
+  - c'è già una run OOS in coda, riuscita, o finita in errore dopo aver calcolato le metriche (l'OOS è stato
+    visto). Un errore prima del calcolo, come i dati o un'eccezione della strategia, si può rifare;
+- lo chiedono solo Mario e il giudice;
+- finestra: da `oos_dal` all'ultimo giorno completo dei dati.
+
+**La replica** (`POST /api/giudizi/{id}/replica {report_mc_id}`, `lab.py replica`):
+- confronta il report MultiCharts con quello del motore di un giudizio già verbalizzato: almeno il 90% dei
+  trade di MC ritrovati (ora d'ingresso e lato) e il netto in punti entro il 10%, sui giorni coperti da tutti e due;
+- una replica "non ok" ferma la strategia: lo stato riporta `ferma`.
+
 ## Variabili
 
 | Variabile | Cosa |

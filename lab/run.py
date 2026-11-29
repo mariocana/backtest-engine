@@ -1,13 +1,14 @@
 """Le run del motore: chi può chiederle, su quali finestre, e il lavoratore che le esegue.
 
-Tre tipi, tutti sull'in-sample o sulla meccanica. L'OOS non si gira da qui: si guarda una volta sola,
-dal passo di pipeline (fase 5).
+Quattro tipi. L'OOS è il passo di pipeline (fase 5b): solo dopo l'IS passato, una volta sola, e lo chiedono
+solo Mario e il giudice.
 
 | tipo   | finestra                                   | codice                       | chi           |
 |--------|--------------------------------------------|------------------------------|---------------|
 | misura | perimetro.misura.periodo (2020-2024)       | legato a ipotesi o SPEC      | Mario, agente |
 | s1     | gli ultimi s1_giorni di dati (meccanica)   | legato a una SPEC bloccata   | Mario, agente |
 | is     | pipeline_prop.finestre is_dal -> is_al     | legato a una SPEC bloccata   | Mario         |
+| oos    | oos_dal -> ultimo giorno completo          | legato a una SPEC bloccata   | Mario, giudice|
 
 Le regole, da misura.py, cli.py e perimetro.yaml:
 - ogni run è uno sguardo ai dati e resta nella catena (voce `run`), anche se fallisce;
@@ -37,11 +38,12 @@ from pathlib import Path
 import psycopg
 
 from lab import catena, dati_lake, impostazioni, strategie
-from lab.strategie import NonTrovata, Rifiutata, Vietato
+from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
-TIPI = ("misura", "s1", "is")
+TIPI = ("misura", "s1", "is", "oos")
 TIPI_AGENTE = ("misura", "s1")
+TIPI_GIUDICE = ("oos",)
 TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
 MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
 
@@ -78,9 +80,10 @@ def _parametri(p: dict) -> dict:
 def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri: dict | None = None,
            codice_versione: int | None = None) -> dict:
     if tipo not in TIPI:
-        raise Rifiutata(f"il tipo è uno di {TIPI}; l'OOS non si gira da qui")
-    if ruolo != "mario" and tipo not in TIPI_AGENTE:
-        raise Vietato(f"un agente chiede solo {TIPI_AGENTE}")
+        raise Rifiutata(f"il tipo è uno di {TIPI}")
+    permessi = {"mario": TIPI, "agente": TIPI_AGENTE, "giudice": TIPI_GIUDICE}.get(ruolo, ())
+    if tipo not in permessi:
+        raise Vietato(f"il ruolo {ruolo} chiede solo {permessi}")
     parametri = _parametri(parametri or {})
     if tipo == "s1" and parametri:
         raise Rifiutata("lo S1 gira con gli input della SPEC: guarda gli ultimi giorni, che sono OOS, e non si tara "
@@ -89,7 +92,9 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         strategie._lock(conn, slug)
         s, _ = strategie._aperta(conn, slug, "una run")
         k = strategie.codice(conn, slug, "python", codice_versione)
-        if tipo in ("s1", "is") and k["doc_tipo"] != "spec":
+        if tipo == "oos":
+            _oos_permesso(conn, slug)
+        if tipo in ("s1", "is", "oos") and k["doc_tipo"] != "spec":
             raise Rifiutata(f"{tipo}: il codice python v{k['versione']} è legato all'ipotesi, non a una SPEC bloccata")
         if tipo == "misura":
             per = impostazioni.ultima(conn, "perimetro")
@@ -111,6 +116,28 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
             "idea": slug, "run_id": rid, "tipo": tipo, "codice_versione": k["versione"], "codice_sha256": k["sha256"],
             "parametri": parametri, f"{imp_tipo}_versione": imp_v})
     return leggi(conn, rid)
+
+
+def _oos_permesso(conn: psycopg.Connection, slug: str) -> None:
+    """L'OOS dal motore è il passo di pipeline: dopo l'IS passato, una volta sola."""
+    from lab import verdetti
+    if (c := verdetti.chiusa(conn, slug)) is not None:
+        raise Rifiutata(f"{slug} è al cimitero ({c['fase']}): niente OOS")
+    if (verdetti.finale(conn, slug, "is") or {}).get("esito") != "passa":
+        raise Rifiutata("l'OOS si gira solo dopo l'IS passato")
+    if any(v["fase"] == "oos" and v["esito"] != "invalido" for v in verdetti._verdetti(conn, [slug])):
+        raise Doppione(f"l'OOS di {slug} è già stato giudicato: non si rigira")
+    rep = conn.execute("SELECT fonte FROM report WHERE slug = %s AND fase = 'oos' LIMIT 1", (slug,)).fetchone()
+    if rep:                                               # anche un OOS di MultiCharts: il motore sarebbe un secondo sguardo
+        raise Doppione(f"c'è già un report OOS di {slug} ({rep[0]}): l'OOS si gira una volta sola; "
+                       "se è di MultiCharts, il motore non lo rigira (la replica va dal motore a MC, non al contrario)")
+    # una run OOS già fatta, in corso, o finita in errore DOPO aver calcolato (metriche salvate: l'OOS è stato
+    # visto) conta come lo sguardo; un errore prima del calcolo (dati, eccezione della strategia) no
+    usata = conn.execute("SELECT r.id FROM run r LEFT JOIN run_esito e ON e.run_id = r.id WHERE r.slug = %s "
+                         "AND r.tipo = 'oos' AND (e.esito IS NULL OR e.esito = 'fatta' OR e.metriche IS NOT NULL "
+                         "AND e.metriche <> 'null'::jsonb)", (slug,)).fetchone()
+    if usata:
+        raise Doppione(f"c'è già una run OOS di {slug} (run {usata[0]}): l'OOS si gira una volta sola")
 
 
 def _misurata_prima(conn: psycopg.Connection, catena_: str, slug: str) -> bool:
@@ -236,6 +263,8 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
     elif r["tipo"] == "is":
         req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()
+    elif r["tipo"] == "oos":
+        req["dal"] = imp.finestre.oos_dal.isoformat()       # fino all'ultimo giorno completo dei dati
     else:
         req["s1_giorni"] = imp.finestre.s1_giorni
     impronta = None

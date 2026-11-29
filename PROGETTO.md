@@ -217,10 +217,11 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
 
    Corretto anche il limite dello S1 della fase 3 (ora il doppio di `s1_giorni`): gli S1 veri vanno da 104 a 186 giorni.
 
-   **5b da fare:**
-   - run OOS dal motore, solo dopo l'IS passato, solo per Mario e il giudice;
-   - gate marginale del book (sottoprocesso con `prop_firms.ini` generato da `prop_eval`);
-   - `replica`;
+   **5b fatta in locale il 29/11/2026:**
+   - run OOS dal motore (dopo l'IS passato, una volta sola, Mario e giudice);
+   - gate marginale del book in un sottoprocesso, con `prop_firms.ini` generato da `prop_eval`; i tre book reali
+     danno gli stessi numeri;
+   - `replica`, con la strategia ferma se non regge;
    - LIVE.
 6. **Scheda Lab in mario-desk**: elenco con filtri di stato, pagina strategia (cronologia, verdetti, equity), impostazioni, run.
 7. **Skill e agenti**: `ricerca` e `lab.py` diventano client dell'API; si aggiornano le skill `/lab` e `/ricerca`.

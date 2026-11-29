@@ -28,7 +28,8 @@ from lab import catena, giudice, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 PRIMA = {"is": "s1", "oos": "is", "book": "oos"}
-FASI = ("s1", "is", "oos")                        # il book è la fase 5b
+FASI = ("s1", "is", "oos")                        # il book ha la sua funzione: giudica_book
+SOGLIA_REPLICA_TRADE, SOGLIA_REPLICA_NET = 0.90, 0.10      # lab.py: come la calibrazione di backtest-engine
 
 # Chiavi del foglio Settings che non sono input della strategia: piattaforma (tutti i 121 report di
 # multicharts le hanno), il report del motore, la finestra di trading (non è logica, cambia fra IS e OOS).
@@ -98,7 +99,8 @@ def chiusa(conn: psycopg.Connection, slug: str) -> dict | None:
 
 
 def giudizio(conn: psycopg.Connection, giudizio_id: int) -> dict:
-    cols = ("id", "slug", "fase", "report_id", "report_x10_id", "spec_versione", "pipeline_versione", "opzioni",
+    cols = ("id", "slug", "fase", "report_id", "report_x10_id", "spec_versione", "pipeline_versione",
+            "prop_eval_versione", "opzioni",
             "via", "k", "soglia_t", "esito_script", "metriche", "prelim", "avvisi", "output", "giudici", "autore",
             "creato_il")
     r = conn.execute(f"SELECT {', '.join(cols)} FROM giudizio WHERE id = %s", (giudizio_id,)).fetchone()
@@ -118,40 +120,45 @@ def elenco(conn: psycopg.Connection, slug: str) -> list[dict]:
     return [giudizio(conn, i) for i in ids]
 
 
+def _regole_comuni(conn: psycopg.Connection, slug: str, fase: str, report_id: int):
+    """Le regole che valgono per ogni fase. Dentro la transazione del chiamante."""
+    strategie._lock(conn, slug)
+    s, _ = strategie._aperta(conn, slug, "un giudizio")
+    if (c := chiusa(conn, slug)) is not None:
+        raise Rifiutata(f"{slug} è al cimitero ({c['fase']}: non passa): niente nuovi giudizi. "
+                        "Riaprirla è un'ipotesi nuova, con madre=")
+    rep = strategie.report(conn, report_id, con_trade=False)
+    attesa = "oos" if fase == "book" else fase           # il book giudica l'OOS della candidata
+    if rep["slug"] != slug or rep["fase"] != attesa:
+        raise Rifiutata(f"il report {report_id} è un {rep['fase']} di {rep['slug']}, non un {attesa} di {slug}")
+    # 1. la SPEC non è cambiata dopo un verdetto già dato
+    altri = [v for v in _verdetti(conn, [slug]) if v["esito"] != "sospeso"]
+    for v in altri:
+        sv = giudizio(conn, v["giudizio_id"])["spec_versione"]
+        if sv != rep["spec_versione"]:
+            raise Rifiutata(f"la SPEC è cambiata dopo il verdetto {v['fase']} (SPEC v{sv}, questo report è su "
+                            f"v{rep['spec_versione']}): è una variante, va in un'idea nuova con madre=")
+    # 3. ordine delle fasi, e un verdetto per fase
+    if fase in PRIMA and (finale(conn, slug, PRIMA[fase]) or {}).get("esito") != "passa":
+        raise Rifiutata(f"{fase} richiede prima {PRIMA[fase]} con esito passa")
+    if (f := finale(conn, slug, fase)) is not None:
+        raise Doppione(f"{slug} ha già un verdetto {fase}: {f['esito']}")
+    return s, rep, altri
+
+
 def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, autore: str, *,
             report_x10_id: int | None = None, entrata: str | None = None, max_giorno: int | None = None,
             flat: bool = False) -> dict:
     if fase not in FASI:
-        raise Rifiutata(f"la fase è una di {FASI}" + (" (il book arriva con la fase 5b)" if fase == "book" else ""))
+        raise Rifiutata(f"la fase è una di {FASI}" + (": il book si giudica con giudica_book" if fase == "book" else ""))
     with conn.transaction():
-        strategie._lock(conn, slug)
-        s, ev = strategie._aperta(conn, slug, "un giudizio")
-        if (c := chiusa(conn, slug)) is not None:
-            raise Rifiutata(f"{slug} è al cimitero ({c['fase']}: non passa): niente nuovi giudizi. "
-                            "Riaprirla è un'ipotesi nuova, con madre=")
-        rep = strategie.report(conn, report_id, con_trade=False)
-        if rep["slug"] != slug or rep["fase"] != fase:
-            raise Rifiutata(f"il report {report_id} è un {rep['fase']} di {rep['slug']}, non un {fase} di {slug}")
+        s, rep, altri = _regole_comuni(conn, slug, fase, report_id)
         x10 = None
         if report_x10_id is not None:
             x10 = strategie.report(conn, report_x10_id, con_trade=False)
             if x10["slug"] != slug or x10["fase"] != "s1" or fase != "s1" or x10["spec_versione"] != rep["spec_versione"]:
                 raise Rifiutata("il report x10 è uno s1 della stessa strategia e della stessa SPEC, solo per lo s1")
         avvisi = []
-
-        # 1. la SPEC non è cambiata dopo un verdetto già dato
-        altri = [v for v in _verdetti(conn, [slug]) if v["esito"] != "sospeso"]
-        for v in altri:
-            sv = giudizio(conn, v["giudizio_id"])["spec_versione"]
-            if sv != rep["spec_versione"]:
-                raise Rifiutata(f"la SPEC è cambiata dopo il verdetto {v['fase']} (SPEC v{sv}, questo report è su "
-                                f"v{rep['spec_versione']}): è una variante, va in un'idea nuova con madre=")
-
-        # 3. ordine delle fasi
-        if fase in PRIMA and (finale(conn, slug, PRIMA[fase]) or {}).get("esito") != "passa":
-            raise Rifiutata(f"{fase} richiede prima {PRIMA[fase]} con esito passa")
-        if (f := finale(conn, slug, fase)) is not None:
-            raise Doppione(f"{slug} ha già un verdetto {fase}: {f['esito']}")
 
         # 4. l'OOS una volta sola
         if fase == "oos":
@@ -199,6 +206,107 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
         catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": fase,
                                                        "report_id": report_id, "esito_script": r["esito_script"]})
     return giudizio(conn, gid)
+
+
+def giudica_book(conn: psycopg.Connection, slug: str, report_id: int, micro: float, book: list[dict], autore: str,
+                 dal: str | None = None, al: str | None = None) -> dict:
+    """Fase 3b, il gate marginale: la candidata (l'OOS di questa strategia, a `micro`) alza il pass rate
+    del book fuori campione? `book`: [{report_id, micro, costo_report?, costo_micro?}], gli OOS delle
+    strategie del book di riferimento (lab.py giudica book --book ... --cand ...)."""
+    if micro <= 0:
+        raise Rifiutata("micro della candidata: maggiore di zero")
+    with conn.transaction():
+        s, rep, _ = _regole_comuni(conn, slug, "book", report_id)
+        if not book:
+            raise Rifiutata("book: serve almeno una strategia del book di riferimento (report OOS e micro)")
+        parti, visti = [], set()
+        for b in book:
+            rb = strategie.report(conn, int(b["report_id"]), con_trade=False)
+            if rb["fase"] != "oos" or rb["slug"] == slug or rb["id"] in visti or float(b["micro"]) <= 0:
+                raise Rifiutata(f"book: il report {rb['id']} deve essere l'OOS di un'altra strategia, una volta, "
+                                "con micro > 0")
+            visti.add(rb["id"])
+            parti.append((rb["nome_file"], strategie.xlsx(conn, rb["id"])[1], float(b["micro"]),
+                          b.get("costo_report"), b.get("costo_micro")))
+        pp, pe = impostazioni.ultima(conn, "pipeline_prop"), impostazioni.ultima(conn, "prop_eval")
+        try:
+            r = giudice.giudica_book((rep["nome_file"], strategie.xlsx(conn, report_id)[1], float(micro)), parti,
+                                     impostazioni.modello(conn, "pipeline_prop", pp["versione"]), pe["corpo"], dal, al)
+        except giudice.ErroreGiudizio as e:
+            raise Rifiutata(str(e)) from None
+        avvisi = []
+        if r["script_dice"] != r["esito_script"]:
+            avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di pipeline_prop "
+                          f"v{pp['versione']} sono diverse da quelle del codice")
+        if rep["fonte"] == "motore":
+            avvisi.append("candidata dal motore Python: il report definitivo e' la replica in MultiCharts")
+        opzioni = {"micro": micro, "book": book, "dal": dal, "al": al,
+                   "prop": impostazioni.modello(conn, "pipeline_prop", pp["versione"]).gate_marginale.prop}
+        (gid,) = conn.execute(
+            "INSERT INTO giudizio (slug, fase, report_id, spec_versione, pipeline_versione, prop_eval_versione, opzioni, "
+            "esito_script, metriche, prelim, avvisi, output, giudici, autore) "
+            "VALUES (%s,'book',%s,%s,%s,%s,%s,%s,%s,'[]',%s,%s,%s,%s) RETURNING id",
+            (slug, report_id, rep["spec_versione"], pp["versione"], pe["versione"], json.dumps(opzioni),
+             r["esito_script"], json.dumps(r["metriche"]), json.dumps(avvisi), r["output"],
+             json.dumps(giudice.sha_giudici()), autore)).fetchone()
+        catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": "book",
+                                                       "report_id": report_id, "esito_script": r["esito_script"]})
+    return giudizio(conn, gid)
+
+
+def replica(conn: psycopg.Connection, giudizio_id: int, report_mc_id: int, autore: str) -> dict:
+    """lab.py replica: il report MultiCharts che replica una fase giudicata sul report del motore. Stessi
+    trade (almeno il 90% di quelli di MC, per ora d'ingresso e lato) e stesso netto (entro il 10%), sui
+    giorni coperti da tutti e due. Se no, la strategia si ferma finché non si capisce la differenza."""
+    with conn.transaction():
+        g = giudizio(conn, giudizio_id)
+        strategie._lock(conn, g["slug"])
+        s = strategie.strategia(conn, g["slug"])
+        if not any(v["esito"] != "sospeso" for v in g["verdetti"]):
+            raise Rifiutata(f"il giudizio {giudizio_id} non ha ancora un verdetto")
+        rpy = strategie.report(conn, g["report_id"])
+        if rpy["fonte"] != "motore":
+            raise Rifiutata(f"il giudizio {giudizio_id} non viene dal motore: non c'è niente da replicare")
+        rmc = strategie.report(conn, report_mc_id)
+        if rmc["slug"] != g["slug"] or rmc["fase"] != rpy["fase"]:
+            raise Rifiutata(f"il report {report_mc_id} non è un {rpy['fase']} di {g['slug']}")
+        if rmc["fonte"] != "mc":
+            raise Rifiutata(f"il report {report_mc_id} è del motore: la replica va fatta in MultiCharts")
+        chiusi = lambda r: [t for t in r["trade"] if t["t_out"]]
+        py, mc = chiusi(rpy), chiusi(rmc)
+        if not mc:
+            raise Rifiutata("nessun trade nel report MC")
+        fine = min(py[-1]["t_out"], mc[-1]["t_out"])[:10] if py else mc[-1]["t_out"][:10]
+        mc = [t for t in mc if t["t_out"][:10] <= fine]
+        py = [t for t in py if t["t_out"][:10] <= fine]
+        chiave = lambda t: (t["t_in"], t["lato"])
+        ip, im = {chiave(t): t for t in py}, {chiave(t): t for t in mc}
+        comuni = [x for x in im if x in ip]
+        netto = lambda ts: sum((t["p_out"] - t["p_in"]) * t["lato"] * t["qta"] for t in ts)
+        n_mc, n_py = netto(mc), netto(py)
+        quota = len(comuni) / len(mc)
+        scarto = (n_py - n_mc) / abs(n_mc) if n_mc else None
+        ok = quota >= SOGLIA_REPLICA_TRADE and scarto is not None and abs(scarto) <= SOGLIA_REPLICA_NET
+        testo = "\n".join([
+            f"REPLICA {g['fase']} di {g['slug']} fino al {fine}",
+            f"  motore: {rpy['nome_file']}", f"  MultiCharts: {rmc['nome_file']}",
+            f"  trade MC {len(mc)}, motore {len(py)}, in comune {len(comuni)} ({100 * quota:.1f}% di MC; soglia "
+            f"{100 * SOGLIA_REPLICA_TRADE:.0f}%)",
+            f"  punti netti MC {n_mc:.2f}, motore {n_py:.2f}: scarto "
+            + (f"{100 * scarto:+.1f}%" if scarto is not None else "non calcolabile (MC a zero)")
+            + f" (soglia {100 * SOGLIA_REPLICA_NET:.0f}%)",
+            "  ESITO: " + ("REPLICA OK: il verdetto del motore resta" if ok else
+                           "REPLICA NON OK: la strategia si ferma finche' non si capisce la differenza")])
+        (rid,) = conn.execute(
+            "INSERT INTO replica (giudizio_id, slug, fase, report_mc_id, esito, trade_mc, trade_motore, in_comune, "
+            "quota, scarto, testo, autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (giudizio_id, g["slug"], g["fase"], report_mc_id, "ok" if ok else "non ok", len(mc), len(py), len(comuni),
+             quota, scarto, testo, autore)).fetchone()
+        catena.aggiungi(conn, s["catena"], "replica", {"idea": g["slug"], "giudizio_id": giudizio_id, "fase": g["fase"],
+                                                      "esito": "ok" if ok else "non ok"})
+    return {"id": rid, "giudizio_id": giudizio_id, "fase": g["fase"], "esito": "ok" if ok else "non ok",
+            "trade_mc": len(mc), "trade_motore": len(py), "in_comune": len(comuni), "quota": quota, "scarto": scarto,
+            "testo": testo}
 
 
 def verbale(conn: psycopg.Connection, giudizio_id: int, autore: str, esito: str | None = None,
