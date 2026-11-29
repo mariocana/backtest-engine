@@ -1,0 +1,11 @@
+# lab su Railway: il motore di backtest e l'API del Lab (lab/), con Postgres (DATABASE_URL).
+# Variabili: DATABASE_URL, LAB_TOKEN_MARIO, LAB_TOKEN_AGENTE, PORT (Railway).
+FROM python:3.13-slim
+COPY --from=ghcr.io/astral-sh/uv:0.13.10 /uv /usr/local/bin/uv
+WORKDIR /app
+ENV PYTHONUNBUFFERED=1 UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev
+COPY . .
+# "::" ascolta IPv6 e IPv4: la rete privata di Railway è IPv6
+CMD ["sh", "-c", "exec .venv/bin/uvicorn lab.api:app --host :: --port ${PORT:-8080}"]
