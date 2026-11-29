@@ -75,7 +75,7 @@ def test_nascita_dentro_il_perimetro(db):
     assert {k: idea[k] for k in ("kind", "idea", "door", "horizon", "market", "destination", "parent")} == {
         "kind": "idea", "idea": "fine_mese", "door": "user", "horizon": "intraday", "market": "NQ",
         "destination": "prop", "parent": None}
-    assert st.stato(db, "fine_mese") == {"stato": "IDEA", "passo": "nata", "uccisa": None}
+    assert st.stato(db, "fine_mese") == {"stato": "IDEA", "passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None}
     with pytest.raises(st.Rifiutata, match="orizzonte 'daily' spento"):
         st.crea(db, "giornaliera", "t", "user", "daily", "NQ")
     with pytest.raises(st.Rifiutata, match="mancano i dati"):
@@ -128,7 +128,7 @@ def test_spec_bloccata_prima_del_codice(db):
         st.blocca_spec(db, "fine_mese", 2)
     k = st.carica_codice(db, "fine_mese", "easylanguage", "Inputs: x(1);", "FineMese.txt", 1, "agente")
     assert (k["versione"], k["spec_versione"], k["motore"]) == (1, 1, None)
-    assert st.stato(db, "fine_mese") == {"stato": "TESTING", "passo": "codice", "uccisa": None}
+    assert st.stato(db, "fine_mese") == {"stato": "TESTING", "passo": "codice", "uccisa": None, "verdetti": {}, "cimitero": None}
 
 
 def test_codice_python_controllato_senza_eseguirlo(con_spec):
@@ -190,7 +190,7 @@ def test_la_fase_si_controlla_sulle_date(con_spec):
         st.carica_report(con_spec, "fine_mese", "oos", 1, "oos_sbagliato.xlsx", xlsx(DUE, export=ORA), "mario")
     with pytest.raises(st.Rifiutata, match="prima dell'OOS"):
         st.carica_report(con_spec, "fine_mese", "book", 1, "book_sbagliato.xlsx", xlsx(DUE, export=ORA), "mario")
-    lungo = [DUE[0], (dt.datetime(2024, 9, 2, 9, 30), 1.0, dt.datetime(2024, 9, 2, 10, 0), 1.0, 0.0)]
+    lungo = [DUE[0], (dt.datetime(2024, 11, 4, 9, 30), 1.0, dt.datetime(2024, 11, 4, 10, 0), 1.0, 0.0)]   # 245 giorni
     with pytest.raises(st.Rifiutata, match="lo S1 ne copre 100"):
         st.carica_report(con_spec, "fine_mese", "s1", 1, "s1_lungo.xlsx", xlsx(lungo, export=ORA), "mario")
     r = st.carica_report(con_spec, "fine_mese", "s1", 1, "s1.xlsx", xlsx(NEL_OOS, export=ORA), "mario")   # S1 nell'OOS va bene

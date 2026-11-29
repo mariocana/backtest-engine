@@ -6,6 +6,7 @@ from lab.importa import leggi
 
 MARIO = "m" * 40
 AGENTE = "a" * 40
+GIUDICE = "g" * 40
 
 
 @pytest.fixture
@@ -13,6 +14,7 @@ def client(db_url, monkeypatch):
     monkeypatch.setenv("DATABASE_URL", db_url)
     monkeypatch.setenv("LAB_TOKEN_MARIO", MARIO)
     monkeypatch.setenv("LAB_TOKEN_AGENTE", AGENTE)
+    monkeypatch.setenv("LAB_TOKEN_GIUDICE", GIUDICE)
     monkeypatch.setenv("LAB_WORKER", "0")          # le run le esegue il test, in modo sincrono
     from lab.api import app
     with TestClient(app) as c:
@@ -25,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -220,3 +222,62 @@ def test_run_via_api(seminato, db_url, tmp_path, monkeypatch):
     assert "errori_standard" in mario["metriche"] and mario["dati"][0]["nome"] == "NQ_1min.csv"
     assert [x["id"] for x in c.get("/api/strategie/via_api/run", headers=A).json()["run"]] == [rid]
     assert c.get("/api/strategie/via_api", headers=A).json()["passo"] == "misurata"
+
+
+# ---------------------------------------------------------------- ruoli (fase 5a)
+
+CHI = {"mario": MARIO, "agente": AGENTE, "giudice": GIUDICE}
+MATRICE = [  # metodo, percorso, corpo, ruoli che possono
+    ("post", "/api/strategie", {"slug": "x2", "titolo": "t", "porta": "user", "orizzonte": "intraday", "mercato": "NQ"},
+     {"mario", "agente"}),
+    ("post", "/api/strategie/x/documenti/spec", {"testo": "t"}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/spec/1/blocca", None, {"mario", "agente"}),
+    ("post", "/api/strategie/x/codice/easylanguage", {"testo": "t", "nome_file": "f", "spec_versione": 1}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/run", {"tipo": "misura"}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/uccidi", {"passo": "critic", "motivo": "m"}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/report?fase=is&spec_versione=1&nome_file=r.xlsx", b"x", {"mario"}),
+    ("post", "/api/impostazioni/perimetro", {"corpo": {}, "nota": "n", "base_versione": 1}, {"mario"}),
+    ("get", "/api/report/1", None, {"mario", "giudice"}),
+    ("get", "/api/report/1/xlsx", None, {"mario", "giudice"}),
+    ("post", "/api/strategie/x/giudizi", {"fase": "s1", "report_id": 1}, {"mario", "giudice"}),
+    ("post", "/api/giudizi/1/verbale", {}, {"mario", "giudice"}),
+    ("get", "/api/strategie/x/documenti/dossier", None, {"mario", "giudice"}),
+]
+
+
+@pytest.mark.parametrize("metodo, percorso, corpo, possono", MATRICE)
+def test_matrice_ruoli(seminato, metodo, percorso, corpo, possono):
+    for ruolo, tok in CHI.items():
+        kw = {"content": corpo} if isinstance(corpo, bytes) else ({"json": corpo} if corpo is not None else {})
+        r = getattr(seminato, metodo)(percorso, headers=h(tok), **kw)
+        assert (r.status_code == 403) == (ruolo not in possono), (ruolo, r.status_code, r.text[:200])
+
+
+def test_il_giudice_vede_i_numeri_l_agente_no(seminato):
+    from lab.tests.test_strategie import DUE, ORA, xlsx
+    c = seminato
+    c.post("/api/strategie", json={"slug": "g1", "titolo": "t", "porta": "user", "orizzonte": "intraday",
+                                   "mercato": "NQ"}, headers=h(AGENTE))
+    c.post("/api/strategie/g1/documenti/spec", json={"testo": "via: B"}, headers=h(AGENTE))
+    c.post("/api/strategie/g1/documenti/dossier", json={"testo": "t 2,1"}, headers=h(MARIO))
+    c.post("/api/strategie/g1/spec/1/blocca", headers=h(AGENTE))
+    tre = DUE + [(DUE[0][0].replace(day=18), 18200.0, DUE[0][2].replace(day=18), 18260.0, 1200.0)]
+    rid = c.post("/api/strategie/g1/report?fase=s1&spec_versione=1&nome_file=s1.xlsx", content=xlsx(tre, export=ORA),
+                 headers=h(MARIO)).json()["id"]
+    g = c.post("/api/strategie/g1/giudizi", json={"fase": "s1", "report_id": rid}, headers=h(GIUDICE))
+    assert g.status_code == 201, g.text
+    gid = g.json()["id"]
+    assert "Commissione: ASSENTE" in g.json()["output"]                  # il report sintetico non ha commissione
+    assert c.post(f"/api/giudizi/{gid}/verbale", json={}, headers=h(GIUDICE)).status_code == 422   # preliminare NO
+    v = c.post(f"/api/giudizi/{gid}/verbale", json={"esito": "invalido", "nota": "senza commissione"}, headers=h(GIUDICE))
+    assert v.status_code == 201 and v.json()["verdetti"][0]["esito"] == "invalido"
+    agente = c.get(f"/api/giudizi/{gid}", headers=h(AGENTE)).json()
+    assert set(agente) == {"id", "slug", "fase", "spec_versione", "creato_il", "verdetti"}
+    assert agente["verdetti"] == [{"fase": "s1", "esito": "invalido", "creato_il": agente["verdetti"][0]["creato_il"]}]
+    assert "output" in c.get(f"/api/giudizi/{gid}", headers=h(GIUDICE)).json()
+    dg = c.get("/api/strategie/g1", headers=h(GIUDICE)).json()
+    assert dg["report"] and "dossier" in dg["documenti"]
+    assert c.get("/api/strategie/g1", headers=h(AGENTE)).json()["report"] is None
+    ev = c.get("/api/strategie/g1", headers=h(AGENTE)).json()["cronologia"]
+    assert all("esito_script" not in e and "report_id" not in e for e in ev)
+    assert any(e["kind"] == "verdetto" and e["esito"] == "invalido" for e in ev)

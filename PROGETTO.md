@@ -207,6 +207,21 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    **Non provata sui dati veri**: i CSV di NQ ed ES stanno solo sul volume di datalake. Le prove sono su barre
    sintetiche e su `obo.py` reale. Memoria e tempi sullo storico completo sono da verificare dopo il deploy.
 5. **Giudici**: adattatori e verdetti dal server (IS, OOS una volta, gate marginale).
+   **5a fatta in locale il 29/11/2026**:
+   - giudici copiati identici;
+   - giudizi e verdetti per s1, is e oos, con le regole di `lab.py`;
+   - ruolo giudice;
+   - VALIDATED e cimitero.
+
+   Gli 11 verdetti reali rifatti danno lo stesso esito e gli stessi numeri.
+
+   Corretto anche il limite dello S1 della fase 3 (ora il doppio di `s1_giorni`): gli S1 veri vanno da 104 a 186 giorni.
+
+   **5b da fare:**
+   - run OOS dal motore, solo dopo l'IS passato, solo per Mario e il giudice;
+   - gate marginale del book (sottoprocesso con `prop_firms.ini` generato da `prop_eval`);
+   - `replica`;
+   - LIVE.
 6. **Scheda Lab in mario-desk**: elenco con filtri di stato, pagina strategia (cronologia, verdetti, equity), impostazioni, run.
 7. **Skill e agenti**: `ricerca` e `lab.py` diventano client dell'API; si aggiornano le skill `/lab` e `/ricerca`.
 

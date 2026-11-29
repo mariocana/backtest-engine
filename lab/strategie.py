@@ -12,7 +12,7 @@ Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
 - un report esportato prima del blocco della SPEC non entra (margine FUSO_ORE: l'Export Time di
   MultiCharts è nell'ora del PC che esporta, fuso ignoto); senza Export Time non entra;
 - la fase si controlla sulle date dei trade, con le finestre di pipeline_prop: un IS non ha trade
-  dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo s1_giorni.
+  dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo il doppio di s1_giorni.
   Altrimenti un OOS caricato come "is" scavalcherebbe la regola che segue;
 - l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB).
 """
@@ -31,7 +31,9 @@ from lab import catena, impostazioni, report_mc
 from lab.schemi import DEFAULT_DESTINATION
 
 FUSO_ORE = 14                       # lab.py: margine sull'Export Time
-MARGINE_S1_GIORNI = 10              # lo S1 copre s1_giorni di calendario, più qualche giorno di grafico
+S1_MASSIMO_X = 2                    # lo S1 copre s1_giorni, ma il grafico parte prima per il riscaldamento:
+                                    # gli S1 veri di multicharts vanno da 104 a 186 giorni. Il doppio basta a
+                                    # fermare un IS travestito da S1
 _LOCK = 7_361_300
 DOC_TIPI = ("ipotesi", "critica", "spec", "dossier", "nota")
 DOC_AGENTE_LEGGE = ("ipotesi", "critica", "spec")       # chi scrive non vede i numeri
@@ -117,9 +119,10 @@ def spec_bloccate(ev: list[dict]) -> dict[int, dict]:
 
 
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
-    """IDEA, TESTING o DEBUNKED, e il passo più avanti raggiunto. VALIDATED e LIVE arrivano con i
-    verdetti (fase 5)."""
+    """IDEA, TESTING, VALIDATED (OOS passato), LIVE (book passato) o DEBUNKED (uccisa, o una fase non
+    passata: il cimitero di lab.py), e il passo più avanti raggiunto."""
     ev = eventi(conn, slug) if ev is None else ev
+    finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa")}
     passi = {"nata"}
     for e in ev:
         k = e["kind"]
@@ -135,14 +138,20 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
             passi.add(e["fase"])
     passo = max(passi, key=PASSI.index)
     morta = uccisione(ev)
-    if morta:
+    cimitero = next((f for f, e in finali.items() if e == "non passa"), None)
+    if morta or cimitero:
         grande = "DEBUNKED"
+    elif finali.get("book") == "passa":
+        grande = "LIVE"
+    elif finali.get("oos") == "passa":
+        grande = "VALIDATED"
     elif PASSI.index(passo) >= PASSI.index("spec"):
         grande = "TESTING"
     else:
         grande = "IDEA"
     return {"stato": grande, "passo": passo,
-            "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None}
+            "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None,
+            "verdetti": finali, "cimitero": cimitero}
 
 
 def elenco(conn: psycopg.Connection, catena_: str | None = None) -> list[dict]:
@@ -334,6 +343,8 @@ def blocca_spec(conn: psycopg.Connection, slug: str, versione: int) -> dict:
         d = documento(conn, slug, "spec", versione)
         if versione in spec_bloccate(ev):
             raise Doppione(f"la SPEC v{versione} di {slug} è già bloccata")
+        if any(e["kind"] == "verdetto" and e["esito"] != "sospeso" for e in ev):
+            raise Rifiutata(f"{slug} ha già un verdetto: una SPEC nuova è una variante, va in un'idea nuova con madre=")
         prima = sorted(spec_bloccate(ev))
         catena.aggiungi(conn, s["catena"], "spec_locked", {"idea": slug, "spec_versione": versione,
                                                            "sha256": d["sha256"], "sostituisce": prima[-1] if prima else None})
@@ -454,8 +465,9 @@ def _finestra(fase: str, trade: list, f) -> None:
                         "Un report che tocca l'OOS non è un IS")
     if fase in ("oos", "book") and primo < f.oos_dal:
         raise Rifiutata(f"report {fase.upper()} con trade dal {primo:%d/%m/%Y}, prima dell'OOS ({f.oos_dal:%d/%m/%Y})")
-    if fase == "s1" and (ultimo - primo).days > f.s1_giorni + MARGINE_S1_GIORNI:
-        raise Rifiutata(f"report S1 su {(ultimo - primo).days} giorni: lo S1 ne copre {f.s1_giorni}")
+    if fase == "s1" and (ultimo - primo).days > f.s1_giorni * S1_MASSIMO_X:
+        raise Rifiutata(f"report S1 su {(ultimo - primo).days} giorni: lo S1 ne copre {f.s1_giorni} "
+                        f"(al massimo {f.s1_giorni * S1_MASSIMO_X} con il riscaldamento del grafico)")
 
 
 def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione: int, nome_file: str,

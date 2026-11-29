@@ -81,7 +81,7 @@ dell'idea (`registro` o `prova`), nella stessa transazione.
     senza Export Time non entra;
   - la fase si controlla sulle date dei trade, con le finestre di `pipeline_prop`, la cui versione viene salvata nel
     report: un IS non ha trade dall'inizio dell'OOS, un OOS o un book non ne hanno prima, uno S1 copre al massimo
-    `s1_giorni` più 10 giorni. Così un OOS caricato come "is" non scavalca la regola sotto;
+    il doppio di `s1_giorni` (il grafico parte prima per il riscaldamento: gli S1 veri vanno da 104 a 186 giorni). Così un OOS caricato come "is" non scavalca la regola sotto;
   - l'OOS si carica una volta sola per strategia e per fonte (motore, poi MultiCharts che lo replica);
   - lo stesso file non entra due volte.
 - **Idea uccisa**: non si riapre. Dopo si scrivono solo note e dossier.
@@ -190,6 +190,51 @@ dal testo nel DB. Il motore (`motore.py`, `dati.py`, `report.py`, `misura.py`) �
 | `POST /api/strategie/{slug}/run` `{tipo, parametri?, codice_versione?}` | token (agente: misura e s1) |
 | `GET /api/strategie/{slug}/run`, `GET /api/run/{id}` | token; all'agente niente metriche di misura e IS, niente report e dati |
 
+## Fase 5a (29/11/2026): giudizi e verdetti
+
+**Gli stessi giudici di `lab.py`.**
+- `check_report.py`, `prop_sim.py` e `gate_marginale.py` sono copiati identici in `lab/giudici/`; un test fallisce
+  se cambiano in multicharts e non si ricopiano.
+- La logica che stava dentro `lab.py` è portata in `lab/giudice.py`: lettura della SPEC (via, k), soglia t
+  per il k, controlli dello Stage 1, vie A, B e A|B, regole del verbale.
+- Le misure le fanno le copie; le soglie vengono dalla versione di `pipeline_prop`.
+
+**Test d'oro:** gli 11 verdetti s1, is e oos scritti in `multicharts/strategies/*/verdicts/` (OBO,
+First5PreOpen, VaultBreak v8, VWAP_Pullback ADX), rifatti sugli stessi report, danno lo stesso esito dello
+script, la stessa via e gli stessi n, t e DD.
+
+**Due passi, come in `lab.py`:**
+1. `giudica` salva il **giudizio**: report, SPEC, opzioni, versioni, sha dei giudici, esito dello script,
+   metriche, preliminari, avvisi, testo;
+2. `verbale` salva il **verdetto**: l'esito dello script, oppure invalido o sospeso con una nota, e bug per lo s1.
+
+**Regole:**
+- **Ordine delle fasi:** is dopo s1 passato, oos dopo is passato.
+- **Un verdetto per fase:** un solo passa o non passa (invalido e bug lasciano rigiudicare).
+- **OOS una volta sola.** Un OOS invalido già visto, o l'OOS di una sorella, danno l'avviso di verdetto asimmetrico.
+- **SPEC:** tutti i verdetti stanno sulla stessa versione della SPEC, e `blocca_spec` rifiuta una SPEC nuova dopo
+  un verdetto, perché è una variante.
+- **k della famiglia:** radice e discendenti via `madre`; una variante è un insieme distinto di input della
+  strategia nei report IS (chiavi di piattaforma e di finestra escluse).
+- **DD dell'IS:** l'OOS via A lo prende dal giudizio IS.
+- **Preliminari:** un preliminare NO obbliga a invalido.
+- **Cimitero:** una fase non passata manda la strategia al cimitero, cioè DEBUNKED e niente nuovi giudizi, senza
+  un'uccisione inventata. Riaprirla è un'ipotesi nuova con `madre`.
+- **Stato:** l'OOS passato fa VALIDATED; LIVE arriva con il book (fase 5b).
+
+**Il ruolo giudice** (`LAB_TOKEN_GIUDICE`):
+- vede report, trade, metriche, dossier e note;
+- giudica e scrive il verbale;
+- non crea idee, non scrive SPEC o codice, non carica report, non chiede run e non cambia impostazioni.
+
+Chi vede i numeri lo decide un solo predicato, `auth.vede_numeri`. L'agente vede dei giudizi solo fase ed esito.
+
+| Endpoint | Accesso |
+|---|---|
+| `POST /api/strategie/{slug}/giudizi` `{fase, report_id, report_x10_id?, entrata?, max_giorno?, flat?}` | mario, giudice |
+| `POST /api/giudizi/{id}/verbale` `{esito?, nota?}` | mario, giudice |
+| `GET /api/strategie/{slug}/giudizi`, `GET /api/giudizi/{id}` | token (agente: solo fase ed esito) |
+
 ## Variabili
 
 | Variabile | Cosa |
@@ -197,6 +242,7 @@ dal testo nel DB. Il motore (`motore.py`, `dati.py`, `report.py`, `misura.py`) �
 | `DATABASE_URL` | Postgres (su Railway la dà il plugin Postgres) |
 | `LAB_TOKEN_MARIO` | token di Mario, almeno 32 caratteri |
 | `LAB_TOKEN_AGENTE` | token degli agenti, diverso da quello di Mario |
+| `LAB_TOKEN_GIUDICE` | token del judge di /lab (fase 5a), diverso dagli altri |
 | `PORT` | la dà Railway (default 8080) |
 | `DATALAKE_URL` | dove prendere i CSV a 1 minuto (`http://datalake.railway.internal:8080`); senza, solo `LAB_DATI` |
 | `LAB_DATI` | cache dei CSV, su un volume (`/data/lab-dati`) |

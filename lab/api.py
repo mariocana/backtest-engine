@@ -33,6 +33,12 @@ Fase 4, run del motore (il lavoratore gira dentro il servizio; LAB_WORKER=0 lo s
     GET  /api/strategie/{slug}/run                            le run della strategia
     GET  /api/run/{id}                                        una run; all'agente niente metriche di misura e IS
 
+Fase 5a, giudizi e verdetti (mario e giudice; l'agente vede solo fase ed esito):
+    POST /api/strategie/{slug}/giudizi                        {fase, report_id, report_x10_id?, entrata?, max_giorno?, flat?}
+    GET  /api/strategie/{slug}/giudizi                        i giudizi con i loro verdetti
+    GET  /api/giudizi/{id}                                    un giudizio: esito dello script, metriche, preliminari, avvisi, testo
+    POST /api/giudizi/{id}/verbale                            {esito?, nota?}: l'esito dello script, o invalido / sospeso / bug
+
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
 Le migrazioni si applicano all'avvio.
 """
@@ -50,7 +56,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni, run, strategie
+from lab import auth, catena, db, impostazioni, run, strategie, verdetti
 from lab.schemi import TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -125,7 +131,7 @@ def verifica(r: Ruolo, c: Conn):
 
 
 def per_ruolo(voce: dict, r: str) -> dict:
-    if r == "mario":
+    if auth.vede_numeri(r):
         return voce
     return {k: voce[k] for k in CAMPI_AGENTE if k in voce}
 
@@ -166,8 +172,22 @@ def _tipo(tipo: str) -> str:
 
 def solo_mario(r: Ruolo) -> str:
     if r != "mario":
-        raise HTTPException(403, "le impostazioni le cambia solo Mario")
+        raise HTTPException(403, "solo Mario")
     return r
+
+
+def permessi(*ruoli: str):
+    """Dipendenza: il ruolo del token deve essere uno di `ruoli`."""
+    def controlla(r: Ruolo) -> str:
+        if r not in ruoli:
+            raise HTTPException(403, f"il ruolo {r} non può farlo (serve: {', '.join(ruoli)})")
+        return r
+    return controlla
+
+
+Scrive = Annotated[str, Depends(permessi("mario", "agente"))]          # idee, documenti, SPEC, codice, run
+Giudica = Annotated[str, Depends(permessi("mario", "giudice"))]       # giudizi e verbali
+Numeri = Annotated[str, Depends(permessi("mario", "giudice"))]        # report e trade
 
 
 @app.get("/api/impostazioni")
@@ -285,7 +305,7 @@ def strategie_elenco(r: Ruolo, c: Conn, catena_: Annotated[str | None, Query(ali
 
 
 @app.post("/api/strategie", status_code=201)
-def strategia_nuova(r: Ruolo, c: Conn, body: NuovaStrategia):
+def strategia_nuova(r: Scrive, c: Conn, body: NuovaStrategia):
     return _esegui(strategie.crea, c, body.slug, body.titolo, body.porta, body.orizzonte, body.mercato,
                    body.destinazione, body.madre, body.catena)
 
@@ -295,36 +315,36 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
     s = _esegui(strategie.strategia, c, slug)
     ev = strategie.eventi(c, slug)
     ind = strategie.indice(c, slug)
-    if r != "mario":
+    if not auth.vede_numeri(r):
         ind["report"] = None
         ind["documenti"] = {t: v for t, v in ind["documenti"].items() if t in strategie.DOC_AGENTE_LEGGE}
     return s | strategie.stato(c, slug, ev) | ind | {"cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
 
 
 @app.post("/api/strategie/{slug}/uccidi")
-def strategia_uccidi(r: Ruolo, c: Conn, slug: str, body: Uccisione):
+def strategia_uccidi(r: Scrive, c: Conn, slug: str, body: Uccisione):
     return _esegui(strategie.uccidi, c, slug, body.passo, body.motivo, r)
 
 
 @app.post("/api/strategie/{slug}/documenti/{tipo}", status_code=201)
-def documento_nuovo(r: Ruolo, c: Conn, slug: str, tipo: str, body: Testo):
+def documento_nuovo(r: Scrive, c: Conn, slug: str, tipo: str, body: Testo):
     return _esegui(strategie.scrivi_documento, c, slug, tipo, body.testo, r)
 
 
 @app.get("/api/strategie/{slug}/documenti/{tipo}")
 def documento_leggi(r: Ruolo, c: Conn, slug: str, tipo: str, versione: Annotated[int | None, Query(ge=1)] = None):
-    if r != "mario" and tipo not in strategie.DOC_AGENTE_LEGGE:
+    if not auth.vede_numeri(r) and tipo not in strategie.DOC_AGENTE_LEGGE:
         raise HTTPException(403, f"un agente legge solo {strategie.DOC_AGENTE_LEGGE}: chi scrive non vede i numeri")
     return _esegui(strategie.documento, c, slug, tipo, versione)
 
 
 @app.post("/api/strategie/{slug}/spec/{versione}/blocca", status_code=201)
-def spec_blocca(r: Ruolo, c: Conn, slug: str, versione: int):
+def spec_blocca(r: Scrive, c: Conn, slug: str, versione: int):
     return _esegui(strategie.blocca_spec, c, slug, versione)
 
 
 @app.post("/api/strategie/{slug}/codice/{linguaggio}", status_code=201)
-def codice_nuovo(r: Ruolo, c: Conn, slug: str, linguaggio: str, body: NuovoCodice):
+def codice_nuovo(r: Scrive, c: Conn, slug: str, linguaggio: str, body: NuovoCodice):
     return _esegui(strategie.carica_codice, c, slug, linguaggio, body.testo, body.nome_file, body.spec_versione,
                    r, body.motore, body.ipotesi_versione)
 
@@ -357,12 +377,12 @@ async def report_nuovo(request: Request, r: Annotated[str, Depends(solo_mario)],
 
 
 @app.get("/api/report/{report_id}")
-def report_leggi(r: Annotated[str, Depends(solo_mario)], c: Conn, report_id: int):
+def report_leggi(r: Numeri, c: Conn, report_id: int):
     return _esegui(strategie.report, c, report_id)
 
 
 @app.get("/api/report/{report_id}/xlsx")
-def report_file(r: Annotated[str, Depends(solo_mario)], c: Conn, report_id: int):
+def report_file(r: Numeri, c: Conn, report_id: int):
     nome, dati = _esegui(strategie.xlsx, c, report_id)
     return Response(dati, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
                     headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
@@ -377,7 +397,7 @@ class NuovaRun(BaseModel):
 
 
 @app.post("/api/strategie/{slug}/run", status_code=201)
-def run_nuova(r: Ruolo, c: Conn, slug: str, body: NuovaRun):
+def run_nuova(r: Scrive, c: Conn, slug: str, body: NuovaRun):
     return run.per_ruolo(_esegui(run.chiedi, c, slug, body.tipo, r, body.parametri, body.codice_versione), r)
 
 
@@ -389,3 +409,40 @@ def run_elenco(r: Ruolo, c: Conn, slug: str):
 @app.get("/api/run/{run_id}")
 def run_leggi(r: Ruolo, c: Conn, run_id: int):
     return run.per_ruolo(_esegui(run.leggi, c, run_id), r)
+
+
+# ---------------------------------------------------------------- giudizi e verdetti (fase 5a)
+
+class NuovoGiudizio(BaseModel):
+    fase: str
+    report_id: int
+    report_x10_id: int | None = None
+    entrata: str | None = None
+    max_giorno: int | None = None
+    flat: bool = False
+
+
+class Verbale(BaseModel):
+    esito: str | None = None
+    nota: str | None = None
+
+
+@app.post("/api/strategie/{slug}/giudizi", status_code=201)
+def giudizio_nuovo(r: Giudica, c: Conn, slug: str, body: NuovoGiudizio):
+    return _esegui(verdetti.giudica, c, slug, body.fase, body.report_id, r, report_x10_id=body.report_x10_id,
+                   entrata=body.entrata, max_giorno=body.max_giorno, flat=body.flat)
+
+
+@app.get("/api/strategie/{slug}/giudizi")
+def giudizi_elenco(r: Ruolo, c: Conn, slug: str):
+    return {"giudizi": [verdetti.per_ruolo(g, auth.vede_numeri(r)) for g in _esegui(verdetti.elenco, c, slug)]}
+
+
+@app.get("/api/giudizi/{giudizio_id}")
+def giudizio_leggi(r: Ruolo, c: Conn, giudizio_id: int):
+    return verdetti.per_ruolo(_esegui(verdetti.giudizio, c, giudizio_id), auth.vede_numeri(r))
+
+
+@app.post("/api/giudizi/{giudizio_id}/verbale", status_code=201)
+def giudizio_verbale(r: Giudica, c: Conn, giudizio_id: int, body: Verbale):
+    return _esegui(verdetti.verbale, c, giudizio_id, r, body.esito, body.nota)

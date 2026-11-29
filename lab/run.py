@@ -158,7 +158,8 @@ def elenco(conn: psycopg.Connection, slug: str) -> list[dict]:
 def per_ruolo(r: dict, ruolo: str) -> dict:
     """Chi scrive non vede i numeri: all'agente solo quanti trade, niente report né dati. Anche per lo S1,
     che guarda gli ultimi giorni (OOS): il netto lì sarebbe uno sguardo all'OOS."""
-    if ruolo == "mario":
+    from lab.auth import vede_numeri
+    if vede_numeri(ruolo):
         return r
     out = dict(r, report_ids=None, dati=None)
     if r["metriche"] is not None:
