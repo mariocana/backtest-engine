@@ -224,6 +224,15 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    - `replica`, con la strategia ferma se non regge;
    - LIVE.
 6. **Scheda Lab in mario-desk**: elenco con filtri di stato, pagina strategia (cronologia, verdetti, equity), impostazioni, run.
+   **Fatta il 29/11/2026** (mario-desk, branch `scheda-lab`). Quattro viste:
+   - **Strategie:** elenco con filtri di stato e catena, e i verdetti per fase;
+   - **pagina della strategia:** documenti con le versioni, codice con "esporta", report con curva equity e
+     drawdown, run (anche da chiedere), giudizi con verbale, cronologia;
+   - **Impostazioni:** versioni, confronto, modifica con nota;
+   - **Integrità.**
+
+   Il proxy `/lab/*` aggiunge il token di Mario (Caddyfile su Railway e in locale, vite in sviluppo). Verificata
+   chiamata per chiamata attraverso il proxy; non vista in un browser (qui il browser headless non parte).
 7. **Skill e agenti**: `ricerca` e `lab.py` diventano client dell'API; si aggiornano le skill `/lab` e `/ricerca`.
 
 ## Decisioni sul k
