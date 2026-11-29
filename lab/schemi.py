@@ -1,0 +1,334 @@
+"""Lo schema di ogni tipo di impostazione. Una versione che non lo rispetta non entra.
+
+- `Perimetro` è research-engine/src/ricerca/perimetro.py portato così com'è, controlli compresi.
+- `PropEval` e `PropFunded` hanno i campi che leggono prop_sim.leggi_prop() e funded_sim.regole():
+  null dove il file dice "none" ("un valore che non si conosce si lascia none, non si stima").
+- `PipelineProp` ha le soglie che i giudici applicano oggi nel codice (check_report.FASI,
+  lab.VIA_B_*, gate_marginale.SOGLIA_IID), più la descrizione degli stage di pipeline_status.json.
+- `PipelineLive` è la bozza di pipeline_live.md; `da_confermare` elenca i valori segnati `?`.
+"""
+from __future__ import annotations
+
+import re
+from datetime import date
+from typing import Literal
+
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+
+class Rigido(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+
+CHIAVE = re.compile(r"^[a-z0-9_]+$")
+
+
+def _chiavi(d: dict) -> dict:
+    cattive = [k for k in d if not CHIAVE.match(k)]
+    if cattive:
+        raise ValueError(f"chiavi non valide (solo a-z, 0-9, _): {cattive}")
+    return d
+
+
+# ---------------------------------------------------------------- perimetro
+
+MICRO = 10          # motore.misura riporta media_per_trade per contratto intero
+DEFAULT_DESTINATION = "prop"
+
+
+class Horizon(Rigido):
+    attivo: bool
+    cosa: str
+    flat_a_fine_giornata: bool
+    misura: str | None = None
+
+
+class Market(Rigido):
+    dati: bool
+
+
+class Destination(Rigido):
+    cosa: str
+    errori_standard_min: float = Field(gt=0)
+    dollari_al_giorno_per_micro_min: float | None = Field(default=None, ge=0)
+    media_per_trade_per_micro_da_guardare: float | None = Field(default=None, ge=0)
+    dollari_al_giorno_per_micro_da_guardare: float | None = Field(default=None, ge=0)
+
+
+class MeasureRules(Rigido):
+    periodo: tuple[date, date]
+    idee_al_mese_max: int = Field(ge=1)
+
+
+class Perimetro(Rigido):
+    orizzonti: dict[str, Horizon]
+    mercati: dict[str, Market]
+    destinazioni: dict[str, Destination]
+    misura: MeasureRules
+
+    @model_validator(mode="after")
+    def _default_esiste(self):
+        if DEFAULT_DESTINATION not in self.destinazioni:
+            raise ValueError(f"manca la destinazione {DEFAULT_DESTINATION!r}: è quella delle idee nate prima delle destinazioni")
+        return self
+
+    def check_idea(self, horizon: str, market: str, destination: str = DEFAULT_DESTINATION) -> list[str]:
+        out = []
+        if destination not in self.destinazioni:
+            out.append(f"destinazione {destination!r} sconosciuta: {sorted(self.destinazioni)}")
+        h = self.orizzonti.get(horizon)
+        if h is None:
+            out.append(f"orizzonte {horizon!r} sconosciuto: {sorted(self.orizzonti)}")
+        elif not h.attivo:
+            out.append(f"orizzonte {horizon!r} spento nel perimetro")
+        elif h.misura is None:
+            out.append(f"orizzonte {horizon!r} acceso ma senza una misura: non si puo giudicare")
+        m = self.mercati.get(market)
+        if m is None:
+            out.append(f"mercato {market!r} non nel perimetro: {sorted(self.mercati)}")
+        elif not m.dati:
+            out.append(f"mercato {market!r}: mancano i dati nel lake")
+        return out
+
+    def check_measure(self, metrics: dict, destination: str = DEFAULT_DESTINATION) -> list[str]:
+        r, out = self.destinazioni[destination], []
+        es = metrics.get("errori_standard")
+        if es is None or es < r.errori_standard_min:
+            out.append(f"errori standard {es if es is None else round(es, 2)} < {r.errori_standard_min}")
+        if r.dollari_al_giorno_per_micro_min is not None:
+            d = metrics.get("dollari_al_giorno_per_micro")
+            if d is None or d < r.dollari_al_giorno_per_micro_min:
+                out.append(f"$ al giorno per micro {d if d is None else round(d, 2)} < {r.dollari_al_giorno_per_micro_min}")
+        return out
+
+    def to_watch(self, metrics: dict, destination: str = DEFAULT_DESTINATION) -> list[str]:
+        r, out = self.destinazioni[destination], []
+        m = metrics.get("media_per_trade")
+        if r.media_per_trade_per_micro_da_guardare is not None and m is not None:
+            out.append(f"media per trade ${m / MICRO:.2f} per micro, da confrontare con ${r.media_per_trade_per_micro_da_guardare:.2f}")
+        d = metrics.get("dollari_al_giorno_per_micro")
+        if r.dollari_al_giorno_per_micro_da_guardare is not None and d is not None:
+            out.append(f"$ al giorno per micro {d:.2f}, da confrontare con {r.dollari_al_giorno_per_micro_da_guardare:.2f}")
+        return out
+
+
+# ---------------------------------------------------------------- prop
+
+Num = float | None
+
+
+class ProgrammaEval(Rigido):
+    nome: str
+    conto: float = Field(gt=0)
+    target: float = Field(gt=0)
+    mll: float = Field(gt=0)
+    trailing: Literal["eod", "intraday", "static"]
+    lock_sopra_conto: Num = None
+    consistency: Num = Field(default=None, ge=0, le=1)
+    dll: Num = Field(default=None, ge=0)
+    dll_tipo: Literal["soft", "hard"] = "soft"
+    giorni_max: int = Field(default=0, ge=0)
+    min_giorni: int = Field(default=0, ge=0)
+    target_fase2: float = Field(default=0, ge=0)
+    costo_tentativo: Num = Field(default=None, ge=0)
+    attivazione: Num = Field(default=None, ge=0)
+    comm_micro_rt: Num = Field(default=None, ge=0)
+    comm_rt: dict[str, Num] = Field(default_factory=dict, description="altri micro, per simbolo: MGC, ...")
+    automazione: Literal["si", "no", "none", "mt5"] = "none"
+    max_micro: int | None = Field(default=None, ge=1)
+    fonte: str = ""
+    verificato: date | None = None
+
+    @field_validator("comm_rt")
+    @classmethod
+    def _simboli(cls, v):
+        cattivi = [k for k in v if not re.fullmatch(r"[A-Z0-9]+", k)]
+        if cattivi:
+            raise ValueError(f"simboli non validi (maiuscole e cifre): {cattivi}")
+        return v
+
+
+class ProgrammaFunded(Rigido):
+    nome: str
+    conto: float = Field(gt=0)
+    mll: float = Field(gt=0)
+    lock_sopra_conto: float = Field(ge=0)
+    lock_oltre: float = Field(ge=0)
+    dll: float = Field(ge=0)
+    giorni_qual: int = Field(ge=0)
+    giorno_min: float = Field(ge=0)
+    payout_min: float = Field(ge=0)
+    payout_max: float = Field(ge=0)
+    payout_quota: float = Field(ge=0, le=1)
+    split: float = Field(ge=0, le=1)
+    payout_n: int = Field(ge=0)
+    consistency: float = Field(default=0, ge=0, le=1)
+    scaling: str | None = None
+    fonte: str = ""
+    verificato: date | None = None
+
+
+class PropEval(Rigido):
+    programmi: dict[str, ProgrammaEval] = Field(min_length=1)
+
+    @field_validator("programmi")
+    @classmethod
+    def _chiavi_valide(cls, v):
+        return _chiavi(v)
+
+
+class PropFunded(Rigido):
+    programmi: dict[str, ProgrammaFunded] = Field(min_length=1)
+
+    @field_validator("programmi")
+    @classmethod
+    def _chiavi_valide(cls, v):
+        return _chiavi(v)
+
+
+# ---------------------------------------------------------------- pipeline prop
+
+class GateIS(Rigido):
+    t_min: float
+    wr_min: float = Field(ge=0, le=100, description="percento")
+    rr_min: float = Field(ge=0)
+    rr_max: float = Field(gt=0)
+
+    @model_validator(mode="after")
+    def _rr(self):
+        if self.rr_min > self.rr_max:
+            raise ValueError("rr_min > rr_max")
+        return self
+
+
+class GateOOS(GateIS):
+    dd_max_x_is: float | None = Field(default=None, gt=0)
+
+
+class ViaB(Rigido):
+    t_min: float = Field(description="soglia t = max(t_min, t atteso del massimo di k strategie a edge zero)")
+    trade_peggiore_per_micro_max: float = Field(gt=0)
+
+
+class GateMarginale(Rigido):
+    prop: str = Field(description="chiave in prop_eval")
+    delta_iid_min_pp: float
+    delta_contiguo_min_pp: float
+    avg_trade_candidata_min: float = Field(description="strettamente maggiore")
+    giornata_peggiore_entro_dll: bool
+    n_sim: int = Field(ge=100)
+    seed: int
+
+
+class Finestre(Rigido):
+    s1_giorni: int = Field(ge=1)
+    is_dal: date
+    is_al: date
+    oos_dal: date
+
+    @model_validator(mode="after")
+    def _ordine(self):
+        if not self.is_dal < self.is_al < self.oos_dal:
+            raise ValueError("serve is_dal < is_al < oos_dal")
+        return self
+
+
+class Stage(Rigido):
+    id: int = Field(ge=0)
+    nome: str
+    breve: str
+    gate: str
+
+
+class PipelineProp(Rigido):
+    finestre: Finestre
+    gate_is: GateIS
+    gate_oos: GateOOS
+    via_b: ViaB
+    gate_marginale: GateMarginale
+    stage: list[Stage]
+
+
+# ---------------------------------------------------------------- pipeline live (bozza)
+
+class RischioLive(Rigido):
+    conto_min: float = Field(gt=0)
+    dd_stop_programma_pct: float = Field(gt=0, le=100)
+    dd_book_p95_12m_max_pct: float = Field(gt=0, le=100)
+    trade_peggiore_max_pct: float = Field(gt=0, le=100)
+    giorno_peggiore_book_max_pct: float = Field(gt=0, le=100)
+    costi_fissi_max_pct_anno: float = Field(ge=0, le=100)
+
+
+class EdgeLive(Rigido):
+    t_min: float
+    edge_lordo_min_x_costo: float = Field(gt=0)
+    peggiori_12m_min_frazione_anno_medio: float
+    anni_negativi_max: int = Field(ge=0)
+    anni_min: int = Field(ge=1)
+    trade_min: int = Field(ge=1)
+
+
+class FragilitaLive(Rigido):
+    vicinato_pct: float = Field(gt=0)
+    vicinato_t_min: float
+    costi_x: float = Field(gt=1)
+    due_meta_positive: bool
+
+
+class FuoriCampioneLive(Rigido):
+    riserva_dal: date
+    t_min: float
+    avg_min_frazione_is: float = Field(ge=0)
+    dd_max_x_is: float = Field(gt=0)
+
+
+class ForwardLive(Rigido):
+    trade_min: int = Field(ge=1)
+    mesi_min: int = Field(ge=0)
+    replica_trade_min_pct: float = Field(gt=0, le=100)
+    replica_net_tolleranza_pct: float = Field(ge=0)
+
+
+class ScaliniLive(Rigido):
+    frazioni: list[float] = Field(min_length=1)
+    trade_per_scalino: int = Field(ge=1)
+
+
+class SpegnimentoLive(Rigido):
+    avg_ultimi_n_trade: int = Field(ge=1)
+    avg_min: float
+
+
+class PipelineLive(Rigido):
+    bozza: bool
+    rischio: RischioLive
+    edge: EdgeLive
+    fragilita: FragilitaLive
+    fuori_campione: FuoriCampioneLive
+    forward: ForwardLive
+    scalini: ScaliniLive
+    spegnimento: SpegnimentoLive
+    da_confermare: list[str] = Field(default_factory=list, description="percorsi dei valori segnati ? nella bozza")
+
+    @model_validator(mode="after")
+    def _percorsi(self):
+        d = self.model_dump()
+        for p in self.da_confermare:
+            x = d
+            for parte in p.split("."):
+                if not isinstance(x, dict) or parte not in x:
+                    raise ValueError(f"da_confermare: {p!r} non è un valore della pipeline")
+                x = x[parte]
+        return self
+
+
+# ---------------------------------------------------------------- registro dei tipi
+
+TIPI: dict[str, type[Rigido]] = {
+    "perimetro": Perimetro,
+    "pipeline_prop": PipelineProp,
+    "pipeline_live": PipelineLive,
+    "prop_eval": PropEval,
+    "prop_funded": PropFunded,
+}

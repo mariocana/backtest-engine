@@ -174,6 +174,14 @@ Non si lavora mai sulla stessa strategia in tutti e due.
    - **Per la fase 4**: `strategie/` è nel `.gitignore` di backtest-engine, quindi le strategie Python non
      arrivano nell'immagine Railway. Va deciso se versionarle o come portarle.
 2. **Impostazioni versionate**: perimetro, pipeline prop, pipeline live, prop eval e prop funded, con API e UI di modifica.
+   **Fatta in locale il 29/11/2026**:
+   - API di lettura, storia, diff e scrittura (solo Mario);
+   - semina dai file di oggi, con i valori verificati contro il codice dei giudici.
+
+   La UI di modifica arriva con la scheda Lab (fase 6).
+
+   **Incoerenza trovata**: per l'R:R dello Stage 2, `pipeline_status.json` dice 0,475-1,05 (tolleranza del 5%),
+   mentre `check_report.py` applica 0,5-1,0. È seminato il valore del codice: da decidere quale vale.
 3. **Strategie, documenti, codice EasyLanguage, report**: creazione, SPEC con blocco, caricamento `.xlsx` con lettura della List of Trades, esporta EL.
 4. **Run**: endpoint di datalake per i CSV, worker dentro `backtest-engine`, run a mano su S1 e IS.
 5. **Giudici**: adattatori e verdetti dal server (IS, OOS una volta, gate marginale).

@@ -9,8 +9,8 @@ from lab.importa import leggi
 
 
 def test_migra_due_volte_non_rifa_niente(conn):
-    assert db.migra(conn) == ["001_eventi"]
-    assert db.migra(conn) == ["001_eventi"]
+    assert db.migra(conn) == ["001_eventi", "002_impostazioni"]
+    assert db.migra(conn) == ["001_eventi", "002_impostazioni"]
 
 
 def test_import_delle_due_catene_vere(conn, registro_file, prova_file):
