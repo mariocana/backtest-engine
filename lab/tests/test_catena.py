@@ -9,8 +9,8 @@ from lab.importa import leggi
 
 
 def test_migra_due_volte_non_rifa_niente(conn):
-    assert db.migra(conn) == ["001_eventi", "002_impostazioni"]
-    assert db.migra(conn) == ["001_eventi", "002_impostazioni"]
+    assert db.migra(conn) == ["001_eventi", "002_impostazioni", "003_strategie"]
+    assert db.migra(conn) == ["001_eventi", "002_impostazioni", "003_strategie"]
 
 
 def test_import_delle_due_catene_vere(conn, registro_file, prova_file):
@@ -83,7 +83,7 @@ def test_corpo_con_campi_riservati_rifiutato(conn):
         catena.aggiungi(conn, "registro", "note", {"seq": 5, "text": "x"})
 
 
-@pytest.mark.parametrize("sql", ["UPDATE evento SET kind = 'x'", "DELETE FROM evento", "TRUNCATE evento"])
+@pytest.mark.parametrize("sql", ["UPDATE evento SET kind = 'x'", "DELETE FROM evento", "TRUNCATE evento CASCADE"])
 def test_append_only(conn, sql):
     catena.aggiungi(conn, "registro", "note", {"idea": None, "text": "x"})
     with pytest.raises(psycopg.errors.RaiseException, match="append-only"):

@@ -158,7 +158,10 @@ Finché `/lab` e `/ricerca` non chiamano l'API, ogni strategia vive in un posto 
 
 Non si lavora mai sulla stessa strategia in tutti e due.
 
-**Il registro ha due scrittori, finché `/ricerca` scrive su `trials.jsonl`.**
+**Risolto il 29/11/2026 con la (a)**: `trials.jsonl` e `prova_impianto.jsonl` sono congelati, e il registro vive
+solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la UI.
+
+~~Il registro ha due scrittori, finché `/ricerca` scrive su `trials.jsonl`.~~
 - Fino alla fase 2 il DB è una copia del file: `lab.importa` aggiunge le voci nuove del file e si può rilanciare.
 - Dalla prima voce che il Lab scrive nella catena `registro` (fasi 2-3) le due storie si biforcano, e da lì
   l'import rifiuta ("il DB è avanti" oppure "diversa").
@@ -183,6 +186,17 @@ Non si lavora mai sulla stessa strategia in tutti e due.
    **Incoerenza trovata**: per l'R:R dello Stage 2, `pipeline_status.json` dice 0,475-1,05 (tolleranza del 5%),
    mentre `check_report.py` applica 0,5-1,0. È seminato il valore del codice: da decidere quale vale.
 3. **Strategie, documenti, codice EasyLanguage, report**: creazione, SPEC con blocco, caricamento `.xlsx` con lettura della List of Trades, esporta EL.
+   **Fatta in locale il 29/11/2026**:
+   - strategie, documenti, codice EasyLanguage e Python (caricato anche dall'agente, controllato senza eseguirlo),
+     report con trade (run-up e drawdown compresi);
+   - stato calcolato dagli eventi;
+   - permessi per ruolo.
+
+   Il registro su file è congelato (decisione (a): `research-engine/registro/*.congelato`, commit `2a43312`).
+   - **Da sapere**: con la regola "report esportato dopo il blocco della SPEC", i report storici di oggi non entrano.
+     Un futuro import dello storico avrà bisogno di una strada sua, marcata come import.
+   - **Da decidere nella fase 5**: il judge (`lab-judge`) deve leggere i report, ma ha lo stesso token degli
+     agenti che non li devono vedere. Serve un terzo ruolo, `giudice`.
 4. **Run**: endpoint di datalake per i CSV, worker dentro `backtest-engine`, run a mano su S1 e IS.
 5. **Giudici**: adattatori e verdetti dal server (IS, OOS una volta, gate marginale).
 6. **Scheda Lab in mario-desk**: elenco con filtri di stato, pagina strategia (cronologia, verdetti, equity), impostazioni, run.

@@ -13,7 +13,7 @@ import json
 import sys
 from pathlib import Path
 
-from lab import catena, db
+from lab import catena, db, strategie
 
 
 def leggi(path: Path) -> list[dict]:
@@ -33,8 +33,10 @@ def main(argv: list[str] | None = None) -> None:
         except catena.CatenaRotta as e:
             sys.exit(f"import rifiutato: {e}")
         stato = catena.verifica(c, a.catena)
+        nuove = strategie.allinea(c)
     print(f"{a.catena}: {esito['importate']} voci importate, {esito['gia_presenti']} già presenti; "
-          f"verifica {'ok' if stato['ok'] else 'ROTTA: ' + stato['errore']} ({stato['voci']} voci)")
+          f"verifica {'ok' if stato['ok'] else 'ROTTA: ' + stato['errore']} ({stato['voci']} voci); "
+          f"{nuove} strategie nuove dalle idee importate")
 
 
 if __name__ == "__main__":

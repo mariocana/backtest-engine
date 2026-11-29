@@ -13,6 +13,21 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
     GET  /api/impostazioni/{tipo}/diff        cosa cambia fra due versioni (?da=&a=, default l'ultima e quella prima)
     POST /api/impostazioni/{tipo}             solo Mario: {corpo, nota, base_versione} -> la versione successiva
 
+Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
+    GET  /api/strategie                                       elenco con stato e passo (?catena=)
+    POST /api/strategie                                       un'idea nasce, dentro il perimetro
+    GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
+    POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
+    POST /api/strategie/{slug}/documenti/{tipo}               {testo}: ipotesi, critica, spec, dossier, nota
+    GET  /api/strategie/{slug}/documenti/{tipo}               ?versione=
+    POST /api/strategie/{slug}/spec/{versione}/blocca         pre-registrazione
+    POST /api/strategie/{slug}/codice/{linguaggio}            {testo, nome_file, spec_versione, motore?}
+    GET  /api/strategie/{slug}/codice/{linguaggio}            ?versione=
+    GET  /api/strategie/{slug}/codice/{linguaggio}/esporta    il file, da incollare nel PowerLanguage Editor
+    POST /api/strategie/{slug}/report?fase=&spec_versione=&nome_file=   solo Mario, corpo = il .xlsx
+    GET  /api/report/{id}                                     solo Mario: settings e trade
+    GET  /api/report/{id}/xlsx                                solo Mario: il file
+
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
 Le migrazioni si applicano all'avvio.
 """
@@ -23,18 +38,20 @@ from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
-from fastapi.responses import JSONResponse
+from fastapi.concurrency import run_in_threadpool
+from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni
+from lab import auth, catena, db, impostazioni, strategie
 from lab.schemi import TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
 # testi liberi, che portano numeri ("errori standard 2,75 < 3,0"). Lista bianca, non nera:
 # un campo nuovo resta nascosto finché qualcuno non lo aggiunge qui.
 CAMPI_AGENTE = ("seq", "ts", "kind", "idea", "title", "door", "horizon", "market", "destination",
-                "parent", "step")
+                "parent", "step", "perimetro_versione", "tipo", "versione", "linguaggio", "spec_versione",
+                "fase", "fonte", "sostituisce", "pipeline_versione")
 
 
 @asynccontextmanager
@@ -45,6 +62,7 @@ async def ciclo(app: FastAPI):
     app.state.pool = ConnectionPool(db.url(), min_size=1, max_size=5, kwargs={"autocommit": True}, open=True)
     with app.state.pool.connection() as conn:
         app.state.migrazioni = db.migra(conn)
+        strategie.allinea(conn)
     yield
     app.state.pool.close()
 
@@ -200,3 +218,134 @@ def impostazione_salva(r: Annotated[str, Depends(solo_mario)], c: Conn, tipo: Ti
         raise HTTPException(422, {"errore": "riferimento", "dettagli": str(e)}) from None
     except (impostazioni.Conflitto, impostazioni.NessunCambiamento, impostazioni.CatenaRotta) as e:
         raise HTTPException(409, {"errore": type(e).__name__, "dettagli": str(e)}) from None
+
+
+# ---------------------------------------------------------------- strategie (fase 3)
+
+MAX_REPORT = 50 * 1024 * 1024
+_HTTP = ((strategie.NonTrovata, 404), (strategie.Vietato, 403), (strategie.Doppione, 409),
+         (strategie.Rifiutata, 422))
+
+
+def _esegui(f, *a, **k):
+    try:
+        return f(*a, **k)
+    except strategie.ErroreStrategia as e:
+        codice = next(c for t, c in _HTTP if isinstance(e, t))
+        raise HTTPException(codice, {"errore": type(e).__name__, "dettagli": str(e)}) from None
+
+
+class NuovaStrategia(BaseModel):
+    slug: str
+    titolo: str
+    porta: str
+    orizzonte: str
+    mercato: str
+    destinazione: str = "prop"
+    madre: str | None = None
+    catena: str = "registro"
+
+
+class Uccisione(BaseModel):
+    passo: str
+    motivo: str
+
+
+class Testo(BaseModel):
+    testo: str
+
+
+class NuovoCodice(BaseModel):
+    testo: str
+    nome_file: str
+    spec_versione: int
+    motore: dict | None = None
+
+
+@app.get("/api/strategie")
+def strategie_elenco(r: Ruolo, c: Conn, catena_: Annotated[str | None, Query(alias="catena")] = None):
+    return {"strategie": strategie.elenco(c, catena_)}
+
+
+@app.post("/api/strategie", status_code=201)
+def strategia_nuova(r: Ruolo, c: Conn, body: NuovaStrategia):
+    return _esegui(strategie.crea, c, body.slug, body.titolo, body.porta, body.orizzonte, body.mercato,
+                   body.destinazione, body.madre, body.catena)
+
+
+@app.get("/api/strategie/{slug}")
+def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
+    s = _esegui(strategie.strategia, c, slug)
+    ev = strategie.eventi(c, slug)
+    ind = strategie.indice(c, slug)
+    if r != "mario":
+        ind["report"] = None
+        ind["documenti"] = {t: v for t, v in ind["documenti"].items() if t in strategie.DOC_AGENTE_LEGGE}
+    return s | strategie.stato(c, slug, ev) | ind | {"cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
+
+
+@app.post("/api/strategie/{slug}/uccidi")
+def strategia_uccidi(r: Ruolo, c: Conn, slug: str, body: Uccisione):
+    return _esegui(strategie.uccidi, c, slug, body.passo, body.motivo, r)
+
+
+@app.post("/api/strategie/{slug}/documenti/{tipo}", status_code=201)
+def documento_nuovo(r: Ruolo, c: Conn, slug: str, tipo: str, body: Testo):
+    return _esegui(strategie.scrivi_documento, c, slug, tipo, body.testo, r)
+
+
+@app.get("/api/strategie/{slug}/documenti/{tipo}")
+def documento_leggi(r: Ruolo, c: Conn, slug: str, tipo: str, versione: Annotated[int | None, Query(ge=1)] = None):
+    if r != "mario" and tipo not in strategie.DOC_AGENTE_LEGGE:
+        raise HTTPException(403, f"un agente legge solo {strategie.DOC_AGENTE_LEGGE}: chi scrive non vede i numeri")
+    return _esegui(strategie.documento, c, slug, tipo, versione)
+
+
+@app.post("/api/strategie/{slug}/spec/{versione}/blocca", status_code=201)
+def spec_blocca(r: Ruolo, c: Conn, slug: str, versione: int):
+    return _esegui(strategie.blocca_spec, c, slug, versione)
+
+
+@app.post("/api/strategie/{slug}/codice/{linguaggio}", status_code=201)
+def codice_nuovo(r: Ruolo, c: Conn, slug: str, linguaggio: str, body: NuovoCodice):
+    return _esegui(strategie.carica_codice, c, slug, linguaggio, body.testo, body.nome_file, body.spec_versione,
+                   r, body.motore)
+
+
+@app.get("/api/strategie/{slug}/codice/{linguaggio}")
+def codice_leggi(r: Ruolo, c: Conn, slug: str, linguaggio: str, versione: Annotated[int | None, Query(ge=1)] = None):
+    return _esegui(strategie.codice, c, slug, linguaggio, versione)
+
+
+@app.get("/api/strategie/{slug}/codice/{linguaggio}/esporta")
+def codice_esporta(r: Ruolo, c: Conn, slug: str, linguaggio: str,
+                   versione: Annotated[int | None, Query(ge=1)] = None):
+    k = _esegui(strategie.codice, c, slug, linguaggio, versione)
+    nome = k["nome_file"].replace('"', "")
+    return Response(k["testo"], media_type="text/plain; charset=utf-8",
+                    headers={"Content-Disposition": f'attachment; filename="{nome}"',
+                             "X-Lab-Versione": str(k["versione"]), "X-Lab-Sha256": k["sha256"]})
+
+
+@app.post("/api/strategie/{slug}/report", status_code=201)
+async def report_nuovo(request: Request, r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str,
+                       fase: str, spec_versione: int, nome_file: str):
+    dati = await request.body()
+    if not dati:
+        raise HTTPException(422, "corpo vuoto: il corpo della richiesta è il file .xlsx")
+    if len(dati) > MAX_REPORT:
+        raise HTTPException(413, f"report oltre {MAX_REPORT // 2**20} MB")
+    return await run_in_threadpool(_esegui, strategie.carica_report, c, slug, fase, spec_versione, nome_file,
+                                   dati, r)
+
+
+@app.get("/api/report/{report_id}")
+def report_leggi(r: Annotated[str, Depends(solo_mario)], c: Conn, report_id: int):
+    return _esegui(strategie.report, c, report_id)
+
+
+@app.get("/api/report/{report_id}/xlsx")
+def report_file(r: Annotated[str, Depends(solo_mario)], c: Conn, report_id: int):
+    nome, dati = _esegui(strategie.xlsx, c, report_id)
+    return Response(dati, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})

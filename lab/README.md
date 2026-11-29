@@ -58,6 +58,68 @@ DATABASE_URL=... uv run python -m lab.semina
 - `check_report.FASI`, `lab.py`, `gate_marginale.py`, `esegui.py`;
 - `prop_sim.leggi_prop()` e `funded_sim.regole()`.
 
+## Fase 3 (29/11/2026): strategie, documenti, codice, report
+
+Tutto è append-only: una correzione è una versione nuova. Ogni scrittura aggiunge anche una voce nella catena
+dell'idea (`registro` o `prova`), nella stessa transazione.
+
+| Tabella | Cosa |
+|---|---|
+| `strategia` | la nascita: slug, titolo, porta, orizzonte, mercato, destinazione, madre, versione del perimetro |
+| `documento` | ipotesi, critica, spec, dossier, nota; versionati |
+| `codice` | EasyLanguage e Python, versionati e legati a una SPEC bloccata; per il Python, i dati del motore |
+| `report` | il `.xlsx` di MultiCharts (o del motore), Settings, numero di trade, netto |
+| `trade` | la List of Trades: ingresso, uscita, profitto, run-up, drawdown |
+
+**Regole** (da `registry.py`, `cli.py` e `lab.py`):
+- **Nascita**: un'idea nasce dentro il perimetro in vigore, che viene salvato con lei, e una volta sola.
+  Una variante è un'idea nuova con `madre`.
+- **SPEC**: il blocco della SPEC è la pre-registrazione, e sostituisce il commit git. Codice e report si
+  legano solo a una SPEC bloccata.
+- **Report**:
+  - un report esportato prima del blocco della SPEC non entra (margine di 14 ore sul fuso dell'Export Time);
+    senza Export Time non entra;
+  - la fase si controlla sulle date dei trade, con le finestre di `pipeline_prop`, la cui versione viene salvata nel
+    report: un IS non ha trade dall'inizio dell'OOS, un OOS o un book non ne hanno prima, uno S1 copre al massimo
+    `s1_giorni` più 10 giorni. Così un OOS caricato come "is" non scavalca la regola sotto;
+  - l'OOS si carica una volta sola per strategia e per fonte (motore, poi MultiCharts che lo replica);
+  - lo stesso file non entra due volte.
+- **Idea uccisa**: non si riapre. Dopo si scrivono solo note e dossier.
+- **Codice Python**: controllato senza eseguirlo. Servono la sintassi, la classe con `__init__` e `su_barra`,
+  `DEFAULT`, e import solo di `datetime math statistics collections itertools functools bisect`; niente
+  `open`, `eval`, `exec`, dunder. Non è una sandbox: l'isolamento vero è il processo separato della fase 4.
+- **Stato**: si calcola dagli eventi. IDEA, TESTING o DEBUNKED, più il passo più avanti raggiunto.
+  VALIDATED e LIVE arrivano con i verdetti della fase 5.
+
+**Cosa può fare il ruolo agente**:
+- crea idee;
+- scrive ipotesi, critica, spec, dossier e note;
+- blocca la SPEC;
+- carica codice;
+- uccide solo al passo `critic`;
+- legge solo ipotesi, critica e spec;
+- non vede report, trade, dossier e note, né `sha256` e `reason` nella cronologia.
+
+Report e trade li carica e li legge solo Mario.
+
+| Endpoint | Accesso |
+|---|---|
+| `GET /api/strategie`, `POST /api/strategie` | token |
+| `GET /api/strategie/{slug}` (cronologia filtrata per ruolo) | token |
+| `POST /api/strategie/{slug}/uccidi` | token (agente: solo `critic`) |
+| `POST/GET /api/strategie/{slug}/documenti/{tipo}` | token (agente in lettura: ipotesi, critica, spec) |
+| `POST /api/strategie/{slug}/spec/{versione}/blocca` | token |
+| `POST/GET /api/strategie/{slug}/codice/{linguaggio}`, `.../esporta` | token |
+| `POST /api/strategie/{slug}/report?fase=&spec_versione=&nome_file=` (corpo = il `.xlsx`) | solo Mario |
+| `GET /api/report/{id}`, `GET /api/report/{id}/xlsx` | solo Mario |
+
+Esempio di caricamento di un report:
+
+```bash
+curl -H "Authorization: Bearer $LAB_TOKEN_MARIO" -H "Content-Type: application/octet-stream" \
+     --data-binary @OBO_S5_OOS.xlsx "$LAB_URL/api/strategie/obo/report?fase=oos&spec_versione=1&nome_file=OBO_S5_OOS.xlsx"
+```
+
 ## Variabili
 
 | Variabile | Cosa |

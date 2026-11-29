@@ -24,7 +24,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -137,3 +137,55 @@ def test_impostazioni_schema_e_riferimenti_422(seminato):
     r = seminato.post("/api/impostazioni/pipeline_prop", json={"corpo": corpo, "nota": "x", "base_versione": 1},
                       headers=h(MARIO))
     assert r.status_code == 422 and r.json()["detail"]["errore"] == "riferimento"
+
+
+# ---------------------------------------------------------------- strategie (fase 3)
+
+def test_strategie_flusso_completo_e_permessi(seminato):
+    from lab.tests.test_strategie import DUE, ORA, xlsx
+    c, M, A = seminato, h(MARIO), h(AGENTE)
+    nuova = {"slug": "fine_mese", "titolo": "Flussi di fine mese", "porta": "researcher",
+             "orizzonte": "intraday", "mercato": "NQ"}
+    assert c.post("/api/strategie", json=nuova, headers=A).status_code == 201
+    assert c.post("/api/strategie", json=nuova, headers=A).status_code == 409
+    fuori = c.post("/api/strategie", json=nuova | {"slug": "oro", "mercato": "GC"}, headers=A)
+    assert fuori.status_code == 422 and "mancano i dati" in fuori.json()["detail"]["dettagli"]
+
+    assert c.post("/api/strategie/fine_mese/documenti/spec", json={"testo": "regole"}, headers=A).status_code == 201
+    assert c.post("/api/strategie/fine_mese/documenti/dossier", json={"testo": "t 2,1"}, headers=M).status_code == 201
+    assert c.get("/api/strategie/fine_mese/documenti/dossier", headers=A).status_code == 403
+    assert c.get("/api/strategie/fine_mese/documenti/dossier", headers=M).json()["testo"] == "t 2,1"
+    assert c.post("/api/strategie/fine_mese/spec/1/blocca", headers=A).status_code == 201
+
+    el = "Inputs: StopPts(90);\n"
+    k = c.post("/api/strategie/fine_mese/codice/easylanguage",
+               json={"testo": el, "nome_file": "FineMese.txt", "spec_versione": 1}, headers=A)
+    assert k.status_code == 201
+    e = c.get("/api/strategie/fine_mese/codice/easylanguage/esporta", headers=A)
+    assert e.text == el and 'filename="FineMese.txt"' in e.headers["content-disposition"]
+    assert e.headers["x-lab-sha256"] == k.json()["sha256"]
+
+    url = "/api/strategie/fine_mese/report?fase=is&spec_versione=1&nome_file=FM_IS.xlsx"
+    dati = xlsx(DUE, export=ORA)
+    assert c.post(url, content=dati, headers=A).status_code == 403
+    rr = c.post(url, content=dati, headers=M | {"Content-Type": "application/octet-stream"})
+    assert rr.status_code == 201 and rr.json()["n_trade"] == 2
+    rid = rr.json()["id"]
+    assert c.get(f"/api/report/{rid}", headers=A).status_code == 403
+    assert len(c.get(f"/api/report/{rid}", headers=M).json()["trade"]) == 2
+    assert c.get(f"/api/report/{rid}/xlsx", headers=M).content == dati
+
+    d_agente = c.get("/api/strategie/fine_mese", headers=A).json()
+    assert d_agente["stato"] == "TESTING" and d_agente["passo"] == "is"
+    assert d_agente["report"] is None and "dossier" not in d_agente["documenti"]
+    assert all("sha256" not in ev and "report_id" not in ev for ev in d_agente["cronologia"])
+    d_mario = c.get("/api/strategie/fine_mese", headers=M).json()
+    assert len(d_mario["report"]) == 1 and "dossier" in d_mario["documenti"]
+
+    assert c.post("/api/strategie/fine_mese/uccidi", json={"passo": "user", "motivo": "x"}, headers=A).status_code == 403
+    assert c.post("/api/strategie/fine_mese/uccidi", json={"passo": "user", "motivo": "basta"},
+                  headers=M).json()["stato"] == "DEBUNKED"
+    el_ = [s for s in c.get("/api/strategie", headers=A).json()["strategie"] if s["slug"] == "fine_mese"][0]
+    assert el_["stato"] == "DEBUNKED"
+    assert c.get("/api/strategie/inesistente", headers=M).status_code == 404
+    assert c.get("/api/verifica", headers=M).json()["ok"]

@@ -1,0 +1,479 @@
+"""Strategie: nascita, documenti, SPEC bloccata, codice, report, uccisione. Le regole stanno qui.
+
+Ogni scrittura è una transazione sola: la riga nella sua tabella e la voce nella catena `evento`
+(stessa catena dell'idea: `registro` o `prova`). Il formato delle voci `idea` e `killed` è quello
+di research-engine/src/ricerca/registry.py, così le idee importate e quelle nuove si leggono uguali.
+
+Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
+- un'idea nasce dentro il perimetro della versione in vigore, e ne salva il numero;
+- un'idea esiste una volta sola; una variante è un'idea nuova con `madre`;
+- un'idea uccisa non si riapre: niente SPEC, codice o report dopo l'uccisione (le note sì);
+- il codice e i report si legano a una SPEC già bloccata;
+- un report esportato prima del blocco della SPEC non entra (margine FUSO_ORE: l'Export Time di
+  MultiCharts è nell'ora del PC che esporta, fuso ignoto); senza Export Time non entra;
+- la fase si controlla sulle date dei trade, con le finestre di pipeline_prop: un IS non ha trade
+  dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo s1_giorni.
+  Altrimenti un OOS caricato come "is" scavalcherebbe la regola che segue;
+- l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB).
+"""
+from __future__ import annotations
+
+import ast
+import datetime as dt
+import hashlib
+import json
+import re
+
+import psycopg
+from pydantic import BaseModel, ConfigDict, Field, ValidationError
+
+from lab import catena, impostazioni, report_mc
+from lab.schemi import DEFAULT_DESTINATION
+
+FUSO_ORE = 14                       # lab.py: margine sull'Export Time
+MARGINE_S1_GIORNI = 10              # lo S1 copre s1_giorni di calendario, più qualche giorno di grafico
+_LOCK = 7_361_300
+DOC_TIPI = ("ipotesi", "critica", "spec", "dossier", "nota")
+DOC_AGENTE_LEGGE = ("ipotesi", "critica", "spec")       # chi scrive non vede i numeri
+DOC_DOPO_UCCISIONE = ("nota", "dossier")
+LINGUAGGI = ("easylanguage", "python")
+FASI = ("s1", "is", "oos", "book")
+PASSI = ("nata", "ipotesi", "critica", "misurata", "spec", "spec bloccata", "codice",
+         "s1", "is", "oos", "book")
+IMPORT_PERMESSI = {"datetime", "math", "statistics", "collections", "itertools", "functools", "bisect"}
+NOMI_VIETATI = {"eval", "exec", "compile", "open", "__import__", "globals", "locals", "vars", "getattr",
+                "setattr", "delattr", "input", "breakpoint", "memoryview"}
+
+
+class ErroreStrategia(Exception):
+    pass
+
+
+class NonTrovata(ErroreStrategia):
+    pass
+
+
+class Rifiutata(ErroreStrategia):
+    """La richiesta viola una regola: fuori perimetro, idea chiusa, SPEC non bloccata..."""
+
+
+class Doppione(ErroreStrategia):
+    pass
+
+
+class Vietato(ErroreStrategia):
+    pass
+
+
+def sha(testo: str | bytes) -> str:
+    return hashlib.sha256(testo.encode() if isinstance(testo, str) else testo).hexdigest()
+
+
+def _lock(conn: psycopg.Connection, slug: str) -> None:
+    conn.execute("SELECT pg_advisory_xact_lock(%s, hashtext(%s))", (_LOCK, slug))
+
+
+# ---------------------------------------------------------------- lettura
+
+_STRATEGIA = ("slug, catena, titolo, porta, orizzonte, mercato, destinazione, madre, perimetro_versione, "
+              "nata_il, evento_seq")
+
+
+def _riga(r: tuple) -> dict:
+    k = [c.strip() for c in _STRATEGIA.split(",")]
+    d = dict(zip(k, r))
+    d["nata_il"] = d["nata_il"].isoformat()
+    return d
+
+
+def strategia(conn: psycopg.Connection, slug: str) -> dict:
+    r = conn.execute(f"SELECT {_STRATEGIA} FROM strategia WHERE slug = %s", (slug,)).fetchone()
+    if r is None:
+        raise NonTrovata(f"nessuna strategia {slug!r}")
+    return _riga(r)
+
+
+def eventi(conn: psycopg.Connection, slug: str) -> list[dict]:
+    out = []
+    for cat, raw, imp in conn.execute("SELECT catena, raw, importato FROM evento WHERE idea = %s "
+                                      "ORDER BY ts, seq", (slug,)):
+        v = json.loads(raw)
+        v["catena"], v["importato"] = cat, imp
+        out.append(v)
+    return out
+
+
+def uccisione(ev: list[dict]) -> dict | None:
+    return next((e for e in ev if e["kind"] == "killed"), None)
+
+
+def spec_bloccate(ev: list[dict]) -> dict[int, dict]:
+    """{versione della SPEC: voce spec_locked}"""
+    return {e["spec_versione"]: e for e in ev if e["kind"] == "spec_locked"}
+
+
+def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
+    """IDEA, TESTING o DEBUNKED, e il passo più avanti raggiunto. VALIDATED e LIVE arrivano con i
+    verdetti (fase 5)."""
+    ev = eventi(conn, slug) if ev is None else ev
+    passi = {"nata"}
+    for e in ev:
+        k = e["kind"]
+        if k == "documento" and e["tipo"] in ("ipotesi", "critica", "spec"):
+            passi.add(e["tipo"])
+        elif k == "measure":
+            passi.add("misurata")
+        elif k == "spec_locked":
+            passi.add("spec bloccata")
+        elif k == "codice":
+            passi.add("codice")
+        elif k == "report":
+            passi.add(e["fase"])
+    passo = max(passi, key=PASSI.index)
+    morta = uccisione(ev)
+    if morta:
+        grande = "DEBUNKED"
+    elif PASSI.index(passo) >= PASSI.index("spec"):
+        grande = "TESTING"
+    else:
+        grande = "IDEA"
+    return {"stato": grande, "passo": passo,
+            "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None}
+
+
+def elenco(conn: psycopg.Connection, catena_: str | None = None) -> list[dict]:
+    sql, par = f"SELECT {_STRATEGIA} FROM strategia", []
+    if catena_:
+        sql, par = sql + " WHERE catena = %s", [catena_]
+    out = []
+    for r in conn.execute(sql + " ORDER BY nata_il, slug", par).fetchall():
+        d = _riga(r)
+        d |= stato(conn, d["slug"])
+        out.append(d)
+    return out
+
+
+def documento(conn: psycopg.Connection, slug: str, tipo: str, versione: int | None = None) -> dict:
+    sql = ("SELECT versione, testo, sha256, autore, creato_il FROM documento WHERE slug = %s AND tipo = %s"
+           + (" AND versione = %s" if versione else " ORDER BY versione DESC LIMIT 1"))
+    r = conn.execute(sql, (slug, tipo, versione) if versione else (slug, tipo)).fetchone()
+    if r is None:
+        raise NonTrovata(f"{slug}: nessun documento {tipo}" + (f" v{versione}" if versione else ""))
+    bloccata = spec_bloccate(eventi(conn, slug)).get(r[0]) if tipo == "spec" else None
+    return {"slug": slug, "tipo": tipo, "versione": r[0], "testo": r[1], "sha256": r[2], "autore": r[3],
+            "creato_il": r[4].isoformat(), "bloccata_il": bloccata["ts"] if bloccata else None}
+
+
+def codice(conn: psycopg.Connection, slug: str, linguaggio: str, versione: int | None = None) -> dict:
+    sql = ("SELECT versione, nome_file, testo, sha256, spec_versione, motore, autore, creato_il FROM codice "
+           "WHERE slug = %s AND linguaggio = %s" + (" AND versione = %s" if versione else " ORDER BY versione DESC LIMIT 1"))
+    r = conn.execute(sql, (slug, linguaggio, versione) if versione else (slug, linguaggio)).fetchone()
+    if r is None:
+        raise NonTrovata(f"{slug}: nessun codice {linguaggio}" + (f" v{versione}" if versione else ""))
+    return {"slug": slug, "linguaggio": linguaggio, "versione": r[0], "nome_file": r[1], "testo": r[2],
+            "sha256": r[3], "spec_versione": r[4], "motore": r[5], "autore": r[6], "creato_il": r[7].isoformat()}
+
+
+def indice(conn: psycopg.Connection, slug: str) -> dict:
+    """Le versioni di documenti e codice, e i report (senza numeri)."""
+    docs = {}
+    for t, v, h, a, c in conn.execute("SELECT tipo, versione, sha256, autore, creato_il FROM documento "
+                                      "WHERE slug = %s ORDER BY tipo, versione", (slug,)):
+        docs.setdefault(t, []).append({"versione": v, "sha256": h, "autore": a, "creato_il": c.isoformat()})
+    cod = {}
+    for l, v, f, h, s, c in conn.execute("SELECT linguaggio, versione, nome_file, sha256, spec_versione, creato_il "
+                                         "FROM codice WHERE slug = %s ORDER BY linguaggio, versione", (slug,)):
+        cod.setdefault(l, []).append({"versione": v, "nome_file": f, "sha256": h, "spec_versione": s,
+                                      "creato_il": c.isoformat()})
+    rep = [{"id": i, "fase": f, "fonte": fo, "spec_versione": s, "nome_file": n, "caricato_il": c.isoformat()}
+           for i, f, fo, s, n, c in conn.execute("SELECT id, fase, fonte, spec_versione, nome_file, caricato_il "
+                                                 "FROM report WHERE slug = %s ORDER BY id", (slug,))]
+    return {"documenti": docs, "codice": cod, "report": rep}
+
+
+def report(conn: psycopg.Connection, report_id: int, con_trade: bool = True) -> dict:
+    r = conn.execute("SELECT id, slug, fase, fonte, spec_versione, pipeline_versione, nome_file, sha256, export_time, settings, "
+                     "n_trade, netto, autore, caricato_il FROM report WHERE id = %s", (report_id,)).fetchone()
+    if r is None:
+        raise NonTrovata(f"nessun report {report_id}")
+    out = dict(zip(("id", "slug", "fase", "fonte", "spec_versione", "pipeline_versione", "nome_file", "sha256", "export_time",
+                    "settings", "n_trade", "netto", "autore", "caricato_il"), r))
+    out["export_time"] = out["export_time"].isoformat() if out["export_time"] else None
+    out["caricato_il"] = out["caricato_il"].isoformat()
+    out["netto"] = float(out["netto"])
+    if con_trade:
+        cols = ("n", "lato", "qta", "t_in", "p_in", "segnale_in", "t_out", "p_out", "segnale_out", "profitto",
+                "run_up", "drawdown")
+        out["trade"] = []
+        for t in conn.execute(f"SELECT {', '.join(cols)} FROM trade WHERE report_id = %s ORDER BY n", (report_id,)):
+            d = dict(zip(cols, t))
+            for k in ("t_in", "t_out"):
+                d[k] = d[k].isoformat() if d[k] else None
+            for k in ("p_in", "p_out", "profitto", "run_up", "drawdown"):
+                d[k] = float(d[k]) if d[k] is not None else None
+            out["trade"].append(d)
+    return out
+
+
+def xlsx(conn: psycopg.Connection, report_id: int) -> tuple[str, bytes]:
+    r = conn.execute("SELECT nome_file, xlsx FROM report WHERE id = %s", (report_id,)).fetchone()
+    if r is None:
+        raise NonTrovata(f"nessun report {report_id}")
+    return r[0], bytes(r[1])
+
+
+# ---------------------------------------------------------------- scrittura
+
+def allinea(conn: psycopg.Connection) -> int:
+    """Una riga `strategia` per ogni voce `idea` della catena che ancora non ce l'ha (le idee importate)."""
+    n = 0
+    with conn.transaction():
+        for cat, seq, ts, raw in conn.execute(
+                "SELECT e.catena, e.seq, e.ts, e.raw FROM evento e LEFT JOIN strategia s ON s.slug = e.idea "
+                "WHERE e.kind = 'idea' AND s.slug IS NULL ORDER BY e.ts").fetchall():
+            v = json.loads(raw)
+            conn.execute("INSERT INTO strategia (slug, catena, titolo, porta, orizzonte, mercato, destinazione, "
+                         "madre, perimetro_versione, nata_il, evento_seq) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                         (v["idea"], cat, v.get("title") or v["idea"], v.get("door"), v.get("horizon"),
+                          v.get("market"), v.get("destination"), v.get("parent"), v.get("perimetro_versione"),
+                          ts, seq))
+            n += 1
+    return n
+
+
+SLUG = re.compile(r"^[a-z][a-z0-9_]*$")
+
+
+def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte: str, mercato: str,
+         destinazione: str = DEFAULT_DESTINATION, madre: str | None = None, catena_: str = "registro") -> dict:
+    """Un'idea nasce: dentro il perimetro in vigore, una volta sola."""
+    if not SLUG.match(slug):
+        raise Rifiutata(f"slug {slug!r} non valido: minuscole, cifre e _, comincia con una lettera")
+    if catena_ not in catena.CATENE:
+        raise Rifiutata(f"la catena è una di {catena.CATENE}")
+    if porta not in ("user", "researcher"):
+        raise Rifiutata("la porta è user o researcher")
+    if not titolo.strip():
+        raise Rifiutata("serve un titolo")
+    per = impostazioni.ultima(conn, "perimetro")
+    if per is None:
+        raise Rifiutata("nessun perimetro: lancia prima lab.semina")
+    fuori = impostazioni.modello(conn, "perimetro", per["versione"]).check_idea(orizzonte, mercato, destinazione)
+    if fuori:
+        raise Rifiutata("fuori dal perimetro v%d: %s" % (per["versione"], "; ".join(fuori)))
+    with conn.transaction():
+        _lock(conn, slug)
+        if conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (slug,)).fetchone():
+            raise Doppione(f"l'idea {slug!r} esiste già: una variante è un'idea nuova con madre=")
+        if madre is not None and not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (madre,)).fetchone():
+            raise Rifiutata(f"la madre {madre!r} non è un'idea del Lab")
+        v = catena.aggiungi(conn, catena_, "idea", {
+            "idea": slug, "title": titolo.strip(), "door": porta, "parent": madre, "horizon": orizzonte,
+            "market": mercato, "destination": destinazione, "perimetro_versione": per["versione"]})
+        conn.execute("INSERT INTO strategia (slug, catena, titolo, porta, orizzonte, mercato, destinazione, madre, "
+                     "perimetro_versione, nata_il, evento_seq) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                     (slug, catena_, titolo.strip(), porta, orizzonte, mercato, destinazione, madre, per["versione"],
+                      dt.datetime.fromisoformat(v["ts"]), v["seq"]))
+    return strategia(conn, slug)
+
+
+def _aperta(conn: psycopg.Connection, slug: str, cosa: str) -> tuple[dict, list[dict]]:
+    s = strategia(conn, slug)
+    ev = eventi(conn, slug)
+    m = uccisione(ev)
+    if m:
+        raise Rifiutata(f"{slug} è stata uccisa ({m['step']}): {cosa} non si aggiunge; "
+                        "un nuovo tentativo è un'idea nuova con madre=")
+    return s, ev
+
+
+def uccidi(conn: psycopg.Connection, slug: str, passo: str, motivo: str, ruolo: str) -> dict:
+    if passo not in ("critic", "measure", "user"):
+        raise Rifiutata("il passo è critic, measure o user")
+    if ruolo == "agente" and passo != "critic":
+        raise Vietato("un agente uccide solo al passo critic")
+    if not motivo.strip():
+        raise Rifiutata("serve un motivo")
+    with conn.transaction():
+        _lock(conn, slug)
+        s, _ = _aperta(conn, slug, "un'uccisione")
+        catena.aggiungi(conn, s["catena"], "killed", {"idea": slug, "step": passo, "reason": motivo.strip()})
+    return stato(conn, slug)
+
+
+def scrivi_documento(conn: psycopg.Connection, slug: str, tipo: str, testo: str, autore: str) -> dict:
+    if tipo not in DOC_TIPI:
+        raise Rifiutata(f"il tipo è uno di {DOC_TIPI}")
+    if not testo.strip():
+        raise Rifiutata("documento vuoto")
+    with conn.transaction():
+        _lock(conn, slug)
+        s = strategia(conn, slug)
+        if uccisione(eventi(conn, slug)) and tipo not in DOC_DOPO_UCCISIONE:
+            raise Rifiutata(f"{slug} è stata uccisa: dopo si scrivono solo {DOC_DOPO_UCCISIONE}")
+        (n,) = conn.execute("SELECT coalesce(max(versione), 0) + 1 FROM documento WHERE slug = %s AND tipo = %s",
+                            (slug, tipo)).fetchone()
+        h = sha(testo)
+        conn.execute("INSERT INTO documento (slug, tipo, versione, testo, sha256, autore) VALUES (%s,%s,%s,%s,%s,%s)",
+                     (slug, tipo, n, testo, h, autore))
+        catena.aggiungi(conn, s["catena"], "documento", {"idea": slug, "tipo": tipo, "versione": n, "sha256": h})
+    return documento(conn, slug, tipo, n)
+
+
+def blocca_spec(conn: psycopg.Connection, slug: str, versione: int) -> dict:
+    """Pre-registrazione: da qui la SPEC è quella, con un'ora che non si riscrive."""
+    with conn.transaction():
+        _lock(conn, slug)
+        s, ev = _aperta(conn, slug, "un blocco della SPEC")
+        d = documento(conn, slug, "spec", versione)
+        if versione in spec_bloccate(ev):
+            raise Doppione(f"la SPEC v{versione} di {slug} è già bloccata")
+        prima = sorted(spec_bloccate(ev))
+        catena.aggiungi(conn, s["catena"], "spec_locked", {"idea": slug, "spec_versione": versione,
+                                                           "sha256": d["sha256"], "sostituisce": prima[-1] if prima else None})
+    return documento(conn, slug, "spec", versione)
+
+
+def _spec_bloccata(ev: list[dict], slug: str, versione: int) -> dict:
+    b = spec_bloccate(ev).get(versione)
+    if b is None:
+        raise Rifiutata(f"la SPEC v{versione} di {slug} non è bloccata: prima si pre-registra, poi codice e report")
+    return b
+
+
+class Motore(BaseModel):
+    """Come una riga di backtest-engine/strategie/__init__.py."""
+    model_config = ConfigDict(extra="forbid")
+    classe: str = Field(pattern=r"^[A-Za-z_][A-Za-z0-9_]*$")
+    simbolo: str = Field(pattern=r"^[A-Z0-9]+$")
+    tf: list[int] = Field(min_length=1)
+    punto: float = Field(gt=0)
+    comm_lato: float = Field(ge=0)
+    riscaldamento: int = Field(ge=0)
+    tick: float = Field(default=0.25, gt=0)
+    ore: int = 0
+
+
+def controlla_python(testo: str, motore: dict) -> dict:
+    """Senza eseguirlo: sintassi, la classe con __init__ e su_barra, DEFAULT, import e nomi permessi.
+    Non è una sandbox (quella è il processo separato della fase 4): è un muro sul caso ovvio."""
+    try:
+        m = Motore.model_validate(motore)
+    except ValidationError as e:
+        raise Rifiutata(f"motore: {e.errors(include_url=False)}") from None
+    try:
+        albero = ast.parse(testo)
+    except SyntaxError as e:
+        raise Rifiutata(f"python non valido, riga {e.lineno}: {e.msg}") from None
+    for n in ast.walk(albero):
+        if isinstance(n, ast.Import):
+            nomi = [a.name.split(".")[0] for a in n.names]
+        elif isinstance(n, ast.ImportFrom):
+            nomi = [(n.module or "").split(".")[0]] if n.level == 0 else ["(import relativo)"]
+        else:
+            nomi = []
+        cattivi = [x for x in nomi if x not in IMPORT_PERMESSI]
+        if cattivi:
+            raise Rifiutata(f"import non permesso: {cattivi}; permessi {sorted(IMPORT_PERMESSI)}")
+        if isinstance(n, ast.Name) and n.id in NOMI_VIETATI:
+            raise Rifiutata(f"nome non permesso: {n.id}")
+        if isinstance(n, ast.Attribute) and n.attr.startswith("__") and n.attr not in ("__init__",):
+            raise Rifiutata(f"attributo non permesso: {n.attr}")
+    classi = {n.name: n for n in albero.body if isinstance(n, ast.ClassDef)}
+    if m.classe not in classi:
+        raise Rifiutata(f"manca la classe {m.classe} al primo livello")
+    metodi = {f.name for f in classi[m.classe].body if isinstance(f, ast.FunctionDef)}
+    if not {"__init__", "su_barra"} <= metodi:
+        raise Rifiutata(f"la classe {m.classe} deve avere __init__ e su_barra (ha {sorted(metodi)})")
+    if not any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "DEFAULT" for t in n.targets)
+               for n in albero.body):
+        raise Rifiutata("manca DEFAULT = dict(...) con gli input della strategia")
+    return m.model_dump()
+
+
+def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: str, nome_file: str,
+                  spec_versione: int, autore: str, motore: dict | None = None) -> dict:
+    if linguaggio not in LINGUAGGI:
+        raise Rifiutata(f"il linguaggio è uno di {LINGUAGGI}")
+    if not testo.strip() or not nome_file.strip():
+        raise Rifiutata("servono testo e nome del file")
+    if linguaggio == "python":
+        if motore is None:
+            raise Rifiutata("il codice python vuole i dati del motore: classe, simbolo, tf, punto, comm_lato, riscaldamento")
+        motore = controlla_python(testo, motore)
+    elif motore is not None:
+        raise Rifiutata("i dati del motore servono solo al python")
+    with conn.transaction():
+        _lock(conn, slug)
+        s, ev = _aperta(conn, slug, "il codice")
+        _spec_bloccata(ev, slug, spec_versione)
+        (n,) = conn.execute("SELECT coalesce(max(versione), 0) + 1 FROM codice WHERE slug = %s AND linguaggio = %s",
+                            (slug, linguaggio)).fetchone()
+        h = sha(testo)
+        conn.execute("INSERT INTO codice (slug, linguaggio, versione, nome_file, testo, sha256, spec_versione, motore, "
+                     "autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                     (slug, linguaggio, n, nome_file.strip(), testo, h, spec_versione,
+                      json.dumps(motore) if motore else None, autore))
+        catena.aggiungi(conn, s["catena"], "codice", {"idea": slug, "linguaggio": linguaggio, "versione": n,
+                                                     "sha256": h, "spec_versione": spec_versione})
+    return codice(conn, slug, linguaggio, n)
+
+
+def _finestra(fase: str, trade: list, f) -> None:
+    """La fase dichiarata deve tornare con le date dei trade (finestre di pipeline_prop)."""
+    if not trade:
+        return
+    primo, ultimo = min(t.t_in for t in trade).date(), max(t.t_in for t in trade).date()
+    if fase == "is" and ultimo >= f.oos_dal:
+        raise Rifiutata(f"report IS con trade dal {ultimo:%d/%m/%Y}: l'OOS comincia il {f.oos_dal:%d/%m/%Y}. "
+                        "Un report che tocca l'OOS non è un IS")
+    if fase in ("oos", "book") and primo < f.oos_dal:
+        raise Rifiutata(f"report {fase.upper()} con trade dal {primo:%d/%m/%Y}, prima dell'OOS ({f.oos_dal:%d/%m/%Y})")
+    if fase == "s1" and (ultimo - primo).days > f.s1_giorni + MARGINE_S1_GIORNI:
+        raise Rifiutata(f"report S1 su {(ultimo - primo).days} giorni: lo S1 ne copre {f.s1_giorni}")
+
+
+def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione: int, nome_file: str,
+                  dati: bytes, autore: str) -> dict:
+    if fase not in FASI:
+        raise Rifiutata(f"la fase è una di {FASI}")
+    try:
+        r = report_mc.leggi(dati)
+    except report_mc.ReportInvalido as e:
+        raise Rifiutata(f"report: {e}") from None
+    if r.export_time is None:
+        raise Rifiutata("report senza Export Time nel foglio Settings: non si può dire se è dopo il blocco della SPEC")
+    h = sha(dati)
+    with conn.transaction():
+        _lock(conn, slug)
+        s, ev = _aperta(conn, slug, "un report")
+        pipe = impostazioni.ultima(conn, "pipeline_prop")
+        if pipe is None:
+            raise Rifiutata("nessuna pipeline_prop: lancia prima lab.semina")
+        _finestra(fase, r.trade, impostazioni.modello(conn, "pipeline_prop", pipe["versione"]).finestre)
+        b = _spec_bloccata(ev, slug, spec_versione)
+        bloccata_il = dt.datetime.fromisoformat(b["ts"])
+        esportato = r.export_time.replace(tzinfo=dt.timezone.utc)
+        if esportato + dt.timedelta(hours=FUSO_ORE) < bloccata_il:
+            raise Rifiutata(f"report esportato il {r.export_time:%d/%m/%Y %H:%M}, prima del blocco della SPEC "
+                            f"v{spec_versione} ({bloccata_il:%d/%m/%Y %H:%M} UTC): non è stato girato su quella SPEC")
+        if conn.execute("SELECT 1 FROM report WHERE slug = %s AND sha256 = %s", (slug, h)).fetchone():
+            raise Doppione(f"questo file è già caricato per {slug}")
+        if fase == "oos" and conn.execute("SELECT 1 FROM report WHERE slug = %s AND fase = 'oos' AND fonte = %s",
+                                          (slug, r.fonte)).fetchone():
+            raise Doppione(f"{slug}: l'OOS ({r.fonte}) è già stato caricato. L'OOS si gira una volta sola")
+        (rid,) = conn.execute(
+            "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, nome_file, xlsx, sha256, "
+            "export_time, settings, n_trade, netto, autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (slug, fase, r.fonte, spec_versione, pipe["versione"], nome_file, dati, h, r.export_time, json.dumps(r.settings),
+             len(r.trade), r.netto, autore)).fetchone()
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO trade (report_id, n, lato, qta, t_in, p_in, segnale_in, t_out, p_out, segnale_out, "
+                "profitto, run_up, drawdown) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                [(rid, t.n, t.lato, t.qta, t.t_in, t.p_in, t.segnale_in, t.t_out, t.p_out, t.segnale_out,
+                  t.profitto, t.run_up, t.drawdown) for t in r.trade])
+        catena.aggiungi(conn, s["catena"], "report", {
+            "idea": slug, "report_id": rid, "fase": fase, "fonte": r.fonte, "spec_versione": spec_versione,
+            "pipeline_versione": pipe["versione"], "sha256": h, "export_time": r.export_time.isoformat()})
+    return report(conn, rid, con_trade=False)
