@@ -63,6 +63,7 @@ def test_il_flusso_di_ricerca_dal_client(lab_url, tmp_path):
     rc, out, _ = lab("idea", "fine_mese", "--titolo", "Flussi di fine mese", "--porta", "user",
                      "--orizzonte", "intraday", "--mercato", "NQ")
     assert rc == 0 and "idea fine_mese registrata" in out and "perimetro v1" in out
+    assert "fine_mese" in lab("stato", "--idee")[1] and "fine_mese" not in lab("stato")[1]
     rc, _, err = lab("idea", "oro", "--titolo", "t", "--porta", "user", "--orizzonte", "intraday", "--mercato", "GC")
     assert rc == 1 and "mancano i dati" in err
     ipotesi = tmp_path / "hypothesis.md"
@@ -101,18 +102,22 @@ def test_il_flusso_di_ricerca_dal_client(lab_url, tmp_path):
     assert "fine_mese" in lab("cerca", "sotto", "soglia")[1]
     assert lab("uccidi", "fine_mese", "--passo", "user", "--motivo", "x", ruolo="agente")[0] == 1      # agente: solo critic
     assert "chiusa al passo measure" in lab("uccidi", "fine_mese", "--passo", "measure", "--motivo", "sotto soglia")[1]
-    assert "fine_mese" not in lab("stato")[1] and "fine_mese" in lab("stato", "--tutti")[1]
+    # misurata e uccisa prima di una SPEC: è un'idea, non una strategia
+    assert "fine_mese" not in lab("stato", "--tutti")[1] and "fine_mese" not in lab("stato", "--idee")[1]
+    assert "fine_mese" in lab("stato", "--idee", "--tutti")[1]
     assert "registro" in lab("verifica")[1] and "ROTTA" not in lab("verifica")[1]
 
 
 def test_dalla_spec_al_codice_easylanguage(lab_url, tmp_path):
     lab("idea", "obo_cli", "--titolo", "OBO", "--porta", "user", "--orizzonte", "intraday", "--mercato", "NQ")
+    assert "obo_cli" in lab("stato", "--idee")[1]                 # senza SPEC: un'idea
     spec = tmp_path / "SPEC.md"
     spec.write_text("# SPEC\n## Pre-registrazione\n- via: B\n- k-varianti: 2\n")
     lab("documento", "obo_cli", "spec", str(spec), ruolo="agente")
     rc, out, _ = lab("blocca", "obo_cli", ruolo="agente")
     assert rc == 0 and "via B, k dichiarato 2" in out and "soglia t via B 0.56" in out and "ATTENZIONE" not in out
     el = tmp_path / "ObCli.txt"
+    assert "obo_cli" in lab("stato")[1] and "obo_cli" not in lab("stato", "--idee")[1]      # con la SPEC: strategia
     el.write_text("Inputs: x(1);\n")
     assert "easylanguage v1" in lab("codice", "obo_cli", "easylanguage", str(el), "--spec", "1", ruolo="agente")[1]
     dove = tmp_path / "esportato.txt"

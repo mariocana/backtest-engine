@@ -9,7 +9,9 @@ ricercatore, critico e coder usano agente, il judge usa giudice. Il server decid
 default, un agente che dimentica il ruolo riceve un errore invece della vista di Mario.
 
 Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
-  stato [--catena registro|prova|tutte] [--tutti]   le strategie e a che punto sono (ricerca status, lab.py stato)
+  stato [--idee] [--catena registro|prova|tutte] [--tutti]
+                                                    le strategie (dalla SPEC in poi) e a che punto sono; con --idee
+                                                    le idee, mai arrivate a una SPEC (ricerca status, lab.py stato)
   cerca <parole...>                                 cosa c'è già nel Lab (lab.py cerca)
   idea <slug> --titolo T --porta user|researcher --orizzonte O --mercato M [--destinazione prop|live]
        [--madre SLUG] [--catena registro|prova]     un'idea nasce, dentro il perimetro (ricerca idea)
@@ -49,6 +51,7 @@ from pathlib import Path
 
 ENGINE = Path(__file__).resolve().parents[1]
 RUOLI = ("mario", "agente", "giudice")
+PASSI_IDEA = ("nata", "ipotesi", "critica", "misurata")   # mai arrivate a una SPEC: idee, non strategie
 
 
 class Errore(Exception):
@@ -102,6 +105,7 @@ def c_stato(a):
     el = get(a, "/strategie")["strategie"]
     if a.catena != "tutte":
         el = [s for s in el if s["catena"] == a.catena]
+    el = [s for s in el if (s["passo"] in PASSI_IDEA) == a.idee]
     if not a.tutti:
         el = [s for s in el if s["stato"] != "DEBUNKED"]
     righe = []
@@ -111,7 +115,9 @@ def c_stato(a):
         extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
         righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} "
                      f"{s.get('destinazione') or '':5} {v}{extra}")
-    _stampa(a, el, "\n".join(righe) or "nessuna strategia (--tutti mostra anche le DEBUNKED)")
+    cosa = "idea" if a.idee else "strategia"
+    _stampa(a, el, "\n".join(righe) or f"nessuna {cosa} (--tutti mostra anche le DEBUNKED"
+            + (", --idee le idee mai arrivate a una SPEC)" if not a.idee else ")"))
 
 
 def c_cerca(a):
@@ -333,7 +339,8 @@ def parser() -> argparse.ArgumentParser:
         p.set_defaults(fn=fn)
 
     A = lambda *n, **k: (n, k)
-    cmd("stato", c_stato, A("--catena", default="registro", choices=["registro", "prova", "tutte"]), A("--tutti", action="store_true"))
+    cmd("stato", c_stato, A("--catena", default="registro", choices=["registro", "prova", "tutte"]), A("--tutti", action="store_true"),
+        A("--idee", action="store_true", help="le idee (mai arrivate a una SPEC) invece delle strategie"))
     cmd("cerca", c_cerca, A("parole", nargs="+"))
     cmd("idea", c_idea, A("slug"), A("--titolo", required=True), A("--porta", required=True, choices=["user", "researcher"]),
         A("--orizzonte", required=True), A("--mercato", required=True), A("--destinazione", default="prop"),
