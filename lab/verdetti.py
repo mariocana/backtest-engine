@@ -168,8 +168,10 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
                 raise Doppione(f"l'OOS di {slug} è già stato giudicato: non si rigira")
             if visti:
                 avvisi.append("OOS gia' visto in un run invalido: se passa, vale solo come prova dal vivo")
-            sorelle = sorted({v["slug"] for v in _verdetti(conn, famiglia(conn, slug))
-                              if v["fase"] == "oos" and v["slug"] != slug})
+            fam = famiglia(conn, slug)
+            sorelle = sorted({v["slug"] for v in _verdetti(conn, fam) if v["fase"] == "oos" and v["slug"] != slug}
+                             | {r[0] for r in conn.execute("SELECT DISTINCT slug FROM report WHERE importato AND "
+                                                           "fase = 'oos' AND slug = ANY(%s) AND slug <> %s", (fam, slug))})
             if sorelle:
                 avvisi.append("OOS gia' visto su strategie sorelle (%s): verdetto asimmetrico, fallire conta pieno, "
                               "passare vale solo come prova dal vivo" % ", ".join(sorelle))

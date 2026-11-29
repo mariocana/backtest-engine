@@ -158,6 +158,9 @@ Finché `/lab` e `/ricerca` non chiamano l'API, ogni strategia vive in un posto 
 
 Non si lavora mai sulla stessa strategia in tutti e due.
 
+**Fase 8 (29/11/2026)**: anche le vecchie entrano nel DB (`lab.storico`), come archivio; i file restano in
+multicharts e `pipeline_status.json` si congela.
+
 **Risolto il 29/11/2026 con la (a)**: `trials.jsonl` e `prova_impianto.jsonl` sono congelati, e il registro vive
 solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la UI.
 
@@ -242,10 +245,17 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
 
    Le versioni di prima sono in `trading-lab/.claude/archivio-prima-del-lab/` (`.claude` non è in git).
 
-   **Aperti:**
-   - il book di riferimento (DPB) è una strategia vecchia, quindi il suo OOS non è nel Lab: per il gate
-     marginale va registrata (riesportando l'OOS) o importata con lo storico;
-   - le strategie vecchie restano su `lab.py`.
+   **Aperti:** risolti dalla fase 8 (il book di riferimento e le strategie vecchie).
+8. **Lo storico di lab.py** (deciso il 29/11/2026, rivedendo la decisione di non importarlo: servono il book di
+   riferimento, il cimitero completo e il k delle famiglie). `lab/storico.py`, migrazione 008:
+   - le 22 voci di `pipeline_status.json` con una cartella entrano nella catena **`storico`**, in sola lettura;
+     Monday Long, viva, entra nel registro come `monday_long_mc` (madre `monday_long`, uccisa alla misura);
+   - lo stato e i verdetti sono quelli di lab.py, nella voce `importata`, con i commit: non sono verdetti del Lab;
+   - i report `.xlsx` diventano report del Lab segnati `importato` (equity, k della famiglia, book); il resto
+     della cartella (log, csv, README, verbali di lab.py, run non validi) va negli **allegati**;
+   - l'agente non vede né il documento `storico` né gli allegati.
+
+   Dopo l'import: `pipeline_status.json` si congela e `/lab` lavora solo sul Lab.
 
 ## Decisioni sul k
 

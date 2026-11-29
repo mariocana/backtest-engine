@@ -14,7 +14,10 @@ Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
 - la fase si controlla sulle date dei trade, con le finestre di pipeline_prop: un IS non ha trade
   dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo il doppio di s1_giorni.
   Altrimenti un OOS caricato come "is" scavalcherebbe la regola che segue;
-- l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB).
+- l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB);
+- le strategie della catena `storico` (lab.py, importate da lab/storico.py) sono un archivio: niente
+  documenti, codice, report, run o giudizi nuovi, solo note e uccisione. Il loro stato è quello che lab.py
+  aveva deciso (voce `importata`), non un verdetto del Lab.
 """
 from __future__ import annotations
 
@@ -35,7 +38,8 @@ S1_MASSIMO_X = 2                    # lo S1 copre s1_giorni, ma il grafico parte
                                     # gli S1 veri di multicharts vanno da 104 a 186 giorni. Il doppio basta a
                                     # fermare un IS travestito da S1
 _LOCK = 7_361_300
-DOC_TIPI = ("ipotesi", "critica", "spec", "dossier", "nota")
+DOC_TIPI = ("ipotesi", "critica", "spec", "dossier", "nota")             # quelli che si scrivono
+DOC_LEGGIBILI = DOC_TIPI + ("storico",)                                  # storico: solo da lab/storico.py
 DOC_AGENTE_LEGGE = ("ipotesi", "critica", "spec")       # chi scrive non vede i numeri
 DOC_DOPO_UCCISIONE = ("nota", "dossier")
 LINGUAGGI = ("easylanguage", "python")
@@ -118,11 +122,20 @@ def spec_bloccate(ev: list[dict]) -> dict[int, dict]:
     return {e["spec_versione"]: e for e in ev if e["kind"] == "spec_locked"}
 
 
+def importata(ev: list[dict]) -> dict | None:
+    """La voce `importata` di una strategia dello storico (lab.py), se c'è."""
+    return next((e for e in ev if e["kind"] == "importata"), None)
+
+
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
     """IDEA, TESTING, VALIDATED (OOS passato), LIVE (book passato) o DEBUNKED (uccisa, o una fase non
-    passata: il cimitero di lab.py), e il passo più avanti raggiunto."""
+    passata: il cimitero di lab.py), e il passo più avanti raggiunto. Per lo storico, lo stato e i verdetti
+    sono quelli di lab.py (`storico` dice da dove vengono)."""
     ev = eventi(conn, slug) if ev is None else ev
+    imp = importata(ev)
     finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa")}
+    if imp:
+        finali = dict(imp["verdetti"])
     repliche = {e["fase"]: e["esito"] for e in ev if e["kind"] == "replica"}       # l'ultima per fase
     passi = {"nata"}
     for e in ev:
@@ -140,7 +153,9 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     passo = max(passi, key=PASSI.index)
     morta = uccisione(ev)
     cimitero = next((f for f, e in finali.items() if e == "non passa"), None)
-    if morta or cimitero:
+    if imp and not morta:
+        grande = imp["stato"]
+    elif morta or cimitero:
         grande = "DEBUNKED"
     elif finali.get("book") == "passa":
         grande = "LIVE"
@@ -153,6 +168,7 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     return {"stato": grande, "passo": passo,
             "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None,
             "verdetti": finali, "cimitero": cimitero, "repliche": repliche,
+            "storico": {"stadi": imp["stadi"], "origine": imp["origine"], "nome": imp["nome"]} if imp else None,
             # lab.py: una replica non ok ferma la strategia finché non si capisce la differenza
             "ferma": sorted(f for f, e in repliche.items() if e == "non ok")}
 
@@ -203,10 +219,23 @@ def indice(conn: psycopg.Connection, slug: str) -> dict:
                                                "creato_il FROM codice WHERE slug = %s ORDER BY linguaggio, versione", (slug,)):
         cod.setdefault(l, []).append({"versione": v, "nome_file": f, "sha256": h, "doc_tipo": dtp, "doc_versione": dv,
                                       "creato_il": c.isoformat()})
+    importati = {r[0] for r in conn.execute("SELECT id FROM report WHERE slug = %s AND importato", (slug,))}
     rep = [{"id": i, "fase": f, "fonte": fo, "spec_versione": s, "nome_file": n, "caricato_il": c.isoformat()}
            for i, f, fo, s, n, c in conn.execute("SELECT id, fase, fonte, spec_versione, nome_file, caricato_il "
                                                  "FROM report WHERE slug = %s ORDER BY id", (slug,))]
-    return {"documenti": docs, "codice": cod, "report": rep}
+    for x in rep:
+        x["importato"] = x["id"] in importati
+    all_ = [{"id": i, "nome_file": n, "percorso": p, "motivo": m, "byte": b}
+            for i, n, p, m, b in conn.execute("SELECT id, nome_file, percorso, motivo, length(dati) FROM allegato "
+                                              "WHERE slug = %s ORDER BY percorso", (slug,))]
+    return {"documenti": docs, "codice": cod, "report": rep, "allegati": all_}
+
+
+def allegato(conn: psycopg.Connection, allegato_id: int) -> tuple[str, bytes]:
+    r = conn.execute("SELECT nome_file, dati FROM allegato WHERE id = %s", (allegato_id,)).fetchone()
+    if r is None:
+        raise NonTrovata(f"nessun allegato {allegato_id}")
+    return r[0], bytes(r[1])
 
 
 def report(conn: psycopg.Connection, report_id: int, con_trade: bool = True) -> dict:
@@ -269,6 +298,8 @@ def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte
         raise Rifiutata(f"slug {slug!r} non valido: minuscole, cifre e _, comincia con una lettera")
     if catena_ not in catena.CATENE:
         raise Rifiutata(f"la catena è una di {catena.CATENE}")
+    if catena_ == "storico":
+        raise Rifiutata("nella catena storico non nasce niente: è lo storico di lab.py, importato da lab.storico")
     if porta not in ("user", "researcher"):
         raise Rifiutata("la porta è user o researcher")
     if not titolo.strip():
@@ -295,8 +326,16 @@ def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte
     return strategia(conn, slug)
 
 
-def _aperta(conn: psycopg.Connection, slug: str, cosa: str) -> tuple[dict, list[dict]]:
+def _archivio(s: dict, slug: str, cosa: str) -> None:
+    if s["catena"] == "storico":
+        raise Rifiutata(f"{slug} è nello storico di lab.py: {cosa} non si aggiunge, è un archivio. "
+                        "Un nuovo tentativo è un'idea nuova con madre=")
+
+
+def _aperta(conn: psycopg.Connection, slug: str, cosa: str, archivio_ok: bool = False) -> tuple[dict, list[dict]]:
     s = strategia(conn, slug)
+    if not archivio_ok:
+        _archivio(s, slug, cosa)
     ev = eventi(conn, slug)
     m = uccisione(ev)
     if m:
@@ -314,7 +353,7 @@ def uccidi(conn: psycopg.Connection, slug: str, passo: str, motivo: str, ruolo: 
         raise Rifiutata("serve un motivo")
     with conn.transaction():
         _lock(conn, slug)
-        s, _ = _aperta(conn, slug, "un'uccisione")
+        s, _ = _aperta(conn, slug, "un'uccisione", archivio_ok=True)
         catena.aggiungi(conn, s["catena"], "killed", {"idea": slug, "step": passo, "reason": motivo.strip()})
     return stato(conn, slug)
 
@@ -327,6 +366,7 @@ def scrivi_documento(conn: psycopg.Connection, slug: str, tipo: str, testo: str,
     with conn.transaction():
         _lock(conn, slug)
         s = strategia(conn, slug)
+        _archivio(s, slug, "un documento")
         if uccisione(eventi(conn, slug)) and tipo not in DOC_DOPO_UCCISIONE:
             raise Rifiutata(f"{slug} è stata uccisa: dopo si scrivono solo {DOC_DOPO_UCCISIONE}")
         (n,) = conn.execute("SELECT coalesce(max(versione), 0) + 1 FROM documento WHERE slug = %s AND tipo = %s",
@@ -548,7 +588,7 @@ def cerca(conn: psycopg.Connection, termini: list[str], vede_numeri: bool) -> li
     termini = [t.lower() for t in termini if t.strip()]
     if not termini:
         raise Rifiutata("cerca: almeno una parola")
-    tipi = DOC_TIPI if vede_numeri else DOC_AGENTE_LEGGE
+    tipi = DOC_LEGGIBILI if vede_numeri else DOC_AGENTE_LEGGE
     testi: dict[str, list[tuple[str, str]]] = {}
     for slug, titolo in conn.execute("SELECT slug, titolo FROM strategia"):
         testi.setdefault(slug, []).append(("nome", f"{slug} {titolo}"))
@@ -578,4 +618,4 @@ def cerca(conn: psycopg.Connection, termini: list[str], vede_numeri: bool) -> li
                 continue
             out.append({"slug": slug, "titolo": s["titolo"], "catena": s["catena"], **stato(conn, slug),
                         "trovato_in": dove, "estratto": estratto})
-    return sorted(out, key=lambda x: (x["catena"] != "registro", x["slug"]))[:50]
+    return sorted(out, key=lambda x: (("registro", "storico", "prova").index(x["catena"]), x["slug"]))[:50]

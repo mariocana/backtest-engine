@@ -9,9 +9,10 @@ ricercatore, critico e coder usano agente, il judge usa giudice. Il server decid
 default, un agente che dimentica il ruolo riceve un errore invece della vista di Mario.
 
 Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
-  stato [--idee] [--catena registro|prova|tutte] [--tutti]
+  stato [--idee] [--catena lavoro|registro|storico|prova|tutte] [--tutti]
                                                     le strategie (dalla SPEC in poi) e a che punto sono; con --idee
-                                                    le idee, mai arrivate a una SPEC (ricerca status, lab.py stato)
+                                                    le idee, mai arrivate a una SPEC (ricerca status, lab.py stato);
+                                                    lavoro (default) = registro + storico di lab.py
   cerca <parole...>                                 cosa c'è già nel Lab (lab.py cerca)
   idea <slug> --titolo T --porta user|researcher --orizzonte O --mercato M [--destinazione prop|live]
        [--madre SLUG] [--catena registro|prova]     un'idea nasce, dentro il perimetro (ricerca idea)
@@ -35,6 +36,11 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
   verifica                                          le catene di hash
+  allegati <slug>                                   gli allegati dello storico (log, csv, README, verbali di lab.py)
+  allegato <id> --a FILE                            scarica un allegato
+
+Lo storico (fase 8): le strategie di lab.py sono nella catena storico, in sola lettura, con i verdetti di
+lab.py. Un nuovo tentativo su una di loro è un'idea nuova con --madre.
 """
 from __future__ import annotations
 
@@ -103,7 +109,9 @@ def _stampa(a, d, testo: str | None = None):
 
 def c_stato(a):
     el = get(a, "/strategie")["strategie"]
-    if a.catena != "tutte":
+    if a.catena == "lavoro":
+        el = [s for s in el if s["catena"] in ("registro", "storico")]
+    elif a.catena != "tutte":
         el = [s for s in el if s["catena"] == a.catena]
     el = [s for s in el if (s["passo"] in PASSI_IDEA) == a.idee]
     if not a.tutti:
@@ -113,6 +121,7 @@ def c_stato(a):
         v = " ".join(f"{f}:{e}" for f, e in s.get("verdetti", {}).items())
         extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" uccisa({s['uccisa']['passo']})" if s.get("uccisa") else ""
         extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
+        extra += " [storico lab.py]" if s.get("storico") else ""
         righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} "
                      f"{s.get('destinazione') or '':5} {v}{extra}")
     cosa = "idea" if a.idee else "strategia"
@@ -123,7 +132,7 @@ def c_stato(a):
 def c_cerca(a):
     r = get(a, "/cerca?q=" + q(" ".join(a.parole)))["risultati"]
     _stampa(a, r, "\n".join(f"{x['slug']} [{x['stato']}, {x['passo']}] in {', '.join(x['trovato_in'])}: …{x['estratto']}…"
-                            for x in r) or "niente nel Lab (per le strategie vecchie: python3 multicharts/docs/lab.py cerca ...)")
+                            for x in r) or "niente nel Lab")
 
 
 def c_idea(a):
@@ -140,13 +149,35 @@ def c_mostra(a):
     rep = ", ".join(f"#{x['id']} {x['fase']} {x['fonte']}" for x in d["report"] or [])
     t = [f"{d['slug']}: {d['titolo']}", f"  stato {d['stato']}, passo {d['passo']}, verdetti {d['verdetti']}",
          f"  documenti: {doc or '—'}", f"  codice: {cod or '—'}"]
+    if d.get("storico"):
+        st = d["storico"]
+        stadi = " ".join(f"{k}={e}" for k, e in st["stadi"].items())
+        t.insert(1, f"  STORICO di lab.py ({st['nome']!r}, {st['origine']['file']} @ "
+                    f"{(st['origine'].get('commit') or {}).get('ultimo', '?')}): stadi {stadi}. Sola lettura: "
+                    "i verdetti sono di lab.py; un nuovo tentativo è un'idea nuova con --madre")
     if d["report"] is not None:
         t.append(f"  report: {rep or '—'}")
+    if d.get("allegati"):
+        t.append(f"  allegati: {len(d['allegati'])} (allegati {d['slug']})")
     t.append("  cronologia:")
     for e in d["cronologia"][-15:]:
         info = {k: v for k, v in e.items() if k not in ("seq", "ts", "kind", "catena", "idea", "hash", "prev", "importato")}
         t.append(f"    {e['ts'][:16]} {e['kind']:12} {json.dumps(info, ensure_ascii=False)[:150]}")
     _stampa(a, d, "\n".join(t))
+
+
+def c_allegati(a):
+    d = get(a, f"/strategie/{q(a.slug)}")
+    if d.get("allegati") is None:
+        raise Errore("gli allegati li vedono mario e giudice")
+    _stampa(a, d["allegati"], "\n".join(f"#{x['id']:<5} {x['percorso']}  ({x['motivo']}, {x['byte']} byte)"
+                                        for x in d["allegati"]) or "nessun allegato")
+
+
+def c_allegato(a):
+    dati = _chiama(a, "GET", f"/allegati/{a.id}", grezzo=True)
+    Path(a.a).write_bytes(dati)
+    print(f"allegato #{a.id} scritto in {a.a} ({len(dati)} byte)")
 
 
 def c_documento(a):
@@ -339,7 +370,8 @@ def parser() -> argparse.ArgumentParser:
         p.set_defaults(fn=fn)
 
     A = lambda *n, **k: (n, k)
-    cmd("stato", c_stato, A("--catena", default="registro", choices=["registro", "prova", "tutte"]), A("--tutti", action="store_true"),
+    cmd("stato", c_stato, A("--catena", default="lavoro", choices=["lavoro", "registro", "storico", "prova", "tutte"]),
+        A("--tutti", action="store_true"),
         A("--idee", action="store_true", help="le idee (mai arrivate a una SPEC) invece delle strategie"))
     cmd("cerca", c_cerca, A("parole", nargs="+"))
     cmd("idea", c_idea, A("slug"), A("--titolo", required=True), A("--porta", required=True, choices=["user", "researcher"]),
@@ -366,6 +398,8 @@ def parser() -> argparse.ArgumentParser:
     cmd("annota", c_annota, A("slug"), A("testo"))
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
+    cmd("allegati", c_allegati, A("slug"))
+    cmd("allegato", c_allegato, A("id", type=int), A("--a", required=True))
     return ap
 
 

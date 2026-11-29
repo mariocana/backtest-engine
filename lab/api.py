@@ -15,6 +15,7 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/strategie                                       elenco con stato e passo (?catena=)
+    GET  /api/allegati/{id}                                   un allegato dello storico (mario, giudice)
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -328,7 +329,7 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
     ev = strategie.eventi(c, slug)
     ind = strategie.indice(c, slug)
     if not auth.vede_numeri(r):
-        ind["report"] = None
+        ind["report"] = ind["allegati"] = None            # lo storico e gli allegati sono pieni di numeri
         ind["documenti"] = {t: v for t, v in ind["documenti"].items() if t in strategie.DOC_AGENTE_LEGGE}
     return s | strategie.stato(c, slug, ev) | ind | {"cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
 
@@ -403,6 +404,13 @@ def report_leggi(r: Numeri, c: Conn, report_id: int):
 def report_file(r: Numeri, c: Conn, report_id: int):
     nome, dati = _esegui(strategie.xlsx, c, report_id)
     return Response(dati, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+                    headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
+
+
+@app.get("/api/allegati/{allegato_id}")
+def allegato_file(r: Numeri, c: Conn, allegato_id: int):
+    nome, dati = _esegui(strategie.allegato, c, allegato_id)
+    return Response(dati, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
 
 
