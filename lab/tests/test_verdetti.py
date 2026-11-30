@@ -108,6 +108,8 @@ def test_verifica_prop_che_non_passa_non_uccide(obo):
     assert s["stato"] == "TESTING" and s["cimitero"] is None and s["verifiche"]["prop"] == "non passa"
     with pytest.raises(st.Doppione, match="già un verdetto prop"):
         vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    with pytest.raises(st.Rifiutata, match="in live va solo una strategia verificata"):
+        st.metti_live(conn, "obo", True, "mi piace", "mario")
     st.uccidi(conn, "obo", "user", "non va bene per la prop, il live è lontano", "mario")
     assert st.stato(conn, "obo")["stato"] == "DEBUNKED"
 
@@ -214,7 +216,12 @@ def test_obo_fino_a_live_con_il_book_di_dpb(obo):
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
     vd.verbale(conn, gp["id"], "giudice")
     s = st.stato(conn, "obo")
-    assert s["stato"] == "LIVE" and s["verifiche"] == {"prop": "passa", "prop_via": "book", "live": None}
+    assert s["stato"] == "VALIDATED" and s["verifiche"] == {"prop": "passa", "prop_via": "book", "live": None}
+    # in live la mette Mario, e la toglie quando vuole (per esempio se cambia il book)
+    assert st.metti_live(conn, "obo", True, "entra nel book a 1 micro", "mario")["stato"] == "LIVE"
+    with pytest.raises(st.Doppione, match="già in live"):
+        st.metti_live(conn, "obo", True, "di nuovo", "mario")
+    assert st.metti_live(conn, "obo", False, "fuori: cambia il book", "mario")["stato"] == "VALIDATED"
 
 
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):

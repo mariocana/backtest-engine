@@ -15,6 +15,7 @@ Poi le VERIFICHE, una per destinazione, dopo l'OOS valido:
 - prop (`giudica_prop`): passa da sola con la via A (gate IS e OOS di verifica_prop), oppure se alza il pass
   rate del book fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per micro;
 - live: non ancora attiva (verifica_live è una bozza).
+Una verifica passata porta a VALIDATED; in LIVE la mette Mario (strategie.metti_live), mai un verdetto.
 Una verifica che non passa non manda al cimitero: una strategia la uccide solo Mario (strategie.uccidi).
 I giudizi di prima (fase book, verdetti passa / non passa di is e oos) restano come sono stati scritti.
 """
@@ -331,7 +332,7 @@ def verbale(conn: psycopg.Connection, giudizio_id: int, autore: str, esito: str 
                      (giudizio_id, g["slug"], g["fase"], e, (nota or "").strip() or None, autore))
         corpo = {"idea": g["slug"], "giudizio_id": giudizio_id, "fase": g["fase"], "esito": e}
         if g["fase"] == "prop" and e == "passa":
-            corpo["via"] = g["via"]                      # book: entra nel book (LIVE); A: da sola (VALIDATED)
+            corpo["via"] = g["via"]                      # book: alza il pass rate del book; A: da sola
         catena.aggiungi(conn, s["catena"], "verdetto", corpo)
     return giudizio(conn, giudizio_id)
 

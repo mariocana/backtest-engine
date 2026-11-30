@@ -237,6 +237,7 @@ MATRICE = [  # metodo, percorso, corpo, ruoli che possono
     ("post", "/api/strategie/x/codice/easylanguage", {"testo": "t", "nome_file": "f", "spec_versione": 1}, {"mario", "agente"}),
     ("post", "/api/strategie/x/run", {"tipo": "misura"}, {"mario", "agente"}),
     ("post", "/api/strategie/x/uccidi", {"passo": "critic", "motivo": "m"}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/live", {"attiva": True, "nota": "n"}, {"mario"}),
     ("post", "/api/strategie/x/report?fase=is&spec_versione=1&nome_file=r.xlsx", b"x", {"mario"}),
     ("post", "/api/impostazioni/perimetro", {"corpo": {}, "nota": "n", "base_versione": 1}, {"mario"}),
     ("get", "/api/report/1", None, {"mario", "giudice"}),

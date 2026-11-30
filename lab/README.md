@@ -368,7 +368,9 @@ per ciascuna destinazione. Il campo destinazione resta solo alle idee di `/ricer
   contro gli OOS del book di riferimento, con il trade peggiore dell'IS entro `trade_peggiore_per_micro_max`.
   Anche una strategia senza edge passa, se alza il pass rate del book. La soglia t della via B (il k) non c'è più.
 
-Con il book passata è **LIVE** (entra nel book), da sola **VALIDATED**. Una verifica si fa una volta per strategia.
+Passata (da sola o con il book) è **VALIDATED**. In **LIVE** la mette Mario (`POST /api/strategie/{slug}/live`,
+client `live <slug> --nota`, `--esce` per toglierla): voce `live` nella catena, mai un verdetto. Una verifica si fa
+una volta per strategia.
 
 **La verifica live** (`verifica_live`): la bozza di pipeline_live, non ancora attiva. Le strategie risultano
 "non verificate" per il live.

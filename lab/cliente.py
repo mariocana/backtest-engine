@@ -35,6 +35,7 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
   uccidi <slug> --passo critic|measure|user --motivo TESTO
+  live <slug> --nota TESTO [--esce]                 Mario la mette in live (verificata), o la toglie (solo mario)
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
   verifica                                          le catene di hash
@@ -353,6 +354,11 @@ def c_uccidi(a):
     _stampa(a, r, f"{a.slug}: chiusa al passo {a.passo} ({r['stato']})")
 
 
+def c_live(a):
+    r = post(a, f"/strategie/{q(a.slug)}/live", {"attiva": not a.esce, "nota": a.nota})
+    _stampa(a, r, f"{a.slug}: {'fuori dal live' if a.esce else 'in live'} ({r['stato']})")
+
+
 def c_annota(a):
     r = post(a, "/note", {"slug": None if a.slug == "-" else a.slug, "testo": a.testo})
     _stampa(a, r, f"annotato ({'log generale' if a.slug == '-' else a.slug}, voce {r['seq']})")
@@ -411,6 +417,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("giudizi", c_giudizi, A("slug"))
     cmd("replica", c_replica, A("id", type=int), A("report_mc_id", type=int))
     cmd("uccidi", c_uccidi, A("slug"), A("--passo", required=True, choices=["critic", "measure", "user"]), A("--motivo", required=True))
+    cmd("live", c_live, A("slug"), A("--nota", required=True), A("--esce", action="store_true"))
     cmd("annota", c_annota, A("slug"), A("testo"))
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)

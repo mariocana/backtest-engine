@@ -15,6 +15,7 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/strategie                                       elenco con stato, passo e i numeri (?catena=)
+    POST /api/strategie/{slug}/live {attiva, nota}            Mario la mette in live (o la toglie): solo mario
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -348,6 +349,17 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
         num = _numeri(c, slug, ev)
     return s | strategie.stato(c, slug, ev) | ind | {"numeri": num} | {
         "cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
+
+
+class Live(BaseModel):
+    attiva: bool = True
+    nota: str
+
+
+@app.post("/api/strategie/{slug}/live")
+def strategia_live(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Live):
+    """Mario mette in live una strategia verificata, o la toglie: nessun verdetto lo fa al suo posto."""
+    return _esegui(strategie.metti_live, c, slug, body.attiva, body.nota, r)
 
 
 @app.post("/api/strategie/{slug}/uccidi")

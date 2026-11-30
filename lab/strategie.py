@@ -147,9 +147,34 @@ def rappresentativi(conn: psycopg.Connection, slug: str, ev: list[dict]) -> dict
     return out
 
 
+def in_live(ev: list[dict]) -> bool:
+    """L'ultima voce `live` dice se Mario l'ha messa in live (o tolta)."""
+    ultima = next((e for e in reversed(ev) if e["kind"] == "live"), None)
+    return bool(ultima and ultima["attiva"])
+
+
+def metti_live(conn: psycopg.Connection, slug: str, attiva: bool, nota: str, autore: str) -> dict:
+    """Mario mette in live una strategia verificata (o la toglie, per esempio quando cambia il book): la
+    decisione è sua, nessun verdetto la prende al suo posto."""
+    if not nota.strip():
+        raise Rifiutata("serve una nota: perché entra (o esce)")
+    with conn.transaction():
+        _lock(conn, slug)
+        s, ev = _aperta(conn, slug, "una messa in live")
+        st = stato(conn, slug, ev)
+        if attiva and st["verifiche"]["prop"] != "passa" and st["verifiche"]["live"] != "passa":
+            raise Rifiutata(f"{slug} non ha una verifica passata (prop: {st['verifiche']['prop'] or 'da fare'}, "
+                            "live: non verificata): in live va solo una strategia verificata")
+        if in_live(ev) == attiva:
+            raise Doppione(f"{slug} è già {'in live' if attiva else 'fuori dal live'}")
+        catena.aggiungi(conn, s["catena"], "live", {"idea": slug, "attiva": attiva, "nota": nota.strip(),
+                                                   "autore": autore})
+    return stato(conn, slug)
+
+
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
     """Pipeline generale (30/11/2026): IDEA, TESTING (in costruzione, o costruita e non ancora verificata),
-    VALIDATED (verifica prop passata da sola), LIVE (verifica prop passata con il book: entra nel book),
+    VALIDATED (una verifica passata), LIVE (Mario l'ha messa in live: voce `live`, mai da sola),
     DEBUNKED (uccisa da Mario: nessun verdetto manda al cimitero), e il passo più avanti raggiunto.
     `verifiche`: prop passa / non passa / None (non verificata); live per ora sempre None.
     Per lo storico, lo stato e i verdetti sono quelli di lab.py (`storico` dice da dove vengono)."""
@@ -182,8 +207,10 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
         grande = imp["stato"]
     elif morta:
         grande = "DEBUNKED"
+    elif in_live(ev):
+        grande = "LIVE"
     elif finali.get("prop") == "passa":
-        grande = "LIVE" if via_prop == "book" else "VALIDATED"
+        grande = "VALIDATED"
     elif finali.get("book") == "passa":                   # i verdetti della pipeline di prima
         grande = "LIVE"
     elif finali.get("oos") == "passa":
