@@ -273,8 +273,8 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
     risultato. Non è un verdetto. La pagina Simulatore nella scheda Lab, `simula` nel client.
 
 11. **Il Lab comanda** (30/11/2026): l'export nel repo (bottone ESPORTA, `multicharts/lab/`), le regole in vigore
-    da `GET /api/regole` al posto dei documenti, multicharts/docs ripulito (restano i quattro documenti di
-    `/ricerca`), gli originali dei giudici in `lab/giudici/`, i semi delle impostazioni in `lab/semi/`.
+    da `GET /api/regole` al posto dei documenti, multicharts/docs tolto (i quattro documenti di
+    `/ricerca` sono nella skill, `.claude/skills/ricerca/`), gli originali dei giudici in `lab/giudici/`, i semi delle impostazioni in `lab/semi/`.
 
 ## Decisioni sul k
 

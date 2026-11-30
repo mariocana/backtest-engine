@@ -59,14 +59,13 @@ python3 backtest-engine/calibra.py obo multicharts/strategies/OvernightBiasORB/r
 python3 backtest-engine/calibra.py gar multicharts/strategies/GoldAsianRange/reports/GAR_S4_IS_A_pct1.xlsx --set=MaxRangePct=1 --diff
 ```
 
-## Nella pipeline (`lab.py`)
+## Nella pipeline (era `lab.py`: tolto il 30/11/2026, ora giudica il Lab)
 
 ```bash
 python3 backtest-engine/esegui.py obo s1  multicharts/strategies/OvernightBiasORB/SPEC.md     # + report _x10
 python3 backtest-engine/esegui.py obo is  multicharts/strategies/OvernightBiasORB/SPEC.md
 python3 backtest-engine/esegui.py obo oos multicharts/strategies/OvernightBiasORB/SPEC.md
-python3 multicharts/docs/lab.py giudica <SPEC> <fase> <report _motore>               # come per MC
-python3 multicharts/docs/lab.py replica <SPEC> <fase> <report MC>                    # MC replica il motore
+python3 backtest-engine/lab/cliente.py --ruolo mario giudica <slug> <fase> <report_id>  # il verdetto, nel Lab
 ```
 
 - Il report del motore ha la forma di quello di MC: `check_report`, i controlli dello Stage 1,

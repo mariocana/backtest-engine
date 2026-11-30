@@ -28,9 +28,9 @@ Sono cinque tipi, ognuno validato dal suo schema in `lab/schemi.py`:
 |---|---|---|
 | `perimetro` | orizzonti, mercati, destinazioni, misura (con `check_idea` e `check_measure`) | `research-engine/perimetro.yaml` |
 | `pipeline_prop` | finestre, gate IS e OOS, via B, gate marginale, descrizione degli stage | il codice dei giudici e `pipeline_status.json` |
-| `pipeline_live` | la bozza: rischio, edge, fragilità, riserva, forward, scalini, spegnimento; `da_confermare` = i `?` | `multicharts/docs/pipeline_live.md` |
-| `prop_eval` | le regole delle eval, una voce per programma | `multicharts/docs/prop_firms.ini` |
-| `prop_funded` | le regole dei conti funded | `multicharts/docs/prop_funded.ini` |
+| `pipeline_live` | la bozza: rischio, edge, fragilità, riserva, forward, scalini, spegnimento; `da_confermare` = i `?` | `lab/semi/pipeline_live.md` (era in multicharts/docs) |
+| `prop_eval` | le regole delle eval, una voce per programma | `lab/semi/prop_firms.ini` (era in multicharts/docs) |
+| `prop_funded` | le regole dei conti funded | `lab/semi/prop_funded.ini` (era in multicharts/docs) |
 
 - **Una versione non si modifica.** Per cambiarla se ne salva un'altra, con una nota obbligatoria e la `base_versione`
   che si aveva davanti: se nel frattempo ne è arrivata una nuova, la richiesta viene rifiutata (409).
@@ -439,7 +439,8 @@ skill e agenti leggono qui, e una regola cambia solo con una versione nuova dell
 Con loro sono stati tolti da multicharts/docs anche lab.py e gli originali dei giudici e dei simulatori: gli
 originali ora sono `lab/giudici/` (LEGGIMI.md lì), e i file da cui sono nate le impostazioni (prop_firms.ini,
 prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, solo per seminare un DB nuovo e per i
-test. In multicharts/docs restano i quattro documenti di `/ricerca`, finché non si lavora su `/ricerca`.
+test. I quattro documenti di `/ricerca` (desk_ricerca.md, come_scegliere_un_paper.md, cosa_uccide_le_strategie.md,
+prompt_ricerca_strategie.md) sono nella skill, `.claude/skills/ricerca/`, fuori da git: multicharts/docs non c'è più.
 
 ## Variabili
 
