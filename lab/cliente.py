@@ -36,11 +36,12 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
   verifica                                          le catene di hash
-  allegati <slug>                                   gli allegati dello storico (log, csv, README, verbali di lab.py)
-  allegato <id> --a FILE                            scarica un allegato
 
 Lo storico (fase 8): le strategie di lab.py sono nella catena storico, in sola lettura, con i verdetti di
-lab.py. Un nuovo tentativo su una di loro è un'idea nuova con --madre.
+lab.py e i loro report (i numeri). Un nuovo tentativo su una di loro è un'idea nuova con --madre.
+
+I numeri (mario e giudice): `stato` mostra quelli del report rappresentativo, IS e OOS come nell'elenco del Lab
+Terminal (N, trade al giorno, PF, win rate, t); `mostra` quelli di ogni report.
 """
 from __future__ import annotations
 
@@ -107,6 +108,25 @@ def _stampa(a, d, testo: str | None = None):
 
 # ---------------------------------------------------------------- comandi
 
+def _num(m, tr_g: bool = False) -> str:
+    """N, (trade al giorno), PF, win rate, t: le colonne dell'elenco del Lab Terminal."""
+    if not m or not m.get("n"):
+        return "—"
+    f = lambda x, d=2: "—" if x is None else f"{x:.{d}f}"
+    return (f"{m['n']:>5}" + (f" {f(m['trade_al_giorno']):>5}" if tr_g else "") +
+            f" {f(m['pf']):>5} {m['win']:>5.0%} {f(m.get('t')):>5}")
+
+
+def _numeri_report(m) -> str:
+    if not m or not m.get("n"):
+        return "nessun trade"
+    f = lambda x, d=2: "—" if x is None else f"{x:,.{d}f}"
+    anni = " ".join(f"{a}:{v:+,.0f}" for a, v in m["anni"].items())
+    return (f"N {m['n']} · {f(m['trade_al_giorno'])}/g · PF {f(m['pf'])} · WIN {m['win']:.1%} · R:R {f(m['rr'])} · "
+            f"t {f(m['t'])} · netto ${f(m['netto'], 0)} · media ${f(m['media'])} · max DD ${f(m['max_dd'], 0)} · "
+            f"giorno peggiore ${f(m['giorno_peggiore'], 0)} · {m['dal']} → {m['al']}\n        anni {anni}")
+
+
 def c_stato(a):
     el = get(a, "/strategie")["strategie"]
     if a.catena == "lavoro":
@@ -117,11 +137,16 @@ def c_stato(a):
     if not a.tutti:
         el = [s for s in el if s["stato"] != "DEBUNKED"]
     righe = []
+    if not a.idee and any(s.get("numeri") for s in el):
+        righe.append(f"{'':32} {'':9} {'':14} {'':4} {'':5} {'IS: N  tr/g    PF   WIN     t':31} OOS: N    PF   WIN     t")
     for s in sorted(el, key=lambda x: x["nata_il"]):
         v = " ".join(f"{f}:{e}" for f, e in s.get("verdetti", {}).items())
         extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" uccisa({s['uccisa']['passo']})" if s.get("uccisa") else ""
         extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
         extra += " [storico lab.py]" if s.get("storico") else ""
+        num = s.get("numeri") or {}
+        if num and not a.idee:
+            v = f"{_num(num.get('is'), True):31} {_num(num.get('oos'))}  {v}"
         righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} "
                      f"{s.get('destinazione') or '':5} {v}{extra}")
     cosa = "idea" if a.idee else "strategia"
@@ -147,7 +172,9 @@ def c_mostra(a):
     d = get(a, f"/strategie/{q(a.slug)}")
     doc = ", ".join(f"{t} v{v[-1]['versione']}" for t, v in d["documenti"].items())
     cod = ", ".join(f"{l} v{v[-1]['versione']} ({v[-1]['doc_tipo']} v{v[-1]['doc_versione']})" for l, v in d["codice"].items())
-    rep = ", ".join(f"#{x['id']} {x['fase']} {x['fonte']}" for x in d["report"] or [])
+    rapp = {x.get("report_id") for x in (d.get("numeri") or {}).values()}
+    rep = "".join(f"\n    #{x['id']} {x['fase']} {x['fonte']} {x['nome_file']}{' ← rappresentativo' if x['id'] in rapp else ''}"
+                  f"\n        {_numeri_report(x.get('numeri'))}" for x in d["report"] or [])
     t = [f"{d['slug']}: {d['titolo']}", f"  stato {d['stato']}, passo {d['passo']}, verdetti {d['verdetti']}",
          f"  documenti: {doc or '—'}", f"  codice: {cod or '—'}"]
     if d.get("storico"):
@@ -158,27 +185,11 @@ def c_mostra(a):
                     "i verdetti sono di lab.py; un nuovo tentativo è un'idea nuova con --madre")
     if d["report"] is not None:
         t.append(f"  report: {rep or '—'}")
-    if d.get("allegati"):
-        t.append(f"  allegati: {len(d['allegati'])} (allegati {d['slug']})")
     t.append("  cronologia:")
     for e in d["cronologia"][-15:]:
         info = {k: v for k, v in e.items() if k not in ("seq", "ts", "kind", "catena", "idea", "hash", "prev", "importato")}
         t.append(f"    {e['ts'][:16]} {e['kind']:12} {json.dumps(info, ensure_ascii=False)[:150]}")
     _stampa(a, d, "\n".join(t))
-
-
-def c_allegati(a):
-    d = get(a, f"/strategie/{q(a.slug)}")
-    if d.get("allegati") is None:
-        raise Errore("gli allegati li vedono mario e giudice")
-    _stampa(a, d["allegati"], "\n".join(f"#{x['id']:<5} {x['percorso']}  ({x['motivo']}, {x['byte']} byte)"
-                                        for x in d["allegati"]) or "nessun allegato")
-
-
-def c_allegato(a):
-    dati = _chiama(a, "GET", f"/allegati/{a.id}", grezzo=True)
-    Path(a.a).write_bytes(dati)
-    print(f"allegato #{a.id} scritto in {a.a} ({len(dati)} byte)")
 
 
 def c_documento(a):
@@ -399,8 +410,6 @@ def parser() -> argparse.ArgumentParser:
     cmd("annota", c_annota, A("slug"), A("testo"))
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
-    cmd("allegati", c_allegati, A("slug"))
-    cmd("allegato", c_allegato, A("id", type=int), A("--a", required=True))
     return ap
 
 

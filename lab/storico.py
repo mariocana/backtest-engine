@@ -11,10 +11,11 @@ fuori dal book, DriftPullback è "in run", Counter Trend ha fallito l'IS ma il "
 - Le strategie vanno nella catena `storico` e sono un archivio (lab/strategie.py): i verdetti di lab.py
   restano di lab.py, nella voce `importata`, con il commit di pipeline_status.json e la data della SPEC.
   Niente si retrodata: l'ora delle voci è quella dell'import.
-- I report .xlsx diventano report del Lab (con i trade: equity, k della famiglia, book di riferimento),
-  segnati `importato`: non sono passati dai controlli di carica_report. La fase viene dal nome del file;
-  quelli segnati non validi nel nome (BUG, non-valido, fuori pre-registrazione...) vanno negli allegati.
-- Tutto il resto della cartella va negli allegati: log, csv, .MCReport, README, studi, verbali di lab.py.
+- Dello storico entrano i numeri, non i log: i report .xlsx diventano report del Lab (con i trade: i numeri,
+  l'equity, il k della famiglia, il book di riferimento), segnati `importato`: non sono passati dai controlli
+  di carica_report. La fase viene dal nome del file e si ricontrolla sulle date dei trade; quelli che il nome
+  dice non validi (BUG, non-valido, RANGE-CORTO...) restano fuori, come log, csv, README e verbali di lab.py.
+- `rapp` nel MANIFESTO: il report IS e OOS che lab.py aveva giudicato, quello di cui l'elenco mostra i numeri.
 - Monday Long è viva (stadio 0, codice pronto) e la sua idea monday_long è già nel registro, uccisa alla
   misura: entra come idea nuova del registro, monday_long_mc con madre monday_long, SPEC bloccata ora.
 """
@@ -66,6 +67,7 @@ class Voce:
     madre: str | None = None
     prefissi: tuple[str, ...] = ()  # in una cartella divisa: i file di reports/ e verdicts/ che sono suoi
     report_fase: dict = field(default_factory=dict)   # nome file -> fase, dove il nome non lo dice
+    rapp: dict = field(default_factory=dict)          # fase -> il report che lab.py aveva giudicato
 
 
 MANIFESTO = [
@@ -75,41 +77,61 @@ MANIFESTO = [
                       "Backtesting Strategy Performance Report _ @NQ - 5 Minutes_SizingMode_1.xlsx": "s1",
                       "ORB_MaxRisk3000_IS-intero.xlsx": "is", "ORB_MaxRisk3000_TP05_IS-intero.xlsx": "is",
                       "ORB_MaxRisk3000_Delta_IS-intero.xlsx": "is",
-                      "ORB_MaxRisk3000_Delta_Cutoff11_IS-intero.xlsx": "is"}),
+                      "ORB_MaxRisk3000_Delta_Cutoff11_IS-intero.xlsx": "is"},
+         rapp={'is': 'ORB_S2_IS_nocutoff_costi-onesti.xlsx', 'oos': 'ORB_S5_OOS_nocutoff_2025-2026.xlsx'}),
     Voce("ORB Breakout su ES", "orb_breakout_es", "ORB_Breakout", "DEBUNKED", "ES", spec="SPEC_ES.md",
          el=("ORB_Breakout.txt",), checklist=None, madre="orb_breakout",
          prefissi=("ORB_ES_", "Backtesting Strategy Performance Report _ @ES"),
-         report_fase={"Backtesting Strategy Performance Report _ @ES - 5 Minutes.xlsx": "s1"}),
-    Voce("Rebalancing (fondi 60/40)", "rebalancing", "Rebalancing", "DEBUNKED", "ES", el=("Rebalancing.txt",)),
-    Voce("FX Fix (EUR)", "fx_fix", "FXFix", "DEBUNKED", "6E", el=("FXFix.txt",)),
-    Voce("Last Half-Hour", "last_half_hour", "LastHalfHour", "DEBUNKED", "NQ", el=("LastHalfHour.txt",)),
-    Voce("ON Reversal", "on_reversal", "ON_Reversal", "DEBUNKED", "YM", el=("ON_Reversal.txt",)),
+         report_fase={"Backtesting Strategy Performance Report _ @ES - 5 Minutes.xlsx": "s1"},
+         rapp={'is': 'ORB_ES_S2_IS_long.xlsx'}),
+    Voce("Rebalancing (fondi 60/40)", "rebalancing", "Rebalancing", "DEBUNKED", "ES", el=("Rebalancing.txt",),
+         rapp={'is': 'RB_S2_IS.xlsx'}),
+    Voce("FX Fix (EUR)", "fx_fix", "FXFix", "DEBUNKED", "6E", el=("FXFix.txt",),
+         rapp={'is': 'FX_S2_IS_A.xlsx'}),
+    Voce("Last Half-Hour", "last_half_hour", "LastHalfHour", "DEBUNKED", "NQ", el=("LastHalfHour.txt",),
+         rapp={'is': 'LHH_S2_IS_2020-2024.xlsx'}),
+    Voce("ON Reversal", "on_reversal", "ON_Reversal", "DEBUNKED", "YM", el=("ON_Reversal.txt",),
+         rapp={'is': 'ONR_S2_IS_2016-2024.xlsx'}),
     Voce("VWAP Fade", "vwap_fade", "VWAP_Fade", "DEBUNKED", "NQ", checklist=None),   # solo uno studio, niente codice
     Voce("VaultBreak", "vaultbreak", "VaultBreak", "DEBUNKED", "NQ", el=("VaultBreak.txt",), checklist=None,
-         prefissi=("VB_",)),
+         prefissi=("VB_",),
+         rapp={'is': 'VB_Stage2_IS-intero_costi-onesti.xlsx', 'oos': 'VB_S5_OOS_2025-2026.xlsx'}),
     Voce("VWAP Pullback", "vwap_pullback", "VWAP_Pullback", "DEBUNKED", "NQ", el=("VWAP_Pullback.txt",),
-         prefissi=("VWAP_",)),
+         prefissi=("VWAP_",),
+         rapp={'is': 'VWAP_S2_IS_filtrata.xlsx', 'oos': 'VWAP_S5_OOS_filtrata_2025-2026.xlsx'}),
     Voce("Gold Asian Range", "gold_asian_range", "GoldAsianRange", "DEBUNKED", "GC", el=("GoldAsianRange.txt",),
-         py="gar"),
-    Voce("NQ First5", "nq_first5", "NQ_First5", "DEBUNKED", "NQ", el=("NQ_First5.txt",)),
+         py="gar",
+         rapp={'is': 'GAR_S2_IS_A_tp0.xlsx', 'oos': 'GAR_S5_OOS_A_2025-2026.xlsx'}),
+    Voce("NQ First5", "nq_first5", "NQ_First5", "DEBUNKED", "NQ", el=("NQ_First5.txt",),
+         rapp={'is': 'F5_S2_IS_base.xlsx'}),
     Voce("DriftPullback", "drift_pullback", "DriftPullback", "LIVE", "NQ",
-         el=("DriftPullback.txt", "DriftPullback_v21.txt"), py="dpb", checklist=None),
-    Voce("BTC First30 Short", "btc_first30_short", "BTC_First30", "DEBUNKED", "BTC", el=("BTC_First30.txt",)),
-    Voce("ESCounter (Unger)", "es_counter", "unger_clean/ESCounter", "DEBUNKED", "ES", el=("ESCounter.txt",)),
+         el=("DriftPullback.txt", "DriftPullback_v21.txt"), py="dpb", checklist=None,
+         rapp={'is': 'DPB_S2_IS_mode0.xlsx', 'oos': 'DPB_S5_OOS_2025-2026.xlsx'}),
+    Voce("BTC First30 Short", "btc_first30_short", "BTC_First30", "DEBUNKED", "BTC", el=("BTC_First30.txt",),
+         rapp={'is': 'B30_S2_C_orstop_IS.xlsx'}),
+    Voce("ESCounter (Unger)", "es_counter", "unger_clean/ESCounter", "DEBUNKED", "ES", el=("ESCounter.txt",),
+         rapp={'is': 'ESC_S2_A_orig_IS.xlsx'}),
     Voce("Counter Trend (Unger) su GC", "counter_trend_gc", "unger_clean/CounterTrend", "DEBUNKED", "GC",
-         el=("UngerCT.txt",)),
+         el=("UngerCT.txt",),
+         rapp={'is': 'CT_S2_GC_A_IS.xlsx'}),
     Voce("GoldGapper (Unger)", "gold_gapper", "unger_clean/Gap", "DEBUNKED", "GC", el=("GoldGapper.txt",),
-         checklist=None),
+         checklist=None,
+         rapp={'is': 'GG_S2_A_IS.xlsx'}),
     Voce("Trend Following (Unger)", "trend_following", "unger_clean/TrendFollowing", "DEBUNKED", "6E",
-         el=("UngerTF.txt",), checklist=None),
+         el=("UngerTF.txt",), checklist=None,
+         rapp={'is': 'TF_S2_NQ_B_IS_comm0.xlsx', 'oos': 'TF_S5_OOS_NQ_B_2025-2026.xlsx'}),
     Voce("VaultBreak v8 (corso)", "vaultbreak_v8", "VaultBreak", "VALIDATED", "NQ", spec="SPEC_v8.md",
-         el=("VaultBreak.txt",), checklist=None, madre="vaultbreak", prefissi=("VB8_", "SPEC_v8_")),
+         el=("VaultBreak.txt",), checklist=None, madre="vaultbreak", prefissi=("VB8_", "SPEC_v8_"),
+         rapp={'is': 'VB8_S2_IS_2020-2024.xlsx', 'oos': 'VB8_S5_OOS_2025-2026.xlsx'}),
     Voce("VWAP Pullback + ADX (v4 corso)", "vwap_pullback_adx", "VWAP_Pullback", "DEBUNKED", "NQ",
          spec="SPEC_ADX.md", el=("VWAP_Pullback.txt",), checklist=None, madre="vwap_pullback",
-         prefissi=("VWAPADX_", "SPEC_ADX_")),
+         prefissi=("VWAPADX_", "SPEC_ADX_"),
+         rapp={'is': 'VWAPADX_S2_IS_2020-2024.xlsx'}),
     Voce("Overnight Bias ORB (corso)", "overnight_bias_orb", "OvernightBiasORB", "LIVE", "NQ",
-         el=("OvernightBiasORB.txt",), py="obo"),
-    Voce("First5 Pre-Open", "first5_preopen", "First5PreOpen", "DEBUNKED", "NQ", el=("First5PreOpen.txt",)),
+         el=("OvernightBiasORB.txt",), py="obo",
+         rapp={'is': 'OBO_S2_IS_2020-2024.xlsx', 'oos': 'OBO_S5_OOS_2025-2026.xlsx'}),
+    Voce("First5 Pre-Open", "first5_preopen", "First5PreOpen", "DEBUNKED", "NQ", el=("First5PreOpen.txt",),
+         rapp={'is': 'F5P_S2_IS_2020-2024.xlsx', 'oos': 'F5P_S5_OOS_2025-2026.xlsx'}),
     Voce("Monday Long", "monday_long_mc", "MondayLong", None, "ES", el=("MondayLong.txt",), py="monday_long",
          madre="monday_long"),
 ]
@@ -160,17 +182,17 @@ def _controlla_date(f: Path, fase: str, p: dict):
     r = report_mc.leggi(f.read_bytes())
     d = [t.t_in.date() for t in r.trade]
     if not d:
-        p["allegati"].append((f, "report senza trade"))
+        p["fuori"].append((f, "report senza trade"))
         return None
     primo, ultimo = min(d), max(d)
     if fase == "is" and ultimo >= OOS_DAL:
         if (ultimo - primo).days <= 200:
             p["avvisi"].append(f"{f.name}: dal nome IS, ma i trade sono {primo} → {ultimo}: è uno s1")
             return f, "s1"
-        p["allegati"].append((f, f"IS con trade nell'OOS ({primo} → {ultimo})"))
+        p["fuori"].append((f, f"IS con trade nell'OOS ({primo} → {ultimo})"))
         return None
     if fase == "oos" and primo < OOS_DAL - dt.timedelta(days=30):
-        p["allegati"].append((f, f"OOS con trade dal {primo}: non è un OOS"))
+        p["fuori"].append((f, f"OOS con trade dal {primo}: non è un OOS"))
         return None
     if fase == "oos" and primo < OOS_DAL:
         p["avvisi"].append(f"{f.name}: OOS con i primi trade dal {primo} (il riscaldamento del grafico)")
@@ -196,7 +218,7 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
         prima = voci_cart[0] is v
         p = {"voce": v, "record": r, "spec": base / v.spec, "el": [base / x for x in v.el],
              "checklist": base / v.checklist if v.checklist and (base / v.checklist).exists() else None,
-             "report": [], "allegati": [], "avvisi": []}
+             "report": [], "fuori": [], "avvisi": []}
         if not p["spec"].exists():
             raise SystemExit(f"{v.slug}: manca {p['spec']}")
         for e in p["el"]:
@@ -210,14 +232,14 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
                 if len(voci_cart) > 1 and not any(f.name.startswith(x) for x in v.prefissi):
                     p["avvisi"].append(f"{f.name}: nessun prefisso lo attribuisce, va alla madre della cartella")
                 if sotto == "verdicts":
-                    p["allegati"].append((f, "verbale di lab.py"))
+                    p["fuori"].append((f, "verbale di lab.py"))
                 elif f.suffix.lower() != ".xlsx":
-                    p["allegati"].append((f, {".txt": "log", ".csv": "dati esportati"}.get(f.suffix.lower(),
+                    p["fuori"].append((f, {".txt": "log", ".csv": "dati esportati"}.get(f.suffix.lower(),
                                                                                        f"file {f.suffix}")))
                 elif (m := _non_valido(f.name)):
-                    p["allegati"].append((f, m))
+                    p["fuori"].append((f, m))
                 elif (fase := _fase(f.name, v)) is None:
-                    p["allegati"].append((f, "fase non riconoscibile dal nome"))
+                    p["fuori"].append((f, "fase non riconoscibile dal nome"))
                 else:
                     p["report"].append((f, fase))
         # il resto della cartella, alla prima voce della cartella
@@ -225,16 +247,20 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
             presi = {x for w in voci_cart for x in (w.spec, w.checklist, *w.el) if x}
             for f in sorted(base.iterdir()):
                 if f.is_file() and not f.name.startswith(".") and f.name not in presi:
-                    p["allegati"].append((f, "file della cartella (README, studio, indicatore...)"))
+                    p["fuori"].append((f, "file della cartella"))
         p["report"] = [x for x in (_controlla_date(f, fase, p) for f, fase in p["report"]) if x]
         visti: dict[str, str] = {}
-        for f, fase in list(p["report"]):                # lo stesso file due volte: il secondo è un allegato
+        for f, fase in list(p["report"]):                # lo stesso file due volte: il secondo resta fuori
             h = strategie.sha(f.read_bytes())
             if h in visti:
                 p["report"].remove((f, fase))
-                p["allegati"].append((f, f"copia identica di {visti[h]}"))
+                p["fuori"].append((f, f"copia identica di {visti[h]}"))
             else:
                 visti[h] = f.name
+        nomi_rep = {f.name: fase for f, fase in p["report"]}
+        for fase, nome in v.rapp.items():
+            if nomi_rep.get(nome) != fase:
+                raise SystemExit(f"{v.slug}: il rappresentativo {fase} {nome} non è un report {fase} del piano")
         p["verdetti"] = {FASE_DI_STADIO[k]: ESITO[e] for k, e in r.get("stages", {}).items()
                          if k in FASE_DI_STADIO and e in ESITO}
         out[v.slug] = p
@@ -254,10 +280,11 @@ def stampa(pl: dict) -> None:
         fasi = Counter(f for _, f in p["report"])
         print(f"  report {len(p['report'])}: " + ", ".join(f"{k} {fasi[k]}" for k in ("s1", "is", "oos") if fasi[k]))
         for f, fase in p["report"]:
-            print(f"    {fase:4} {f.name}")
-        print(f"  allegati {len(p['allegati'])}:")
-        for f, m in p["allegati"]:
-            print(f"    {f.relative_to(STRATEGIE_MC)}  ({m})")
+            print(f"    {fase:4} {f.name}" + ("  ← numeri" if v.rapp.get(fase) == f.name else ""))
+        if v.rapp:
+            print("  numeri da: " + ", ".join(f"{k} {x}" for k, x in v.rapp.items()))
+        if p["fuori"]:
+            print(f"  non importati {len(p['fuori'])}: " + ", ".join(f"{f.name} ({m})" for f, m in p["fuori"]))
         for a in p["avvisi"]:
             print(f"  ! {a}")
     print("\nnon importate:")
@@ -301,7 +328,7 @@ def _report(conn, slug: str, cat: str, path: Path, fase: str, pipe_v: int) -> in
     dati = path.read_bytes()
     h = strategie.sha(dati)
     if conn.execute("SELECT 1 FROM report WHERE slug = %s AND sha256 = %s", (slug, h)).fetchone():
-        raise SystemExit(f"{slug}: {path.name} è già un report: il piano doveva metterlo negli allegati")
+        raise SystemExit(f"{slug}: {path.name} è già un report: il piano doveva lasciarlo fuori")
     r = report_mc.leggi(dati)
     (rid,) = conn.execute(
         "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, nome_file, xlsx, sha256, "
@@ -323,51 +350,7 @@ def _report(conn, slug: str, cat: str, path: Path, fase: str, pipe_v: int) -> in
     return rid
 
 
-def _allegato(conn, slug: str, cat: str, path: Path, motivo: str) -> None:
-    dati = path.read_bytes()
-    h = strategie.sha(dati)
-    (aid,) = conn.execute("INSERT INTO allegato (slug, nome_file, percorso, dati, sha256, motivo, autore) "
-                          "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-                          (slug, path.name, _rel(path), dati, h, motivo, AUTORE)).fetchone()
-    catena.aggiungi(conn, cat, "allegato", {"idea": slug, "allegato_id": aid, "nome_file": path.name, "sha256": h})
-
-
-def _md(v, livello: int = 0) -> list[str]:
-    if isinstance(v, dict):
-        out = []
-        for k, x in v.items():
-            if isinstance(x, (dict, list)):
-                out += ["  " * livello + f"- **{k}**", *_md(x, livello + 1)]
-            else:
-                out.append("  " * livello + f"- **{k}**: {x}")
-        return out
-    if isinstance(v, list):
-        return [r for x in v for r in _md(x, livello)]
-    return ["  " * livello + f"- {v}"]
-
-
-def testo_storico(r: dict, stadi_nomi: dict, commit: dict | None, spec_commit: dict | None) -> str:
-    righe = [f"# {r['name']} (storico di lab.py)", "",
-             f"Da `multicharts/docs/pipeline_status.json` @ {commit['ultimo'] if commit else '?'}. "
-             f"SPEC registrata nel git il {spec_commit['primo_il'][:10] if spec_commit else '?'}"
-             f" ({spec_commit['primo'] if spec_commit else '?'}). I verdetti sono di lab.py, non del Lab.", "",
-             f"- **famiglia**: {r.get('family', '')}", f"- **strumento**: {r.get('instrument', '')}",
-             f"- **cartella**: {r.get('path', '')}", "", "## Stadi", "", "| stadio | esito |", "|---|---|"]
-    righe += [f"| {k} {stadi_nomi.get(k, '')} | {e} |" for k, e in r.get("stages", {}).items()]
-    if r.get("note"):
-        righe += ["", "## Note", "", r["note"]]
-    if r.get("metrics"):
-        righe += ["", "## Metriche", "", *_md(r["metrics"])]
-    if r.get("log"):
-        righe += ["", "## Log", ""] + [f"- **{x.get('date', '')}** {x.get('text', '')}" for x in r["log"]]
-    if r.get("next"):
-        righe += ["", "## Prossimo", "", r["next"]]
-    return "\n".join(righe) + "\n"
-
-
 def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
-    pipe = json.loads(PIPELINE.read_text(encoding="utf8"))
-    stadi_nomi = {str(s["id"]): s["name"] for s in pipe["stages"]}
     commit = _commit(PIPELINE)
     pp = impostazioni.ultima(conn, "pipeline_prop")
     if pp is None or impostazioni.ultima(conn, "perimetro") is None:
@@ -386,7 +369,7 @@ def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
             try:
                 motore = strategie.controlla_python(py.read_text(encoding="utf8"), motore)
             except strategie.Rifiutata as e:
-                p["allegati"].append((py, f"python del motore che il Lab non accetta: {e}"))
+                p["avvisi"].append(f"{py.name}: python del motore che il Lab non accetta: {e}")
                 motore = None
         with conn.transaction():
             if v.stato is None:                                  # viva: un'idea nuova del registro
@@ -412,7 +395,7 @@ def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
                              (slug, cat, r["name"], v.mercato, v.madre, dt.datetime.fromisoformat(ev["ts"]), ev["seq"]))
                 catena.aggiungi(conn, cat, "importata", {
                     "idea": slug, "nome": r["name"], "stato": v.stato, "stadi": r.get("stages", {}),
-                    "verdetti": p["verdetti"],
+                    "verdetti": p["verdetti"], "rappresentativi": v.rapp,
                     "origine": {"file": _rel(PIPELINE), "commit": commit, "spec": _rel(p["spec"]), "spec_commit": spec_commit}})
                 _doc(conn, slug, cat, "spec", p["spec"].read_text(encoding="utf8"))
                 for e in p["el"]:
@@ -421,16 +404,13 @@ def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
                     _codice(conn, slug, cat, "python", py, motore)
                 if p["checklist"]:
                     _doc(conn, slug, cat, "nota", p["checklist"].read_text(encoding="utf8"))
-            _doc(conn, slug, cat, "storico", testo_storico(r, stadi_nomi, commit, spec_commit))
             n_rep = 0
             for f, fase in p["report"]:
                 if v.stato is None:
                     raise SystemExit(f"{slug}: report per una strategia viva, non previsto")
                 n_rep += _report(conn, slug, cat, f, fase, pp["versione"]) is not None
-            for f, m in p["allegati"]:
-                _allegato(conn, slug, cat, f, m)
         righe.append(f"{slug}: importata ({cat}, {v.stato or strategie.stato(conn, slug)['stato']}), "
-                     f"{n_rep} report, {len(p['allegati'])} allegati")
+                     f"{n_rep} report")
     return righe
 
 
@@ -444,7 +424,7 @@ def main(argv: list[str] | None = None) -> None:
     if a.prova:
         print(f"\n--prova: {len(pl)} strategie, "
               f"{sum(len(p['report']) for p in pl.values())} report, "
-              f"{sum(len(p['allegati']) for p in pl.values())} allegati. Niente scritto.")
+              f"{sum(len(p['fuori']) for p in pl.values())} file non importati. Niente scritto.")
         return
     with db.connetti() as c:
         db.migra(c)

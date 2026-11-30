@@ -251,9 +251,13 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    - le 22 voci di `pipeline_status.json` con una cartella entrano nella catena **`storico`**, in sola lettura;
      Monday Long, viva, entra nel registro come `monday_long_mc` (madre `monday_long`, uccisa alla misura);
    - lo stato e i verdetti sono quelli di lab.py, nella voce `importata`, con i commit: non sono verdetti del Lab;
-   - i report `.xlsx` diventano report del Lab segnati `importato` (equity, k della famiglia, book); il resto
-     della cartella (log, csv, README, verbali di lab.py, run non validi) va negli **allegati**;
-   - l'agente non vede né il documento `storico` né gli allegati.
+   - dello storico entrano **i numeri, non i log**: SPEC, codice e i report `.xlsx` (report del Lab segnati
+     `importato`: equity, k della famiglia, book); log, csv, README, verbali di lab.py e run non validi restano
+     in multicharts (decisione di Mario del 30/11/2026, dopo un primo import con gli allegati, tornato indietro
+     dal backup);
+   - **i numeri come nel Lab Terminal** (`lab/numeri.py`): per ogni report N, trade al giorno, PF, win rate,
+     R:R, t, netto, max DD, giorno peggiore, anno per anno; l'elenco mostra quelli del report rappresentativo
+     (IS e OOS: per lo storico quello che lab.py aveva giudicato). Solo per mario e giudice.
 
    Dopo l'import: `pipeline_status.json` si congela e `/lab` lavora solo sul Lab.
 

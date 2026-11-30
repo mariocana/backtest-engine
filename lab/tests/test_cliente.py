@@ -190,11 +190,11 @@ def test_il_giudice_dal_client(lab_url):
     assert "s1   script passa · passa" in lab("giudizi", "obo_g", ruolo="giudice")[1]
     rc, out, _ = lab("mostra", "obo_g", ruolo="agente")
     assert "verdetti {'s1': 'passa'}" in out and "report:" not in out
-    assert "report: #" in lab("mostra", "obo_g")[1]
+    assert "← rappresentativo" in lab("mostra", "obo_g")[1]
     assert '"idee_al_mese_max"' in lab("impostazione", "perimetro", ruolo="agente")[1]
 
 
-def test_lo_storico_dal_client(lab_url, db_url, tmp_path):
+def test_lo_storico_dal_client(lab_url, db_url):
     from lab import db, storico
     if not storico.PIPELINE.exists():
         pytest.skip("serve multicharts")
@@ -204,13 +204,11 @@ def test_lo_storico_dal_client(lab_url, db_url, tmp_path):
     assert rc == 0 and "drift_pullback" in out and "LIVE" in out and "[storico lab.py]" in out
     assert "drift_pullback" not in lab("stato", "--catena", "registro")[1]
     out = lab("mostra", "drift_pullback")[1]
-    assert "STORICO di lab.py ('DriftPullback'" in out and "8=run" in out and "allegati:" in out
-    assert "allegati:" not in lab("mostra", "drift_pullback", ruolo="agente")[1]
-    rc, out, _ = lab("allegati", "drift_pullback", ruolo="giudice")
-    assert rc == 0 and "README_DPB.md" in out
-    aid = next(r for r in out.splitlines() if "README_DPB.md" in r).split()[0].lstrip("#")
-    dove = tmp_path / "readme.md"
-    assert lab("allegato", aid, "--a", str(dove))[0] == 0 and dove.read_text().strip()
-    assert lab("allegati", "drift_pullback", ruolo="agente")[0] == 1
+    assert "STORICO di lab.py ('DriftPullback'" in out and "8=run" in out
+    assert "← rappresentativo" in out and "N 1439 · 3.09/g · PF 1.11 · WIN 64.5%" in out and "anni 2025:" in out
+    assert "N 1439" not in lab("mostra", "drift_pullback", ruolo="agente")[1]
+    out = lab("stato", ruolo="giudice")[1]
+    riga = next(r for r in out.splitlines() if r.startswith("drift_pullback"))
+    assert " 3499  2.68  1.12   64%  3.01" in riga and " 1439  1.11   64%  1.86" in riga
     rc, _, err = lab("documento", "drift_pullback", "nota", "-", stdin="x")
     assert rc == 1 and "storico di lab.py" in err

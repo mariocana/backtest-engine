@@ -14,8 +14,7 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
     POST /api/impostazioni/{tipo}             solo Mario: {corpo, nota, base_versione} -> la versione successiva
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
-    GET  /api/strategie                                       elenco con stato e passo (?catena=)
-    GET  /api/allegati/{id}                                   un allegato dello storico (mario, giudice)
+    GET  /api/strategie                                       elenco con stato, passo e i numeri (?catena=)
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -69,7 +68,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni, run, strategie, verdetti
+from lab import auth, catena, db, impostazioni, numeri, run, strategie, verdetti
 from lab.schemi import TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -314,7 +313,15 @@ class NuovoCodice(BaseModel):
 
 @app.get("/api/strategie")
 def strategie_elenco(r: Ruolo, c: Conn, catena_: Annotated[str | None, Query(alias="catena")] = None):
-    return {"strategie": strategie.elenco(c, catena_)}
+    el = strategie.elenco(c, catena_)
+    for s in el:                     # i numeri dei report rappresentativi, come l'elenco del Lab Terminal
+        s["numeri"] = _numeri(c, s["slug"]) if auth.vede_numeri(r) else None
+    return {"strategie": el}
+
+
+def _numeri(c, slug: str, ev: list[dict] | None = None) -> dict:
+    rapp = strategie.rappresentativi(c, slug, strategie.eventi(c, slug) if ev is None else ev)
+    return {fase: numeri.di_report(c, rid) | {"report_id": rid} for fase, rid in rapp.items()}
 
 
 @app.post("/api/strategie", status_code=201)
@@ -329,9 +336,15 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
     ev = strategie.eventi(c, slug)
     ind = strategie.indice(c, slug)
     if not auth.vede_numeri(r):
-        ind["report"] = ind["allegati"] = None            # lo storico e gli allegati sono pieni di numeri
+        ind["report"] = None
         ind["documenti"] = {t: v for t, v in ind["documenti"].items() if t in strategie.DOC_AGENTE_LEGGE}
-    return s | strategie.stato(c, slug, ev) | ind | {"cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
+        num = None
+    else:
+        for x in ind["report"]:
+            x["numeri"] = numeri.di_report(c, x["id"])
+        num = _numeri(c, slug, ev)
+    return s | strategie.stato(c, slug, ev) | ind | {"numeri": num} | {
+        "cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
 
 
 @app.post("/api/strategie/{slug}/uccidi")
@@ -404,13 +417,6 @@ def report_leggi(r: Numeri, c: Conn, report_id: int):
 def report_file(r: Numeri, c: Conn, report_id: int):
     nome, dati = _esegui(strategie.xlsx, c, report_id)
     return Response(dati, media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-                    headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
-
-
-@app.get("/api/allegati/{allegato_id}")
-def allegato_file(r: Numeri, c: Conn, allegato_id: int):
-    nome, dati = _esegui(strategie.allegato, c, allegato_id)
-    return Response(dati, media_type="application/octet-stream",
                     headers={"Content-Disposition": f'attachment; filename="{nome.replace(chr(34), "")}"'})
 
 

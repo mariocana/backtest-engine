@@ -23,21 +23,21 @@ def test_il_piano_copre_tutta_la_pipeline():
     pl = storico.piano()
     assert len(pl) == 22 and set(storico.FUORI) == {"Evento macro"}
     # ogni file di reports/ e verdicts/ va in un posto solo
-    visti = [f for p in pl.values() for f in [x for x, _ in p["report"]] + [x for x, _ in p["allegati"]]]
+    visti = [f for p in pl.values() for f in [x for x, _ in p["report"]] + [x for x, _ in p["fuori"]]]
     assert len(visti) == len(set(visti))
     vb, vb8 = pl["vaultbreak"], pl["vaultbreak_v8"]
     assert {f.name for f, _ in vb8["report"]} == {"VB8_S1_100gg.xlsx", "VB8_S1_100gg_x10.xlsx",
                                                    "VB8_S2_IS_2020-2024.xlsx", "VB8_S5_OOS_2025-2026.xlsx"}
     assert not any(f.name.startswith("VB8_") for f, _ in vb["report"])
     assert ("VWAP_S4_stopmode2_100gg.xlsx", "s1") in {(f.name, x) for f, x in pl["vwap_pullback"]["report"]}
-    motivi = {f.name: m for f, m in pl["nq_first5"]["allegati"]}
+    motivi = {f.name: m for f, m in pl["nq_first5"]["fuori"]}
     assert motivi["F5_S1_C_stop200_x1_BUG.xlsx"].startswith("run con il bug")
     assert pl["drift_pullback"]["verdetti"] == {"s1": "passa", "is": "passa", "oos": "passa"}
-    # gli IS fuori pre-registrazione restano report (il k li conta); le copie identiche vanno negli allegati
+    # gli IS fuori pre-registrazione restano report (il k li conta); le copie identiche restano fuori
     assert {f.name for f, x in pl["orb_breakout_es"]["report"] if x == "is"} == {
         "ORB_ES_S2_IS_long.xlsx", "ORB_ES_S2_IS_longshort_fuori-preregistrazione.xlsx",
         "ORB_ES_S2_IS_short_fuori-preregistrazione.xlsx"}
-    copie = {f.name: m for f, m in pl["overnight_bias_orb"]["allegati"] if m.startswith("copia identica")}
+    copie = {f.name: m for f, m in pl["overnight_bias_orb"]["fuori"] if m.startswith("copia identica")}
     assert copie == {"OBO_S1_x1.xlsx": "copia identica di OBO_S1_100gg.xlsx"}
 
 
@@ -59,16 +59,21 @@ def test_import_stato_archivio_e_book(conn):
     assert (ml["catena"], ml["stato"], ml["madre"], ml["storico"]) == ("registro", "TESTING", "monday_long", None)
     assert st.documento(conn, "monday_long_mc", "spec")["bloccata_il"]
     assert st.codice(conn, "monday_long_mc", "python")["nome_file"] == "monday_long.py"
-    assert "Monday Long (storico di lab.py)" in st.documento(conn, "monday_long_mc", "storico")["testo"]
 
-    # i documenti, il codice, i report con i trade, gli allegati
+    # la SPEC, il codice, i report con i trade; niente log, README e verbali
     ind = st.indice(conn, "drift_pullback")
     assert [c["nome_file"] for c in ind["codice"]["easylanguage"]] == ["DriftPullback.txt", "DriftPullback_v21.txt"]
     assert ind["codice"]["python"][0]["nome_file"] == "dpb.py"
     oos_dpb = next(r for r in ind["report"] if r["fase"] == "oos")
     assert oos_dpb["importato"] and st.report(conn, oos_dpb["id"], con_trade=False)["n_trade"] == 1439
-    assert {a["nome_file"] for a in ind["allegati"]} >= {"DPB_S1_drift_log.txt", "README_DPB.md"}
-    assert "**VIVA e passata al gate economico.**" in st.documento(conn, "drift_pullback", "storico")["testo"]
+    assert set(ind) == {"documenti", "codice", "report"} and set(ind["documenti"]) == {"spec"}
+    # i numeri del report rappresentativo: quelli che lab.py aveva scritto
+    rapp = st.rappresentativi(conn, "drift_pullback", st.eventi(conn, "drift_pullback"))
+    assert rapp["oos"] == oos_dpb["id"]
+    from lab import numeri
+    m_is, m_oos = numeri.di_report(conn, rapp["is"]), numeri.di_report(conn, rapp["oos"])
+    assert (m_is["n"], round(m_is["win"], 3), m_is["t"]) == (3499, 0.635, 3.01)
+    assert (m_oos["n"], round(m_oos["win"], 3), m_oos["t"], m_oos["max_dd"]) == (1439, 0.645, 1.86, 38125.0)
     vb = st.indice(conn, "vaultbreak")["report"]
     assert sum(r["fase"] == "oos" for r in vb) == 2              # base e MaxTrades1: lo storico li tiene tutti e due
 
@@ -115,7 +120,7 @@ def test_import_stato_archivio_e_book(conn):
     assert len(es) == 3 and vd.k_famiglia(conn, "orb_breakout_es", es[0]) >= 3
 
 
-def test_agente_non_vede_lo_storico(db_url, monkeypatch, conn):
+def test_i_numeri_li_vedono_mario_e_il_giudice(db_url, monkeypatch, conn):
     from fastapi.testclient import TestClient
 
     from lab.tests.test_api import AGENTE, GIUDICE, MARIO, h
@@ -128,16 +133,13 @@ def test_agente_non_vede_lo_storico(db_url, monkeypatch, conn):
     from lab.api import app
     with TestClient(app) as c:
         m = c.get("/api/strategie/drift_pullback", headers=h(MARIO)).json()
-        assert m["stato"] == "LIVE" and m["storico"]["stadi"]["8"] == "run" and "storico" in m["documenti"]
-        aid = m["allegati"][0]["id"]
-        assert c.get(f"/api/allegati/{aid}", headers=h(GIUDICE)).status_code == 200
+        assert m["stato"] == "LIVE" and m["storico"]["stadi"]["8"] == "run" and "allegati" not in m
+        assert m["numeri"]["oos"]["n"] == 1439 and all("numeri" in x for x in m["report"])
+        el = c.get("/api/strategie", headers=h(GIUDICE)).json()["strategie"]
+        assert next(x for x in el if x["slug"] == "drift_pullback")["numeri"]["is"]["t"] == 3.01
         a = c.get("/api/strategie/drift_pullback", headers=h(AGENTE)).json()
-        assert a["allegati"] is None and a["report"] is None and "storico" not in a["documenti"]
-        assert c.get(f"/api/allegati/{aid}", headers=h(AGENTE)).status_code == 403
-        assert c.get("/api/strategie/drift_pullback/documenti/storico", headers=h(AGENTE)).status_code == 403
+        assert a["report"] is None and a["numeri"] is None
+        assert all(x["numeri"] is None for x in c.get("/api/strategie", headers=h(AGENTE)).json()["strategie"])
         voce = next(e for e in a["cronologia"] if e["kind"] == "importata")
         assert set(voce) <= {"seq", "ts", "kind", "idea", "catena"}
-        # cerca: Mario trova nello storico, l'agente no (i numeri stanno lì)
-        assert any("storico" in x["trovato_in"] for x in c.get("/api/cerca?q=controintuitiva", headers=h(MARIO)).json()["risultati"])
-        assert not c.get("/api/cerca?q=controintuitiva", headers=h(AGENTE)).json()["risultati"]
         assert c.get("/api/verifica", headers=h(MARIO)).json()["ok"]

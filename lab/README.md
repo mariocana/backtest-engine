@@ -307,48 +307,45 @@ che non è in nessun repo:
 I token sono gli stessi del Lab (`mario-desk/locale/.env` in locale, le Variables su Railway). Se il Lab è su
 Railway, `LAB_URL` è il suo dominio pubblico.
 
-## Fase 8 (29/11/2026): lo storico di lab.py
+## Fase 8 (30/11/2026): lo storico di lab.py, e i numeri
 
 ```bash
-DATABASE_URL=... uv run python -m lab.storico --prova     # il piano: cosa va dove, file per file
+DATABASE_URL=... uv run python -m lab.storico --prova     # il piano: cosa entra, file per file, e da dove vengono i numeri
 DATABASE_URL=... uv run python -m lab.storico             # l'import (rilanciabile: salta le strategie già dentro)
 ```
 
 **Il manifesto.** `MANIFESTO` in `lab/storico.py` dice a mano, per ogni voce di `pipeline_status.json`:
 - slug e madre (le famiglie, che il k della via B conta);
 - cartella, SPEC, EasyLanguage, Python del motore, checklist;
-- lo stato.
+- lo stato: DriftPullback e Overnight Bias ORB LIVE (il book), VaultBreak v8 VALIDATED (fuori dal book), le
+  altre DEBUNKED. È una decisione di Mario e non si ricava dagli stadi;
+- `rapp`: il report IS e OOS che lab.py aveva giudicato, quello di cui l'elenco mostra i numeri.
 
-Lo stato è una decisione di Mario e non si ricava dagli stadi:
-- DriftPullback (8 = run) e Overnight Bias ORB sono LIVE: sono il book;
-- VaultBreak v8 ha passato lo stadio 8 ma è fuori dal book, quindi è VALIDATED;
-- tutte le altre sono DEBUNKED.
+**Entrano i numeri, non i log.**
+- La catena `storico`, in sola lettura: niente documenti, codice, report, run o giudizi nuovi, solo note e
+  uccisione; un nuovo tentativo è un'idea nuova con `madre=`. La voce `importata` porta stato, stadi e verdetti
+  di lab.py, i rappresentativi, il commit di `pipeline_status.json` e il primo commit della SPEC. Le ore delle
+  voci sono quelle dell'import: non si retrodata.
+- I report `.xlsx` diventano report del Lab con i trade, segnati `importato`. La fase viene dal nome del file e
+  si ricontrolla sulle date dei trade (un "IS" con i trade nel 2026 è uno S1). Quelli che il nome dice non
+  validi (`BUG`, `non-valido`, `RANGE-CORTO`, `OOS_visto`, `NOcosti`) e le copie identiche restano fuori; gli
+  IS fuori pre-registrazione entrano, perché il k li deve contare. L'OOS una volta sola vale solo per i report
+  del Lab: lo storico ne ha due per strategia (base e variante).
+- Log, csv, `.MCReport`, README, studi e verbali di lab.py restano in multicharts. `pipeline_status.json` è
+  congelato: `lab.py` rifiuta i comandi che scrivono.
+- Monday Long, viva, entra nel registro come `monday_long_mc`, figlia di `monday_long` (uccisa alla misura,
+  quindi il suo IS è già stato visto sul motore): SPEC bloccata all'import (via B, k = 4), codice, checklist.
 
-**Cosa diventa cosa:**
-- **La catena `storico`:**
-  - le strategie sono un archivio: niente documenti, codice, report, run o giudizi nuovi, solo note e uccisione;
-  - un nuovo tentativo è un'idea nuova con `madre=`;
-  - la voce `importata` porta lo stato, gli stadi e i verdetti di lab.py, il commit di `pipeline_status.json`
-    e il primo commit della SPEC (la pre-registrazione di lab.py);
-  - le ore delle voci sono quelle dell'import: non si retrodata.
-- **I report:**
-  - ogni `.xlsx` di `reports/` è un report del Lab con i trade, segnato `importato`;
-  - la fase viene dal nome del file e si ricontrolla sulle date dei trade: un "IS" con i trade nel 2026 è uno S1;
-  - quelli che il nome dice non validi vanno negli allegati: `BUG`, `non-valido`, `RANGE-CORTO`,
-    `fuori-preregistrazione`, `OOS_visto`, `NOcosti`;
-  - l'OOS una volta sola vale solo per i report del Lab, perché lo storico ne ha due per strategia (base e
-    variante).
-- **Gli allegati:** tutto il resto della cartella (log, csv, `.MCReport`, README, studi, verbali di lab.py).
-  `GET /api/allegati/{id}`, nel client `allegati` e `allegato`.
-- **Chi vede cosa:** l'agente non vede il documento `storico` (note, metriche e log di lab.py) né gli allegati.
-- **Le sorelle:** il k della famiglia conta gli IS importati; un OOS visto dallo storico su una sorella fa
-  scattare l'avviso del verdetto asimmetrico.
-- **Monday Long**, viva, entra nel registro come `monday_long_mc`, figlia di `monday_long`: SPEC bloccata
-  all'import, codice, checklist.
-
-**Non importati:**
-- Evento macro: un appunto senza cartella;
-- le cartelle senza voce in `pipeline_status.json`: NoiseAreaNQ, Quant_VWAP, gli studi Unger…
+**I numeri** (`lab/numeri.py`), come il "representative run" del Lab Terminal del video: per ogni report N,
+trade al giorno, PF, win rate, R:R, t della media, netto, media, max drawdown sulle chiusure, giorno peggiore,
+periodo e netto anno per anno; 1 contratto, i costi sono quelli del report. Si calcolano dai trade una volta
+(un report non cambia) e li vedono solo mario e giudice.
+- `GET /api/strategie`: per ogni strategia `numeri` dei report rappresentativi (`s1`, `is`, `oos`): per lo
+  storico quelli del manifesto, per il Lab quello dell'ultimo giudizio della fase o l'ultimo caricato (mai un
+  ×10).
+- `GET /api/strategie/{slug}`: `numeri`, e i numeri di ogni report.
+- Client: `stato` mostra N, trade al giorno, PF, WIN e t dell'IS e dell'OOS; `mostra` i numeri di ogni report.
+- Controllati contro lab.py: DPB IS 3.499 trade, WR 63,5%, t 3,01; OOS 1.439, WR 64,5%, t 1,86, DD $38.125.
 
 **Il k di Trend Following.** Il Lab dà 6, perché gli 8 report IS hanno 6 combinazioni di input diverse
 (`Symbol Name` non è un input). lab.py usava k = 4, la migliore di 4 strumenti.

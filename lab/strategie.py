@@ -15,7 +15,7 @@ Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
   dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo il doppio di s1_giorni.
   Altrimenti un OOS caricato come "is" scavalcherebbe la regola che segue;
 - l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB);
-- le strategie della catena `storico` (lab.py, importate da lab/storico.py) sono un archivio: niente
+- le strategie della catena `storico` (lab.py, importate da lab/storico.py: SPEC, codice e report) sono un archivio: niente
   documenti, codice, report, run o giudizi nuovi, solo note e uccisione. Il loro stato è quello che lab.py
   aveva deciso (voce `importata`), non un verdetto del Lab.
 """
@@ -39,7 +39,6 @@ S1_MASSIMO_X = 2                    # lo S1 copre s1_giorni, ma il grafico parte
                                     # fermare un IS travestito da S1
 _LOCK = 7_361_300
 DOC_TIPI = ("ipotesi", "critica", "spec", "dossier", "nota")             # quelli che si scrivono
-DOC_LEGGIBILI = DOC_TIPI + ("storico",)                                  # storico: solo da lab/storico.py
 DOC_AGENTE_LEGGE = ("ipotesi", "critica", "spec")       # chi scrive non vede i numeri
 DOC_DOPO_UCCISIONE = ("nota", "dossier")
 LINGUAGGI = ("easylanguage", "python")
@@ -125,6 +124,27 @@ def spec_bloccate(ev: list[dict]) -> dict[int, dict]:
 def importata(ev: list[dict]) -> dict | None:
     """La voce `importata` di una strategia dello storico (lab.py), se c'è."""
     return next((e for e in ev if e["kind"] == "importata"), None)
+
+
+def rappresentativi(conn: psycopg.Connection, slug: str, ev: list[dict]) -> dict[str, int]:
+    """Il report che rappresenta ogni fase (i numeri dell'elenco, come il "representative run" del Lab Terminal):
+    per lo storico quello che lab.py aveva giudicato (MANIFESTO); per il Lab quello dell'ultimo giudizio della
+    fase, o l'ultimo report caricato. Mai un ×10 (i numeri sarebbero dieci volte)."""
+    imp = importata(ev)
+    out = {}
+    for fase in ("s1", "is", "oos"):
+        r = None
+        if imp:
+            nome = (imp.get("rappresentativi") or {}).get(fase)
+            r = conn.execute("SELECT id FROM report WHERE slug = %s AND nome_file = %s", (slug, nome)).fetchone() if nome else None
+        else:
+            r = conn.execute("SELECT report_id FROM giudizio WHERE slug = %s AND fase = %s ORDER BY id DESC LIMIT 1",
+                             (slug, fase)).fetchone() or conn.execute(
+                "SELECT id FROM report WHERE slug = %s AND fase = %s AND nome_file !~* 'x10' ORDER BY id DESC LIMIT 1",
+                (slug, fase)).fetchone()
+        if r:
+            out[fase] = r[0]
+    return out
 
 
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
@@ -225,17 +245,7 @@ def indice(conn: psycopg.Connection, slug: str) -> dict:
                                                  "FROM report WHERE slug = %s ORDER BY id", (slug,))]
     for x in rep:
         x["importato"] = x["id"] in importati
-    all_ = [{"id": i, "nome_file": n, "percorso": p, "motivo": m, "byte": b}
-            for i, n, p, m, b in conn.execute("SELECT id, nome_file, percorso, motivo, length(dati) FROM allegato "
-                                              "WHERE slug = %s ORDER BY percorso", (slug,))]
-    return {"documenti": docs, "codice": cod, "report": rep, "allegati": all_}
-
-
-def allegato(conn: psycopg.Connection, allegato_id: int) -> tuple[str, bytes]:
-    r = conn.execute("SELECT nome_file, dati FROM allegato WHERE id = %s", (allegato_id,)).fetchone()
-    if r is None:
-        raise NonTrovata(f"nessun allegato {allegato_id}")
-    return r[0], bytes(r[1])
+    return {"documenti": docs, "codice": cod, "report": rep}
 
 
 def report(conn: psycopg.Connection, report_id: int, con_trade: bool = True) -> dict:
@@ -588,7 +598,7 @@ def cerca(conn: psycopg.Connection, termini: list[str], vede_numeri: bool) -> li
     termini = [t.lower() for t in termini if t.strip()]
     if not termini:
         raise Rifiutata("cerca: almeno una parola")
-    tipi = DOC_LEGGIBILI if vede_numeri else DOC_AGENTE_LEGGE
+    tipi = DOC_TIPI if vede_numeri else DOC_AGENTE_LEGGE
     testi: dict[str, list[tuple[str, str]]] = {}
     for slug, titolo in conn.execute("SELECT slug, titolo FROM strategia"):
         testi.setdefault(slug, []).append(("nome", f"{slug} {titolo}"))
