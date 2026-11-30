@@ -45,7 +45,15 @@ def obo(conn, obo_file):
     return conn, ids
 
 
-def test_obo_dal_s1_al_validated(obo):
+def _costruisci(conn, ids):
+    """s1, is e oos di OBO, ciascuno con il suo verbale."""
+    for fase, rep, kw in (("s1", ids["OBO_S1_100gg.xlsx"], {"report_x10_id": ids["OBO_S1_100gg_x10.xlsx"],
+                                                           "entrata": "0900-1215", "max_giorno": 4, "flat": True}),
+                          ("is", ids["OBO_S2_IS_2020-2024.xlsx"], {}), ("oos", ids["OBO_S5_OOS_2025-2026.xlsx"], {})):
+        vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
+
+
+def test_obo_costruzione_senza_soglie_di_edge(obo):
     conn, ids = obo
     with pytest.raises(st.Rifiutata, match="is richiede prima s1"):
         vd.giudica(conn, "obo", "is", ids["OBO_S2_IS_2020-2024.xlsx"], "giudice")
@@ -58,16 +66,19 @@ def test_obo_dal_s1_al_validated(obo):
     with pytest.raises(st.Rifiutata, match="oos richiede prima is"):
         vd.giudica(conn, "obo", "oos", ids["OBO_S5_OOS_2025-2026.xlsx"], "giudice")
     gi = vd.giudica(conn, "obo", "is", ids["OBO_S2_IS_2020-2024.xlsx"], "giudice")
-    assert (gi["esito_script"], gi["via"], gi["k"], gi["soglia_t"]) == ("passa", "B", 1, 0.5)
-    assert round(gi["metriche"]["t"], 2) == 4.51 and gi["metriche"]["n"] == 455
-    assert vd.verbale(conn, gi["id"], "giudice", nota="passa con margine")["verdetti"][0]["esito"] == "passa"
+    assert (gi["esito_script"], gi["via"], gi["k"], gi["soglia_t"]) == ("valido", None, None, None)
+    assert round(gi["metriche"]["t"], 2) == 4.51 and gi["metriche"]["n"] == 455 and "COSTRUZIONE (IS)" in gi["output"]
+    assert gi["pipeline_versione"] == 1
+    with pytest.raises(st.Rifiutata, match="non si cambia"):
+        vd.verbale(conn, gi["id"], "giudice", esito="passa")
+    assert vd.verbale(conn, gi["id"], "giudice")["verdetti"][0]["esito"] == "valido"
     assert st.stato(conn, "obo")["stato"] == "TESTING"
     go = vd.giudica(conn, "obo", "oos", ids["OBO_S5_OOS_2025-2026.xlsx"], "giudice")
-    assert go["esito_script"] == "passa" and go["via"] == "B" and round(go["metriche"]["t"], 2) == 2.19
-    assert go["opzioni"]["dd_is"] == pytest.approx(gi["metriche"]["dd"]) and go["opzioni"]["via_is"] == "B"
+    assert go["esito_script"] == "valido" and round(go["metriche"]["t"], 2) == 2.19
     vd.verbale(conn, go["id"], "giudice")
     s = st.stato(conn, "obo")
-    assert s["stato"] == "VALIDATED" and s["verdetti"] == {"s1": "passa", "is": "passa", "oos": "passa"}
+    assert s["stato"] == "TESTING" and s["verdetti"] == {"s1": "passa", "is": "valido", "oos": "valido"}
+    assert s["verifiche"] == {"prop": None, "prop_via": None, "live": None}       # costruita, non ancora verificata
     with pytest.raises(st.Doppione, match="già un verdetto oos"):
         vd.giudica(conn, "obo", "oos", ids["OBO_S5_OOS_2025-2026.xlsx"], "giudice")
     st.scrivi_documento(conn, "obo", "spec", "SPEC cambiata", "agente")
@@ -75,6 +86,30 @@ def test_obo_dal_s1_al_validated(obo):
         st.blocca_spec(conn, "obo", 2)
     assert [v["kind"] for v in catena.voci(conn, "registro")].count("verdetto") == 3
     assert catena.verifica(conn, "registro")["ok"]
+
+
+def test_verifica_prop_che_non_passa_non_uccide(obo):
+    """Senza book resta solo la via A: OBO ha WR 53,8% e R:R 1,45 nell'IS, fuori dal profilo prop. Non passa,
+    e la strategia resta dov'è: la uccide solo Mario."""
+    conn, ids = obo
+    oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
+    with pytest.raises(st.Rifiutata, match="prop richiede prima oos"):
+        vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    _costruisci(conn, ids)
+    with pytest.raises(st.Rifiutata, match="non un oos di obo"):
+        vd.giudica_prop(conn, "obo", ids["OBO_S2_IS_2020-2024.xlsx"], 1, [], "giudice")
+    gp = vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    assert (gp["fase"], gp["esito_script"], gp["via"], gp["pipeline_versione"]) == ("prop", "non passa", None, 1)
+    assert gp["metriche"]["via_a"] is False and gp["metriche"]["book"] is None
+    assert "WR >= 55%" in gp["output"] and "nessun book di riferimento" in gp["output"]
+    assert "cimitero" not in gp["output"]
+    vd.verbale(conn, gp["id"], "giudice")
+    s = st.stato(conn, "obo")
+    assert s["stato"] == "TESTING" and s["cimitero"] is None and s["verifiche"]["prop"] == "non passa"
+    with pytest.raises(st.Doppione, match="già un verdetto prop"):
+        vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    st.uccidi(conn, "obo", "user", "non va bene per la prop, il live è lontano", "mario")
+    assert st.stato(conn, "obo")["stato"] == "DEBUNKED"
 
 
 def test_l_esito_e_quello_dello_script(obo):
@@ -95,7 +130,8 @@ def test_l_esito_e_quello_dello_script(obo):
         vd.giudica(conn, "obo", "s1", ids["OBO_S1_100gg.xlsx"], "giudice")
 
 
-def test_non_passa_e_cimitero(conn):
+def test_senza_edge_la_costruzione_va_avanti(conn):
+    """VWAP ADX, t 0,58 nell'IS: con lab.py era cimitero; ora l'IS è valido e decidono le verifiche."""
     vw = MC / "VWAP_Pullback"
     if not (vw / "reports" / "VWAPADX_S2_IS_2020-2024.xlsx").exists():
         pytest.skip("report VWAP ADX non presente")
@@ -112,14 +148,16 @@ def test_non_passa_e_cimitero(conn):
     if vd.finale(conn, "vwap_adx", "s1") is None:
         pytest.skip("lo s1 di VWAP ADX non passa con queste opzioni")
     gi = vd.giudica(conn, "vwap_adx", "is", is_["id"], "giudice")
-    assert gi["esito_script"] == "non passa" and round(gi["metriche"]["t"], 2) == 0.58
+    assert gi["esito_script"] == "valido" and round(gi["metriche"]["t"], 2) == 0.58
     with pytest.raises(st.Rifiutata, match="non si cambia"):
-        vd.verbale(conn, gi["id"], "giudice", esito="passa", nota="mi piace")
+        vd.verbale(conn, gi["id"], "giudice", esito="non passa", nota="non mi piace")
     vd.verbale(conn, gi["id"], "giudice")
     s = st.stato(conn, "vwap_adx")
-    assert s["stato"] == "DEBUNKED" and s["cimitero"] == "is" and s["uccisa"] is None
-    with pytest.raises(st.Rifiutata, match="cimitero"):
-        vd.giudica(conn, "vwap_adx", "is", is_["id"], "giudice")
+    assert s["stato"] == "TESTING" and s["cimitero"] is None and s["verdetti"]["is"] == "valido"
+    st.uccidi(conn, "vwap_adx", "user", "t 0,58: nessun edge, e per la prop non serve", "mario")
+    assert st.stato(conn, "vwap_adx")["stato"] == "DEBUNKED"
+    with pytest.raises(st.Rifiutata, match="uccisa"):
+        vd.giudica(conn, "vwap_adx", "oos", is_["id"], "giudice")
 
 
 def test_k_della_famiglia_conta_le_varianti(conn):
@@ -151,32 +189,32 @@ def test_k_della_famiglia_conta_le_varianti(conn):
     assert vd.k_famiglia(conn, "madre", a) == 3 and vd.k_famiglia(conn, "figlia", c) == 3
 
 
-# ---------------------------------------------------------------- fase 5b
+# ---------------------------------------------------------------- la verifica prop (pipeline generale)
 
 def test_obo_fino_a_live_con_il_book_di_dpb(obo):
+    """La verifica prop passa con il book: gli stessi numeri del gate marginale di lab.py (il golden)."""
     conn, ids = obo
     dpb_oos = MC / "DriftPullback" / "reports" / "DPB_S5_OOS_2025-2026.xlsx"
     if not dpb_oos.exists():
         pytest.skip("manca l'OOS di DriftPullback")
     st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
-    st.scrivi_documento(conn, "dpb", "spec", "via: A", "agente")
+    st.scrivi_documento(conn, "dpb", "spec", "regole", "agente")
     st.blocca_spec(conn, "dpb", 1)
     dpb = st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")["id"]
     oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
-    with pytest.raises(st.Rifiutata, match="book richiede prima oos"):
-        vd.giudica_book(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
-    for fase, rep, kw in (("s1", ids["OBO_S1_100gg.xlsx"], {"report_x10_id": ids["OBO_S1_100gg_x10.xlsx"],
-                                                           "entrata": "0900-1215", "max_giorno": 4, "flat": True}),
-                          ("is", ids["OBO_S2_IS_2020-2024.xlsx"], {}), ("oos", oos, {})):
-        vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
+    _costruisci(conn, ids)
     with pytest.raises(st.Rifiutata, match="l'OOS di un'altra strategia"):
-        vd.giudica_book(conn, "obo", oos, 1, [{"report_id": oos, "micro": 1}], "giudice")
-    gb = vd.giudica_book(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
-    m = gb["metriche"]
-    assert (gb["esito_script"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == ("passa", 2.9, 6.5, -1104.0)
-    assert gb["prop_eval_versione"] == 1 and gb["opzioni"]["prop"] == "lucidflex_50k" and gb["avvisi"] == []
-    vd.verbale(conn, gb["id"], "giudice")
-    assert st.stato(conn, "obo")["stato"] == "LIVE"
+        vd.giudica_prop(conn, "obo", oos, 1, [{"report_id": oos, "micro": 1}], "giudice")
+    gp = vd.giudica_prop(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
+    m = gp["metriche"]["book"]
+    assert (gp["esito_script"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
+        ("passa", "book", 2.9, 6.5, -1104.0)
+    assert gp["metriche"]["via_a"] is False and gp["metriche"]["trade_peggiore_ok"]
+    assert gp["prop_eval_versione"] == 1 and gp["opzioni"]["prop"] == "lucidflex_50k" and gp["avvisi"] == []
+    assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
+    vd.verbale(conn, gp["id"], "giudice")
+    s = st.stato(conn, "obo")
+    assert s["stato"] == "LIVE" and s["verifiche"] == {"prop": "passa", "prop_via": "book", "live": None}
 
 
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
@@ -198,7 +236,7 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
         assert f["stato"] == "fatta", f["errore"]
         return f
 
-    with pytest.raises(st.Rifiutata, match="solo dopo l'IS passato"):
+    with pytest.raises(st.Rifiutata, match="solo dopo l'IS giudicato valido"):
         run.chiedi(conn, "sintetica", "oos", "giudice")
     f = gira("s1")
     g1 = vd.giudica(conn, "sintetica", "s1", f["report_ids"][0], "giudice", report_x10_id=f["report_ids"][1],
@@ -206,7 +244,7 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     assert g1["esito_script"] == "passa", g1["output"][-1200:]
     vd.verbale(conn, g1["id"], "giudice")
     gi = vd.giudica(conn, "sintetica", "is", gira("is")["report_ids"][0], "giudice")
-    assert gi["esito_script"] == "passa", gi["output"][-800:]
+    assert gi["esito_script"] == "valido", gi["output"][-800:]
     vd.verbale(conn, gi["id"], "giudice")
     with pytest.raises(st.Vietato):
         run.chiedi(conn, "sintetica", "oos", "agente")
@@ -217,7 +255,7 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     go = vd.giudica(conn, "sintetica", "oos", fo["report_ids"][0], "giudice")
     assert "replica in MultiCharts" in " ".join(go["avvisi"])
     vd.verbale(conn, go["id"], "giudice")
-    assert st.stato(conn, "sintetica")["stato"] == "VALIDATED"
+    assert st.stato(conn, "sintetica")["stato"] == "TESTING"           # costruita: le verifiche dicono il resto
 
     # la replica: lo stesso report "da MultiCharts" (senza la riga Fonte del motore) è ok;
     # uno con i prezzi d'uscita spostati non lo è, e ferma la strategia

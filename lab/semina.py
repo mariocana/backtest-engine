@@ -10,6 +10,12 @@
 | pipeline_prop | le soglie nel codice dei giudici (SOGLIE_PROP qui sotto, verificate dai test)  |
 |               | e gli stage di multicharts/docs/pipeline_status.json                       |
 | pipeline_live | la bozza multicharts/docs/pipeline_live.md (BOZZA_LIVE qui sotto)          |
+| pipeline      | la costruzione (30/11/2026): le finestre dell'ultima pipeline_prop, i passi   |
+| verifica_prop | via A, gate OOS, trade peggiore e gate marginale dell'ultima pipeline_prop    |
+| verifica_live | l'ultima pipeline_live (la bozza)                                          |
+
+pipeline_prop e pipeline_live sono superate dalla pipeline generale: restano per la storia (versione 1),
+e i tre tipi nuovi si ricavano dalla loro ultima versione nel DB.
 
 Semina solo i tipi senza versioni: si può rilanciare. Il file originale, commenti compresi, resta
 nella versione 1 (`origine_testo`), con il commit da cui viene (`origine`).
@@ -162,6 +168,37 @@ def semi(lab: Path) -> list[tuple[str, dict, str, str, str | None]]:
     ]
 
 
+PASSI_COSTRUZIONE = [
+    {"id": 0, "nome": "Spec", "breve": "Spec",
+     "gate": "Ipotesi, regole, finestre e costi in SPEC.md, caricata e bloccata prima di qualsiasi report"},
+    {"id": 1, "nome": "Meccanica", "breve": "S1",
+     "gate": "1 contratto, 100 giorni: trade dove dice la SPEC, massimo al giorno, flat la sera, x10 identico"},
+    {"id": 2, "nome": "In-sample", "breve": "IS",
+     "gate": "report valido (simbolo, timeframe, date, costi). Nessuna soglia di edge: la decidono le verifiche"},
+    {"id": 3, "nome": "Out-of-sample", "breve": "OOS",
+     "gate": "una volta sola, report valido. Nessuna soglia di edge: la decidono le verifiche"},
+    {"id": 4, "nome": "Verifica prop", "breve": "Prop",
+     "gate": "passa da sola con la via A su IS e OOS, oppure se alza il pass rate del book (verifica_prop)"},
+    {"id": 5, "nome": "Verifica live", "breve": "Live", "gate": "verifica_live: bozza, non ancora attiva"},
+]
+
+
+def derivati(pp: dict, pl: dict) -> list[tuple[str, dict, str]]:
+    """I tipi della pipeline generale, dall'ultima pipeline_prop e pipeline_live."""
+    return [
+        ("pipeline", {"finestre": pp["finestre"], "stage": PASSI_COSTRUZIONE},
+         "Pipeline generale (30/11/2026): la costruzione, senza destinazione e senza soglie di edge. "
+         "Finestre dall'ultima pipeline_prop."),
+        ("verifica_prop", {"via_a": pp["gate_is"], "gate_oos": pp["gate_oos"],
+                           "trade_peggiore_per_micro_max": pp["via_b"]["trade_peggiore_per_micro_max"],
+                           "gate_marginale": pp["gate_marginale"]},
+         "Pipeline generale (30/11/2026): passa da sola con la via A (gate IS e OOS di pipeline_prop), oppure se "
+         "alza il pass rate del book (gate marginale) con il trade peggiore entro il limite della via B. La soglia "
+         "t della via B (k) non c'è più: decide il book."),
+        ("verifica_live", pl, "Pipeline generale (30/11/2026): la bozza di pipeline_live. Non ancora attiva."),
+    ]
+
+
 def semina(conn, lab: Path = TRADING_LAB) -> list[str]:
     fatte = []
     for tipo, corpo, nota, origine, testo in semi(lab):
@@ -169,6 +206,13 @@ def semina(conn, lab: Path = TRADING_LAB) -> list[str]:
             continue
         impostazioni.salva(conn, tipo, corpo, nota, autore="semina", base_versione=0,
                            origine=origine, origine_testo=testo)
+        fatte.append(tipo)
+    pp, pl = impostazioni.ultima(conn, "pipeline_prop"), impostazioni.ultima(conn, "pipeline_live")
+    for tipo, corpo, nota in derivati(pp["corpo"], pl["corpo"]):
+        if impostazioni.ultima(conn, tipo) is not None:
+            continue
+        impostazioni.salva(conn, tipo, corpo, nota, autore="semina", base_versione=0,
+                           origine=f"pipeline_prop v{pp['versione']}, pipeline_live v{pl['versione']}")
         fatte.append(tipo)
     return fatte
 

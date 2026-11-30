@@ -141,7 +141,7 @@ def test_s1_e_is_solo_su_spec(lab):
     assert f["stato"] == "fatta" and f["dal"] == "2020-01-01" and f["al"] == "2024-12-31"
     assert st.report(lab, f["report_ids"][0], con_trade=False)["fase"] == "is"
     assert st.stato(lab, "prova_run")["passo"] == "is"
-    with pytest.raises(st.Rifiutata, match="l'OOS si gira solo dopo l'IS passato"):     # il passo di pipeline
+    with pytest.raises(st.Rifiutata, match="l'OOS si gira solo dopo l'IS giudicato valido"):     # il passo di pipeline
         run.chiedi(lab, "prova_run", "oos", "mario")
     assert r["id"] < f["id"]
 

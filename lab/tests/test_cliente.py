@@ -115,7 +115,8 @@ def test_dalla_spec_al_codice_easylanguage(lab_url, tmp_path):
     spec.write_text("# SPEC\n## Pre-registrazione\n- via: B\n- k-varianti: 2\n")
     lab("documento", "obo_cli", "spec", str(spec), ruolo="agente")
     rc, out, _ = lab("blocca", "obo_cli", ruolo="agente")
-    assert rc == 0 and "via B, k dichiarato 2" in out and "soglia t via B 0.56" in out and "ATTENZIONE" not in out
+    assert rc == 0 and "famiglia obo_cli: varianti IS già girate 0, con questa 1" in out
+    assert "ATTENZIONE: la riga 'via:' non conta più" in out                 # la costruzione non ha soglie di edge
     el = tmp_path / "ObCli.txt"
     assert "obo_cli" in lab("stato")[1] and "obo_cli" not in lab("stato", "--idee")[1]      # con la SPEC: strategia
     el.write_text("Inputs: x(1);\n")

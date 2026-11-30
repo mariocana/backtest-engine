@@ -332,8 +332,8 @@ def _report(conn, slug: str, cat: str, path: Path, fase: str, pipe_v: int) -> in
     r = report_mc.leggi(dati)
     (rid,) = conn.execute(
         "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, nome_file, xlsx, sha256, "
-        "export_time, settings, n_trade, netto, autore, importato) "
-        "VALUES (%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s,true) RETURNING id",
+        "export_time, settings, n_trade, netto, autore, importato, pipeline_tipo) "
+        "VALUES (%s,%s,%s,1,%s,%s,%s,%s,%s,%s,%s,%s,%s,true,'pipeline') RETURNING id",
         (slug, fase, r.fonte, pipe_v, path.name, dati, h, r.export_time, json.dumps(r.settings), len(r.trade),
          r.netto, AUTORE)).fetchone()
     with conn.cursor() as cur:
@@ -352,7 +352,7 @@ def _report(conn, slug: str, cat: str, path: Path, fase: str, pipe_v: int) -> in
 
 def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
     commit = _commit(PIPELINE)
-    pp = impostazioni.ultima(conn, "pipeline_prop")
+    pp = impostazioni.ultima(conn, "pipeline")
     if pp is None or impostazioni.ultima(conn, "perimetro") is None:
         raise SystemExit("nessuna impostazione: lancia prima lab.semina")
     from lab.cliente import motore_da_registro

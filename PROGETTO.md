@@ -261,6 +261,13 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
 
    Dopo l'import: `pipeline_status.json` si congela e `/lab` lavora solo sul Lab.
 
+9. **Pipeline generale** (30/11/2026, decisione di Mario): costruzione unica senza destinazione e senza soglie
+   di edge (SPEC → s1 meccanica → IS valido → OOS valido una volta), poi le verifiche: prop (via A da sola, o con
+   il book: anche senza edge, se alza il pass rate del book) e live (dopo). Nessun verdetto manda al cimitero:
+   le strategie le uccide Mario. Impostazioni nuove `pipeline`, `verifica_prop`, `verifica_live`; `pipeline_prop`
+   e `pipeline_live` restano per la storia. Il k non è più una soglia: il blocco della SPEC lo stampa come
+   informazione. `/ricerca` non è toccata.
+
 ## Decisioni sul k
 
 - **Deciso (a), 29/11/2026**: si importano solo le due catene del registro (`trials.jsonl` e

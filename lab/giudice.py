@@ -9,6 +9,10 @@
 
 Le regole sul DB (ordine delle fasi, OOS una volta, k della famiglia, SPEC cambiata dopo un verdetto)
 stanno in lab/verdetti.py.
+
+Pipeline generale (30/11/2026): `giudica_costruzione` per la costruzione (s1 la meccanica come prima; IS e OOS
+solo la validità, senza soglie di edge) e `giudica_prop` per la verifica prop (via A su IS e OOS, oppure il
+gate marginale del book). `giudica_report` resta: è la catena di lab.py, quella che i test confrontano.
 """
 from __future__ import annotations
 
@@ -197,7 +201,7 @@ def _n(x: float) -> str:
     return ('%g' % x).replace('.', ',')
 
 
-def gate(m: dict, g, fase: str, dd_is: float | None = None) -> tuple[str, bool]:
+def gate(m: dict, g, fase: str, dd_is: float | None = None, cimitero: bool = True) -> tuple[str, bool]:
     """Il gate IS (fase 2) o OOS (fase 3) di check_report.FASI, con le soglie della versione di pipeline_prop."""
     criteri = [('t >= %s' % _n(g.t_min), m['t'] >= g.t_min, 't = %.2f' % m['t']),
                ('WR >= %s%%' % _n(g.wr_min), m['wr'] >= g.wr_min, 'WR = %.1f%%' % m['wr']),
@@ -209,7 +213,7 @@ def gate(m: dict, g, fase: str, dd_is: float | None = None) -> tuple[str, bool]:
     righe = ['', titolo]
     tutti = all(ok for _, ok, _ in criteri)
     righe += ['  %s %-16s %s' % ('OK  ' if ok else 'NO  ', nome, mostra) for nome, ok, mostra in criteri]
-    righe += ['', '  VERDETTO: %s' % ('PASSA' if tutti else 'NON PASSA -> cimitero')]
+    righe += ['', '  VERDETTO: %s' % ('PASSA' if tutti else 'NON PASSA -> cimitero' if cimitero else 'NON PASSA')]
     if fase == 'oos' and dd_is is None:
         righe.append("  (DD non confrontato: manca il DD dell'IS)")
     return '\n'.join(righe) + '\n', tutti
@@ -289,7 +293,81 @@ def giudica_report(fase: str, report: bytes, spec_testo: str, pipeline, *, k_fam
     return dati
 
 
-ESITI = ('passa', 'non passa', 'invalido', 'sospeso', 'bug')
+ESITI = ('passa', 'non passa', 'invalido', 'sospeso', 'bug', 'valido')
+
+
+def giudica_costruzione(fase: str, report: bytes, *, x10: bytes | None = None, entrata: str | None = None,
+                        max_giorno: int | None = None, flat: bool = False, nome: str = "report.xlsx",
+                        nome_x10: str = "report_x10.xlsx") -> dict:
+    """La costruzione: s1 con i controlli meccanici (passa o bug, come prima); IS e OOS solo validi o no
+    (i preliminari: simbolo, timeframe, date, costi). Nessuna soglia di edge: la decidono le verifiche."""
+    if fase not in ('s1', 'is', 'oos'):
+        raise ErroreGiudizio(f"fase {fase!r}: la costruzione è s1, is, oos (le verifiche sono prop e live)")
+    with tempfile.TemporaryDirectory(prefix="giudizio_") as tmp:
+        path = os.path.join(tmp, os.path.basename(nome) or "report.xlsx")
+        Path(path).write_bytes(report)
+        testo, metr, prelim = misura_report(path)
+        if fase == 's1':
+            px10 = None
+            if x10 is not None:
+                px10 = os.path.join(tmp, "x10_" + (os.path.basename(nome_x10) or "report_x10.xlsx"))
+                Path(px10).write_bytes(x10)
+            t1, esito, m1 = controlli_s1(path, px10, entrata, max_giorno, flat, nome_x10)
+            testo += t1
+            metr.update(m1)
+        else:
+            esito = 'valido'
+            testo += ('\nCOSTRUZIONE (%s): il report vale se i preliminari tornano. Nessuna soglia di edge: '
+                      'se ha un edge, e per chi, lo dicono le verifiche (prop, live).\n' % fase.upper())
+    avvisi = []
+    if any(p[0] == 'NO' for p in prelim):
+        avvisi.append('un controllo preliminare e\' NO: il report e\' invalido, va rigirato con le '
+                      'impostazioni giuste (esito obbligato: invalido)')
+    return {'fase': fase, 'via': None, 'esito_script': esito, 'metriche': metr, 'prelim': prelim, 'avvisi': avvisi,
+            'output': testo}
+
+
+def giudica_prop(is_rep: tuple[str, bytes], oos_rep: tuple[str, bytes, float],
+                 book: list[tuple[str, bytes, float, float | None, float | None]], vp, prop_eval: dict,
+                 dal: str | None = None, al: str | None = None) -> dict:
+    """La verifica prop: passa da sola con la via A (il profilo prop del corso: gate IS e gate OOS), oppure se
+    alza il pass rate del book fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite
+    per micro. `vp` è una VerificaProp; book vuoto = solo la via A."""
+    with tempfile.TemporaryDirectory(prefix="prop_") as tmp:
+        pi, po = os.path.join(tmp, os.path.basename(is_rep[0])), os.path.join(tmp, "oos_" + os.path.basename(oos_rep[0]))
+        Path(pi).write_bytes(is_rep[1])
+        Path(po).write_bytes(oos_rep[1])
+        _, m_is, _ = misura_report(pi)
+        _, m_oos, _ = misura_report(po)
+    t_is, ok_is = gate(m_is, vp.via_a, 'is', cimitero=False)
+    t_oos, ok_oos = gate(m_oos, vp.gate_oos, 'oos', m_is['dd'], cimitero=False)
+    via_a = ok_is and ok_oos
+    pegg = -m_is['peggiore'] / 10.0
+    ok_pegg = pegg <= vp.trade_peggiore_per_micro_max
+    testo = ("VERIFICA PROP\n\n1. VIA A: passa da sola se IS e OOS hanno il profilo prop (verifica_prop.via_a, gate_oos)\n"
+             + t_is + t_oos + "\n  VIA A: %s\n" % ('PASSA' if via_a else 'NON PASSA'))
+    rb = None
+    if book:
+        rb = giudica_book(oos_rep, book, vp, prop_eval, dal, al, contesto="verifica_prop")
+        testo += ("\n2. BOOK: alza il pass rate del book fuori campione?\n" + rb["output"]
+                  + "\n  %s trade peggiore dell'IS <= $%.0f per micro (report / 10)   $%.0f\n"
+                  % ('OK  ' if ok_pegg else 'NO  ', vp.trade_peggiore_per_micro_max, pegg))
+    else:
+        testo += "\n2. BOOK: nessun book di riferimento, si guarda solo la via A.\n"
+    via_book = rb is not None and rb["esito_script"] == "passa" and ok_pegg
+    passa = via_a or via_book
+    via = "book" if via_book else "A" if via_a else None
+    testo += "\n  VERIFICA PROP: %s\n" % (
+        "PASSA (%s)" % ("alza il pass rate del book" if via == "book" else "da sola, via A") if passa
+        else "NON PASSA (la strategia resta: la uccide solo Mario)")
+    riassunto = lambda m: {k: m.get(k) for k in ("n", "t", "wr", "rr", "dd", "peggiore")}
+    return {"fase": "prop", "via": via, "esito_script": "passa" if passa else "non passa",
+            "script_dice": rb["script_dice"] if rb else None,
+            "metriche": {"via": via, "via_a": via_a, "is": riassunto(m_is), "oos": riassunto(m_oos),
+                         "trade_peggiore_per_micro": round(pegg, 2), "trade_peggiore_ok": ok_pegg,
+                         "book": rb["metriche"] if rb else None, "book_esito": rb["esito_script"] if rb else None,
+                         "book_passa": via_book},
+            "prelim": [], "avvisi": [], "output": testo}
 
 
 def esito_verbale(fase: str, script: str | None, prelim: list, esito: str | None, nota: str | None) -> str:
@@ -311,6 +389,10 @@ def esito_verbale(fase: str, script: str | None, prelim: list, esito: str | None
         raise ErroreGiudizio("un preliminare e' NO: l'esito è invalido")
     elif esito == 'bug' and fase != 's1':
         raise ErroreGiudizio("bug vale solo per s1")
+    elif esito == 'valido' and script != 'valido':
+        raise ErroreGiudizio("valido vale per IS e OOS della costruzione")
+    elif esito == 'valido' and bloccato:
+        raise ErroreGiudizio("un preliminare e' NO: l'esito è invalido")
     if esito in ('invalido', 'sospeso', 'bug') and not (nota or '').strip():
         raise ErroreGiudizio(f"{esito} richiede una nota con il motivo")
     return esito
@@ -351,7 +433,7 @@ gm.main()
 
 def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, bytes, float, float | None, float | None]],
                  pipeline, prop_eval: dict, dal: str | None = None, al: str | None = None,
-                 timeout_s: int = 600) -> dict:
+                 timeout_s: int = 600, contesto: str = "pipeline_prop") -> dict:
     """Il gate marginale (fase 3b) come lab.py giudica book: la copia di gate_marginale.py in un processo a
     parte, con prop_firms.ini generato da prop_eval e soglie, simulazioni, seme e prop da pipeline_prop.
     candidata: (nome, xlsx, micro). book: [(nome, xlsx, micro, costo_report, costo_micro)].
@@ -413,9 +495,11 @@ def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, byte
     if gm.giornata_peggiore_entro_dll:
         criteri.insert(2, (f"giornata peggiore del book >= -DLL (${dll:.0f})", peggiore >= -dll))
     passa = all(ok for _, ok in criteri)
-    testo += ("\nSOGLIE DI pipeline_prop (il verdetto del Lab):\n"
+    fine = ('PASSA: entra nel book' if passa else 'NON PASSA -> cimitero (gate marginale)') if contesto == "pipeline_prop" \
+        else ('PASSA: alza il pass rate del book' if passa else 'NON PASSA')
+    testo += (f"\nSOGLIE DI {contesto} (il verdetto del Lab):\n"
               + "".join(f"  {'OK  ' if ok else 'NO  '} {n}\n" for n, ok in criteri)
-              + f"\n  VERDETTO: {'PASSA: entra nel book' if passa else 'NON PASSA -> cimitero (gate marginale)'}\n")
+              + f"\n  VERDETTO: {fine}\n")
     return {"fase": "book", "via": None, "esito_script": "passa" if passa else "non passa",
             "script_dice": "passa" if "VERDETTO: ENTRA NEL BOOK" in testo else "non passa",
             "metriche": {"delta_iid_pp": iid, "delta_contiguo_pp": cont, "giornata_peggiore": peggiore,

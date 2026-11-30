@@ -17,7 +17,7 @@ import psycopg
 from pydantic import ValidationError
 
 from lab.catena import GENESIS, entry_hash
-from lab.schemi import TIPI
+from lab.schemi import SUPERATI, TIPI
 
 _LOCK_BASE = 7_361_200
 
@@ -137,21 +137,25 @@ def verifica(conn: psycopg.Connection, tipo: str) -> dict:
     return {"tipo": tipo, "versioni": len(rr), "ok": True, "errore": None}
 
 
+CON_GATE_MARGINALE = ("pipeline_prop", "verifica_prop")      # puntano a una prop di prop_eval
+
+
 def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
-    """pipeline_prop punta a una prop di prop_eval: quella prop deve esistere, prima e dopo."""
-    if tipo == "pipeline_prop":
+    """pipeline_prop e verifica_prop puntano a una prop di prop_eval: quella prop deve esistere, prima e dopo."""
+    if tipo in CON_GATE_MARGINALE:
         pe = ultima(conn, "prop_eval")
         prop = corpo["gate_marginale"]["prop"]
         if pe is None:
-            raise RiferimentoMancante("prima di pipeline_prop serve prop_eval: il gate marginale ne usa una prop")
+            raise RiferimentoMancante(f"prima di {tipo} serve prop_eval: il gate marginale ne usa una prop")
         if prop not in pe["corpo"]["programmi"]:
             raise RiferimentoMancante(f"gate_marginale.prop {prop!r} non è in prop_eval v{pe['versione']}")
     elif tipo == "prop_eval":
-        pp = ultima(conn, "pipeline_prop")
-        if pp is not None and pp["corpo"]["gate_marginale"]["prop"] not in corpo["programmi"]:
-            raise RiferimentoMancante(f"pipeline_prop v{pp['versione']} usa la prop "
-                                      f"{pp['corpo']['gate_marginale']['prop']!r} nel gate marginale: "
-                                      "cambia prima pipeline_prop")
+        for t in CON_GATE_MARGINALE:
+            pp = ultima(conn, t)
+            if pp is not None and t not in SUPERATI and pp["corpo"]["gate_marginale"]["prop"] not in corpo["programmi"]:
+                raise RiferimentoMancante(f"{t} v{pp['versione']} usa la prop "
+                                          f"{pp['corpo']['gate_marginale']['prop']!r} nel gate marginale: "
+                                          f"cambia prima {t}")
 
 
 def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: str, base_versione: int,
@@ -159,6 +163,9 @@ def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: s
     """Aggiunge la versione base_versione + 1. Rifiuta se il corpo non rispetta lo schema, se nel
     frattempo è arrivata un'altra versione, se non cambia niente o se rompe un riferimento."""
     _tipo(tipo)
+    if tipo in SUPERATI and base_versione > 0:
+        raise RiferimentoMancante(f"{tipo} è superata dalla pipeline generale: le soglie nuove vanno in "
+                                  f"{SUPERATI[tipo]}")
     if not nota or not nota.strip():
         raise Invalida([{"loc": ["nota"], "msg": "serve una nota: perché cambia"}])
     norm = normalizza(tipo, corpo)

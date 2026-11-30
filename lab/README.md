@@ -350,6 +350,46 @@ periodo e netto anno per anno; 1 contratto, i costi sono quelli del report. Si c
 **Il k di Trend Following.** Il Lab dà 6, perché gli 8 report IS hanno 6 combinazioni di input diverse
 (`Symbol Name` non è un input). lab.py usava k = 4, la migliore di 4 strumenti.
 
+## Pipeline generale (30/11/2026): costruzione e verifiche
+
+Decisione di Mario: una strategia si **costruisce** una volta sola, senza destinazione, e poi si **verifica**
+per ciascuna destinazione. Il campo destinazione resta solo alle idee di `/ricerca` (la misura usa i suoi minimi).
+
+**La costruzione** (impostazione `pipeline`: le finestre e i passi):
+- SPEC bloccata → **s1**, la meccanica (passa o bug, i controlli dello Stage 1) → **IS** → **OOS**, una volta sola;
+- IS e OOS sono `valido` se i preliminari tornano (simbolo, timeframe, date, costi), `invalido` se no. **Nessuna
+  soglia di edge**: t, WR e il resto si stampano ma non si giudicano. Conseguenza: ogni strategia che passa lo
+  s1 arriva a guardare il suo OOS (una volta sola, come prima).
+
+**La verifica prop** (`verdetti.giudica_prop`, impostazione `verifica_prop`), dopo l'OOS valido. Passa:
+- **da sola, via A**: il gate IS (`via_a`: t, WR, R:R) e il gate OOS (`gate_oos`, DD contro l'IS), i criteri
+  di prima, oppure
+- **con il book**: il gate marginale (Δ pass rate iid e contiguo, giornata peggiore entro il DLL, media OOS)
+  contro gli OOS del book di riferimento, con il trade peggiore dell'IS entro `trade_peggiore_per_micro_max`.
+  Anche una strategia senza edge passa, se alza il pass rate del book. La soglia t della via B (il k) non c'è più.
+
+Con il book passata è **LIVE** (entra nel book), da sola **VALIDATED**. Una verifica si fa una volta per strategia.
+
+**La verifica live** (`verifica_live`): la bozza di pipeline_live, non ancora attiva. Le strategie risultano
+"non verificate" per il live.
+
+**Nessun verdetto manda al cimitero.** Una verifica che non passa scrive `prop: non passa` e la strategia resta
+dov'è: le strategie le uccide solo Mario (`uccidi --passo user`). Il cimitero dei verdetti resta quello di lab.py,
+per lo storico.
+
+**Le impostazioni.** `pipeline`, `verifica_prop` e `verifica_live` nascono (migrazione 009, `lab.semina`)
+dall'ultima `pipeline_prop` e `pipeline_live`, che restano per la storia e non prendono versioni nuove: i report,
+le run e i giudizi di prima puntano lì (colonna `pipeline_tipo`).
+
+**Cosa vede chi:**
+- API e client: `giudica <slug> prop <oos> --micro M [--book ID:MICRO ...]` (`book` vale come `prop`);
+  `stato` mostra `prop:` e `live:`;
+- la scheda Lab: i badge S1 IS OOS │ PROP LIVE, e l'avviso "costruita: manca la verifica prop".
+
+**I golden.** La catena di lab.py (`giudice.giudica_report`) resta e i test la confrontano come prima. Il book di
+OBO contro l'OOS di DPB dà gli stessi numeri, ora come verifica prop: passa con Δ iid 2,9, Δ contiguo 6,5,
+giornata peggiore −$1.104.
+
 ## Variabili
 
 | Variabile | Cosa |

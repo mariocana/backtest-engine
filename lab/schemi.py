@@ -249,6 +249,26 @@ class PipelineProp(Rigido):
     stage: list[Stage]
 
 
+# ---------------------------------------------------------------- pipeline generale (30/11/2026)
+# La costruzione è una sola, senza destinazione e senza criterio di edge: SPEC bloccata, s1 (la meccanica),
+# IS e OOS validi (i preliminari tornano; l'OOS una volta sola). Se ha un edge, e per chi, lo dicono le
+# verifiche: prop qui sotto, live (la bozza di pipeline_live). Nessuna verifica manda al cimitero.
+
+class Pipeline(Rigido):
+    """La costruzione: le finestre di s1, IS e OOS, e i passi (per chi legge)."""
+    finestre: Finestre
+    stage: list[Stage]
+
+
+class VerificaProp(Rigido):
+    """Passa da sola (via A: il profilo prop del corso su IS e OOS) oppure se alza il pass rate del book
+    fuori campione (gate marginale), con il trade peggiore dell'IS dentro il limite per micro."""
+    via_a: GateIS
+    gate_oos: GateOOS
+    trade_peggiore_per_micro_max: float = Field(gt=0, description="IS, report / 10: il daily loss della prop")
+    gate_marginale: GateMarginale
+
+
 # ---------------------------------------------------------------- pipeline live (bozza)
 
 class RischioLive(Rigido):
@@ -323,12 +343,23 @@ class PipelineLive(Rigido):
         return self
 
 
+class VerificaLive(PipelineLive):
+    """Per ora la bozza di pipeline_live, con lo stesso schema: la verifica live non è ancora attiva
+    (le strategie risultano "non verificate" per il live)."""
+
+
 # ---------------------------------------------------------------- registro dei tipi
 
 TIPI: dict[str, type[Rigido]] = {
     "perimetro": Perimetro,
-    "pipeline_prop": PipelineProp,
-    "pipeline_live": PipelineLive,
+    "pipeline": Pipeline,
+    "verifica_prop": VerificaProp,
+    "verifica_live": VerificaLive,
     "prop_eval": PropEval,
     "prop_funded": PropFunded,
+    "pipeline_prop": PipelineProp,
+    "pipeline_live": PipelineLive,
 }
+# superati dalla pipeline generale: restano leggibili (i report e i giudizi di prima puntano lì), niente versioni nuove
+SUPERATI = {"pipeline_prop": "pipeline (la costruzione) e verifica_prop",
+            "pipeline_live": "verifica_live"}

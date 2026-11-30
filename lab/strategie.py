@@ -11,7 +11,7 @@ Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
 - il codice e i report si legano a una SPEC già bloccata;
 - un report esportato prima del blocco della SPEC non entra (margine FUSO_ORE: l'Export Time di
   MultiCharts è nell'ora del PC che esporta, fuso ignoto); senza Export Time non entra;
-- la fase si controlla sulle date dei trade, con le finestre di pipeline_prop: un IS non ha trade
+- la fase si controlla sulle date dei trade, con le finestre della pipeline: un IS non ha trade
   dal primo giorno dell'OOS, un OOS (e un book) non ne ha prima, uno S1 copre al massimo il doppio di s1_giorni.
   Altrimenti un OOS caricato come "is" scavalcherebbe la regola che segue;
 - l'OOS si carica una volta sola per strategia e per fonte (vincolo nel DB);
@@ -148,12 +148,16 @@ def rappresentativi(conn: psycopg.Connection, slug: str, ev: list[dict]) -> dict
 
 
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
-    """IDEA, TESTING, VALIDATED (OOS passato), LIVE (book passato) o DEBUNKED (uccisa, o una fase non
-    passata: il cimitero di lab.py), e il passo più avanti raggiunto. Per lo storico, lo stato e i verdetti
-    sono quelli di lab.py (`storico` dice da dove vengono)."""
+    """Pipeline generale (30/11/2026): IDEA, TESTING (in costruzione, o costruita e non ancora verificata),
+    VALIDATED (verifica prop passata da sola), LIVE (verifica prop passata con il book: entra nel book),
+    DEBUNKED (uccisa da Mario: nessun verdetto manda al cimitero), e il passo più avanti raggiunto.
+    `verifiche`: prop passa / non passa / None (non verificata); live per ora sempre None.
+    Per lo storico, lo stato e i verdetti sono quelli di lab.py (`storico` dice da dove vengono)."""
     ev = eventi(conn, slug) if ev is None else ev
     imp = importata(ev)
-    finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa")}
+    finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa", "valido")}
+    via_prop = next((e.get("via") for e in ev if e["kind"] == "verdetto" and e["fase"] == "prop"
+                     and e["esito"] == "passa"), None)
     if imp:
         finali = dict(imp["verdetti"])
     repliche = {e["fase"]: e["esito"] for e in ev if e["kind"] == "replica"}       # l'ultima per fase
@@ -172,12 +176,15 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
             passi.add(e["fase"])
     passo = max(passi, key=PASSI.index)
     morta = uccisione(ev)
-    cimitero = next((f for f, e in finali.items() if e == "non passa"), None)
+    # il cimitero dei verdetti è quello di lab.py (lo storico); nel Lab una strategia la uccide solo Mario
+    cimitero = next((f for f, e in finali.items() if e == "non passa"), None) if imp else None
     if imp and not morta:
         grande = imp["stato"]
-    elif morta or cimitero:
+    elif morta:
         grande = "DEBUNKED"
-    elif finali.get("book") == "passa":
+    elif finali.get("prop") == "passa":
+        grande = "LIVE" if via_prop == "book" else "VALIDATED"
+    elif finali.get("book") == "passa":                   # i verdetti della pipeline di prima
         grande = "LIVE"
     elif finali.get("oos") == "passa":
         grande = "VALIDATED"
@@ -188,6 +195,7 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     return {"stato": grande, "passo": passo,
             "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None,
             "verdetti": finali, "cimitero": cimitero, "repliche": repliche,
+            "verifiche": {"prop": finali.get("prop") or finali.get("book"), "prop_via": via_prop, "live": None},
             "storico": {"stadi": imp["stadi"], "origine": imp["origine"], "nome": imp["nome"]} if imp else None,
             # lab.py: una replica non ok ferma la strategia finché non si capisce la differenza
             "ferma": sorted(f for f, e in repliche.items() if e == "non ok")}
@@ -509,7 +517,7 @@ def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: s
 
 
 def _finestra(fase: str, trade: list, f) -> None:
-    """La fase dichiarata deve tornare con le date dei trade (finestre di pipeline_prop)."""
+    """La fase dichiarata deve tornare con le date dei trade (finestre della pipeline)."""
     if not trade:
         return
     primo, ultimo = min(t.t_in for t in trade).date(), max(t.t_in for t in trade).date()
@@ -537,10 +545,10 @@ def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione:
     with conn.transaction():
         _lock(conn, slug)
         s, ev = _aperta(conn, slug, "un report")
-        pipe = impostazioni.ultima(conn, "pipeline_prop")
+        pipe = impostazioni.ultima(conn, "pipeline")
         if pipe is None:
-            raise Rifiutata("nessuna pipeline_prop: lancia prima lab.semina")
-        _finestra(fase, r.trade, impostazioni.modello(conn, "pipeline_prop", pipe["versione"]).finestre)
+            raise Rifiutata("nessuna pipeline: lancia prima lab.semina")
+        _finestra(fase, r.trade, impostazioni.modello(conn, "pipeline", pipe["versione"]).finestre)
         b = _spec_bloccata(ev, slug, spec_versione)
         bloccata_il = dt.datetime.fromisoformat(b["ts"])
         esportato = r.export_time.replace(tzinfo=dt.timezone.utc)
@@ -553,8 +561,9 @@ def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione:
                                           (slug, r.fonte)).fetchone():
             raise Doppione(f"{slug}: l'OOS ({r.fonte}) è già stato caricato. L'OOS si gira una volta sola")
         (rid,) = conn.execute(
-            "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, nome_file, xlsx, sha256, "
-            "export_time, settings, n_trade, netto, autore) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, pipeline_tipo, nome_file, xlsx, "
+            "sha256, export_time, settings, n_trade, netto, autore) "
+            "VALUES (%s,%s,%s,%s,%s,'pipeline',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (slug, fase, r.fonte, spec_versione, pipe["versione"], nome_file, dati, h, r.export_time, json.dumps(r.settings),
              len(r.trade), r.netto, autore)).fetchone()
         with conn.cursor() as cur:

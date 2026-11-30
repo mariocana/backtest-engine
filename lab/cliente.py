@@ -27,9 +27,11 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   run <slug> <misura|meccanica|s1|is|oos> [k=v ...] [--giorno AAAA-MM-GG] [--versione N] [--attendi]
   run-leggi <id> [--attendi]
   report <slug> <s1|is|oos> <file.xlsx> --spec N    carica un report di MultiCharts (solo mario)
-  giudica <slug> <fase> <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
-          [--micro M --book ID:MICRO[:COSTO_REPORT:COSTO_MICRO] ... --dal D --al D]
-  verbale <giudizio_id> [--esito invalido|sospeso|bug|passa|non passa] [--nota TESTO]
+  giudica <slug> s1|is|oos <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
+                                                    la costruzione: s1 la meccanica (passa / bug), is e oos validi
+  giudica <slug> prop <oos_id> --micro M [--book ID:MICRO[:COSTO_REPORT:COSTO_MICRO] ...] [--dal D --al D]
+                                                    la verifica prop: via A, oppure alza il pass rate del book
+  verbale <giudizio_id> [--esito invalido|sospeso|bug] [--nota TESTO]   l'esito è quello dello script
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
   uccidi <slug> --passo critic|measure|user --motivo TESTO
@@ -138,17 +140,20 @@ def c_stato(a):
         el = [s for s in el if s["stato"] != "DEBUNKED"]
     righe = []
     if not a.idee and any(s.get("numeri") for s in el):
-        righe.append(f"{'':32} {'':9} {'':14} {'':4} {'':5} {'IS: N  tr/g    PF   WIN     t':31} OOS: N    PF   WIN     t")
+        righe.append(f"{'':32} {'':9} {'':14} {'':4} {'IS: N  tr/g    PF   WIN     t':31} OOS: N    PF   WIN     t")
     for s in sorted(el, key=lambda x: x["nata_il"]):
         v = " ".join(f"{f}:{e}" for f, e in s.get("verdetti", {}).items())
         extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" uccisa({s['uccisa']['passo']})" if s.get("uccisa") else ""
         extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
         extra += " [storico lab.py]" if s.get("storico") else ""
+        ver = s.get("verifiche") or {}
+        if not a.idee and s["passo"] in ("oos", "book") and not s.get("storico"):
+            extra += f" prop:{ver.get('prop') or 'da verificare'} live:non verificata"
         num = s.get("numeri") or {}
         if num and not a.idee:
             v = f"{_num(num.get('is'), True):31} {_num(num.get('oos'))}  {v}"
-        righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} "
-                     f"{s.get('destinazione') or '':5} {v}{extra}")
+        dest = f"{s.get('destinazione') or '':5} " if a.idee else ""     # la destinazione è delle idee di /ricerca
+        righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} {dest}{v}{extra}")
     cosa = "idea" if a.idee else "strategia"
     _stampa(a, el, "\n".join(righe) or f"nessuna {cosa} (--tutti mostra anche le DEBUNKED"
             + (", --idee le idee mai arrivate a una SPEC)" if not a.idee else ")"))
@@ -212,8 +217,7 @@ def c_blocca(a):
     r = post(a, f"/strategie/{q(a.slug)}/spec/{v}/blocca")
     p = r["preregistrazione"]
     t = [f"{a.slug}: SPEC v{v} bloccata il {r['bloccata_il']} (pre-registrata)",
-         f"  via {p['via']}, k dichiarato {p['k_dichiarato']}, varianti IS nella famiglia {p['varianti_is_famiglia']}, "
-         f"k usato {p['k']}, soglia t via B {p['soglia_t_via_b']}"]
+         f"  famiglia {', '.join(p['famiglia'])}: varianti IS già girate {p['varianti_is_famiglia']}, con questa {p['k']}"]
     t += [f"  ATTENZIONE: {x}" for x in p["avvisi"]]
     _stampa(a, r, "\n".join(t))
 
@@ -400,7 +404,7 @@ def parser() -> argparse.ArgumentParser:
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
-    cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos", "book"]), A("report_id", type=int),
+    cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos", "prop", "book"]), A("report_id", type=int),
         A("--x10", type=int), A("--entrata"), A("--max-giorno", type=int), A("--flat", action="store_true"),
         A("--micro", type=float), A("--book", action="append", default=[]), A("--dal"), A("--al"))
     cmd("verbale", c_verbale, A("id", type=int), A("--esito"), A("--nota"))

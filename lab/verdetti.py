@@ -1,22 +1,22 @@
-"""Giudizi e verdetti sul DB: le regole di `lab.py giudica` e `lab.py verbale` (multicharts/docs).
+"""Giudizi e verdetti sul DB, con la pipeline generale (30/11/2026).
 
 Due passi, come in lab.py:
-1. `giudica` controlla le regole, fa girare il giudice (lab/giudice.py) e salva il GIUDIZIO;
+1. `giudica` / `giudica_prop` controllano le regole, fanno girare il giudice (lab/giudice.py) e salvano il GIUDIZIO;
 2. `verbale` salva il VERDETTO: l'esito dello script, oppure invalido / sospeso (con nota), bug per lo s1.
 
-Le regole, da cmd_giudica:
-- la SPEC non è cambiata dopo un verdetto già dato: tutti i verdetti di una strategia sono sulla stessa
-  versione della SPEC (e blocca_spec rifiuta una SPEC nuova dopo un verdetto: è una variante);
-- il report non è più vecchio della SPEC (già al caricamento, fase 3);
-- ordine delle fasi: is dopo s1 passato, oos dopo is passato, book dopo oos passato;
+La COSTRUZIONE è una sola, senza destinazione e senza soglie di edge:
+- s1, la meccanica: passa o bug (i controlli dello Stage 1);
+- is dopo s1 passato, oos dopo is: valido se i preliminari tornano (simbolo, timeframe, date, costi);
 - l'OOS una volta sola: un OOS già giudicato (non invalido) non si rigiudica; un OOS invalido già visto
-  o un OOS di una sorella nella famiglia rendono il verdetto asimmetrico (avviso);
-- la via B usa la soglia t del massimo di k strategie a edge zero, con k il più alto fra quello
-  dichiarato nella SPEC e le varianti IS della famiglia (radice e discendenti via `madre`): una variante
-  è un insieme distinto di input della strategia nei report IS. Nel dubbio si conta di più;
-- l'OOS via A confronta il DD con quello dell'IS passato;
+  o un OOS di una sorella nella famiglia (anche dallo storico) rendono il verdetto asimmetrico (avviso);
+- la SPEC non cambia dopo un verdetto (blocca_spec rifiuta una SPEC nuova: è una variante);
 - un preliminare NO rende il report invalido.
-Una fase non passata chiude la strategia (cimitero): niente nuovi giudizi.
+Poi le VERIFICHE, una per destinazione, dopo l'OOS valido:
+- prop (`giudica_prop`): passa da sola con la via A (gate IS e OOS di verifica_prop), oppure se alza il pass
+  rate del book fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per micro;
+- live: non ancora attiva (verifica_live è una bozza).
+Una verifica che non passa non manda al cimitero: una strategia la uccide solo Mario (strategie.uccidi).
+I giudizi di prima (fase book, verdetti passa / non passa di is e oos) restano come sono stati scritti.
 """
 from __future__ import annotations
 
@@ -28,8 +28,10 @@ import psycopg
 from lab import catena, giudice, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
-PRIMA = {"is": "s1", "oos": "is", "book": "oos"}
-FASI = ("s1", "is", "oos")                        # il book ha la sua funzione: giudica_book
+PRIMA = {"is": "s1", "oos": "is", "prop": "oos"}
+DEVE_ESSERE = {"s1": ("passa",), "is": ("valido", "passa"), "oos": ("valido", "passa")}   # passa: i verdetti di prima
+FASI = ("s1", "is", "oos")                        # la costruzione; la verifica prop ha giudica_prop
+FINALI = ("passa", "non passa", "valido")
 SOGLIA_REPLICA_TRADE, SOGLIA_REPLICA_NET = 0.90, 0.10      # lab.py: come la calibrazione di backtest-engine
 
 # Chiavi del foglio Settings che non sono input della strategia: piattaforma (tutti i 121 report di
@@ -90,12 +92,13 @@ def _verdetti(conn: psycopg.Connection, slugs: list[str]) -> list[dict]:
 
 
 def finale(conn: psycopg.Connection, slug: str, fase: str) -> dict | None:
-    """Il passa / non passa di una fase (al più uno)."""
-    return next((v for v in _verdetti(conn, [slug]) if v["fase"] == fase and v["esito"] in ("passa", "non passa")), None)
+    """Il verdetto definitivo di una fase (al più uno): passa, non passa, valido."""
+    return next((v for v in _verdetti(conn, [slug]) if v["fase"] == fase and v["esito"] in FINALI), None)
 
 
 def chiusa(conn: psycopg.Connection, slug: str) -> dict | None:
-    """Il verdetto che ha mandato la strategia al cimitero, se c'è."""
+    """Il verdetto che con la pipeline di prima mandava la strategia al cimitero, se c'è. Con la pipeline
+    generale nessun verdetto chiude una strategia: resta per leggere i giudizi di prima."""
     return next((v for v in _verdetti(conn, [slug]) if v["esito"] == "non passa"), None)
 
 
@@ -125,11 +128,8 @@ def _regole_comuni(conn: psycopg.Connection, slug: str, fase: str, report_id: in
     """Le regole che valgono per ogni fase. Dentro la transazione del chiamante."""
     strategie._lock(conn, slug)
     s, _ = strategie._aperta(conn, slug, "un giudizio")
-    if (c := chiusa(conn, slug)) is not None:
-        raise Rifiutata(f"{slug} è al cimitero ({c['fase']}: non passa): niente nuovi giudizi. "
-                        "Riaprirla è un'ipotesi nuova, con madre=")
     rep = strategie.report(conn, report_id, con_trade=False)
-    attesa = "oos" if fase == "book" else fase           # il book giudica l'OOS della candidata
+    attesa = "oos" if fase in ("book", "prop") else fase    # la verifica prop parte dall'OOS della strategia
     if rep["slug"] != slug or rep["fase"] != attesa:
         raise Rifiutata(f"il report {report_id} è un {rep['fase']} di {rep['slug']}, non un {attesa} di {slug}")
     # 1. la SPEC non è cambiata dopo un verdetto già dato
@@ -140,8 +140,8 @@ def _regole_comuni(conn: psycopg.Connection, slug: str, fase: str, report_id: in
             raise Rifiutata(f"la SPEC è cambiata dopo il verdetto {v['fase']} (SPEC v{sv}, questo report è su "
                             f"v{rep['spec_versione']}): è una variante, va in un'idea nuova con madre=")
     # 3. ordine delle fasi, e un verdetto per fase
-    if fase in PRIMA and (finale(conn, slug, PRIMA[fase]) or {}).get("esito") != "passa":
-        raise Rifiutata(f"{fase} richiede prima {PRIMA[fase]} con esito passa")
+    if fase in PRIMA and (finale(conn, slug, PRIMA[fase]) or {}).get("esito") not in DEVE_ESSERE[PRIMA[fase]]:
+        raise Rifiutata(f"{fase} richiede prima {PRIMA[fase]} con esito {DEVE_ESSERE[PRIMA[fase]][0]}")
     if (f := finale(conn, slug, fase)) is not None:
         raise Doppione(f"{slug} ha già un verdetto {fase}: {f['esito']}")
     return s, rep, altri
@@ -151,7 +151,8 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
             report_x10_id: int | None = None, entrata: str | None = None, max_giorno: int | None = None,
             flat: bool = False) -> dict:
     if fase not in FASI:
-        raise Rifiutata(f"la fase è una di {FASI}" + (": il book si giudica con giudica_book" if fase == "book" else ""))
+        raise Rifiutata(f"la costruzione è {FASI}" + (": la verifica prop si giudica con giudica_prop"
+                                                         if fase in ("book", "prop") else ""))
     with conn.transaction():
         s, rep, altri = _regole_comuni(conn, slug, fase, report_id)
         x10 = None
@@ -178,50 +179,46 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
         if rep["fonte"] == "motore":
             avvisi.append("report del motore Python: il report definitivo e' la replica in MultiCharts (replica, fase 5b)")
 
-        # 5. il giudice
-        spec = strategie.documento(conn, slug, "spec", rep["spec_versione"])["testo"]
-        pp = impostazioni.ultima(conn, "pipeline_prop")
-        pipe = impostazioni.modello(conn, "pipeline_prop", pp["versione"])
-        dd_is = via_is = None
-        if fase == "oos":
-            gi = giudizio(conn, finale(conn, slug, "is")["giudizio_id"])
-            dd_is, via_is = gi["metriche"].get("dd"), gi["via"]
+        # 5. il giudice: la costruzione, senza soglie di edge
+        pp = impostazioni.ultima(conn, "pipeline")
+        if pp is None:
+            raise Rifiutata("nessuna pipeline: lancia prima lab.semina")
         _, dati_rep = strategie.xlsx(conn, report_id)
         dati_x10 = strategie.xlsx(conn, report_x10_id)[1] if report_x10_id is not None else None
-        kf = k_famiglia(conn, slug, report_id) if fase == "is" else 1
         try:
-            r = giudice.giudica_report(fase, dati_rep, spec, pipe, k_famiglia=kf, dd_is=dd_is, via_is=via_is,
-                                       x10=dati_x10, entrata=entrata, max_giorno=max_giorno, flat=flat,
-                                       nome=rep["nome_file"], nome_x10=x10["nome_file"] if x10 else "report_x10.xlsx")
+            r = giudice.giudica_costruzione(fase, dati_rep, x10=dati_x10, entrata=entrata, max_giorno=max_giorno,
+                                            flat=flat, nome=rep["nome_file"],
+                                            nome_x10=x10["nome_file"] if x10 else "report_x10.xlsx")
         except giudice.ErroreGiudizio as e:
             raise Rifiutata(str(e)) from None
         avvisi = avvisi + r["avvisi"]
-        opzioni = {"entrata": entrata, "max_giorno": max_giorno, "flat": flat, "dd_is": dd_is, "via_is": via_is,
-                   "k_famiglia": kf}
+        opzioni = {"entrata": entrata, "max_giorno": max_giorno, "flat": flat}
         (gid,) = conn.execute(
-            "INSERT INTO giudizio (slug, fase, report_id, report_x10_id, spec_versione, pipeline_versione, opzioni, via, "
-            "k, soglia_t, esito_script, metriche, prelim, avvisi, output, giudici, autore) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            "INSERT INTO giudizio (slug, fase, report_id, report_x10_id, spec_versione, pipeline_versione, pipeline_tipo, "
+            "opzioni, esito_script, metriche, prelim, avvisi, output, giudici, autore) "
+            "VALUES (%s,%s,%s,%s,%s,%s,'pipeline',%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (slug, fase, report_id, report_x10_id, rep["spec_versione"], pp["versione"], json.dumps(opzioni),
-             r["via"], r.get("k"), r.get("soglia_t"), r["esito_script"], json.dumps(r["metriche"]),
-             json.dumps(r["prelim"]), json.dumps(avvisi), r["output"], json.dumps(giudice.sha_giudici()),
-             autore)).fetchone()
+             r["esito_script"], json.dumps(r["metriche"]), json.dumps(r["prelim"]), json.dumps(avvisi), r["output"],
+             json.dumps(giudice.sha_giudici()), autore)).fetchone()
         catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": fase,
                                                        "report_id": report_id, "esito_script": r["esito_script"]})
     return giudizio(conn, gid)
 
 
-def giudica_book(conn: psycopg.Connection, slug: str, report_id: int, micro: float, book: list[dict], autore: str,
+def giudica_prop(conn: psycopg.Connection, slug: str, report_id: int, micro: float, book: list[dict], autore: str,
                  dal: str | None = None, al: str | None = None) -> dict:
-    """Fase 3b, il gate marginale: la candidata (l'OOS di questa strategia, a `micro`) alza il pass rate
-    del book fuori campione? `book`: [{report_id, micro, costo_report?, costo_micro?}], gli OOS delle
-    strategie del book di riferimento (lab.py giudica book --book ... --cand ...)."""
+    """La verifica prop, dopo l'OOS valido: passa da sola con la via A (gate IS e OOS di verifica_prop), oppure
+    se la strategia (il suo OOS, a `micro`) alza il pass rate del book fuori campione, con il trade peggiore
+    dell'IS entro il limite per micro. `book`: [{report_id, micro, costo_report?, costo_micro?}], gli OOS delle
+    strategie del book di riferimento; vuoto = solo la via A. Non passa: la strategia resta (la uccide Mario)."""
     if micro <= 0:
-        raise Rifiutata("micro della candidata: maggiore di zero")
+        raise Rifiutata("micro della strategia: maggiore di zero")
     with conn.transaction():
-        s, rep, _ = _regole_comuni(conn, slug, "book", report_id)
-        if not book:
-            raise Rifiutata("book: serve almeno una strategia del book di riferimento (report OOS e micro)")
+        s, rep, _ = _regole_comuni(conn, slug, "prop", report_id)
+        g_oos = giudizio(conn, finale(conn, slug, "oos")["giudizio_id"])
+        if g_oos["report_id"] != report_id:
+            raise Rifiutata(f"il report {report_id} non è l'OOS giudicato di {slug} (è il {g_oos['report_id']})")
+        g_is = giudizio(conn, finale(conn, slug, "is")["giudizio_id"])
         parti, visti = [], set()
         for b in book:
             rb = strategie.report(conn, int(b["report_id"]), con_trade=False)
@@ -231,28 +228,32 @@ def giudica_book(conn: psycopg.Connection, slug: str, report_id: int, micro: flo
             visti.add(rb["id"])
             parti.append((rb["nome_file"], strategie.xlsx(conn, rb["id"])[1], float(b["micro"]),
                           b.get("costo_report"), b.get("costo_micro")))
-        pp, pe = impostazioni.ultima(conn, "pipeline_prop"), impostazioni.ultima(conn, "prop_eval")
+        vp, pe = impostazioni.ultima(conn, "verifica_prop"), impostazioni.ultima(conn, "prop_eval")
+        if vp is None or pe is None:
+            raise Rifiutata("nessuna verifica_prop o prop_eval: lancia prima lab.semina")
+        modello = impostazioni.modello(conn, "verifica_prop", vp["versione"])
         try:
-            r = giudice.giudica_book((rep["nome_file"], strategie.xlsx(conn, report_id)[1], float(micro)), parti,
-                                     impostazioni.modello(conn, "pipeline_prop", pp["versione"]), pe["corpo"], dal, al)
+            r = giudice.giudica_prop(strategie.xlsx(conn, g_is["report_id"]),
+                                     (rep["nome_file"], strategie.xlsx(conn, report_id)[1], float(micro)),
+                                     parti, modello, pe["corpo"], dal, al)
         except giudice.ErroreGiudizio as e:
             raise Rifiutata(str(e)) from None
         avvisi = []
-        if r["script_dice"] != r["esito_script"]:
-            avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di pipeline_prop "
-                          f"v{pp['versione']} sono diverse da quelle del codice")
+        if r["script_dice"] is not None and r["script_dice"] != r["metriche"]["book_esito"]:
+            avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di verifica_prop "
+                          f"v{vp['versione']} sono diverse da quelle del codice")
         if rep["fonte"] == "motore":
-            avvisi.append("candidata dal motore Python: il report definitivo e' la replica in MultiCharts")
-        opzioni = {"micro": micro, "book": book, "dal": dal, "al": al,
-                   "prop": impostazioni.modello(conn, "pipeline_prop", pp["versione"]).gate_marginale.prop}
+            avvisi.append("OOS dal motore Python: il report definitivo e' la replica in MultiCharts")
+        opzioni = {"micro": micro, "book": book, "dal": dal, "al": al, "prop": modello.gate_marginale.prop,
+                   "is_report_id": g_is["report_id"]}
         (gid,) = conn.execute(
-            "INSERT INTO giudizio (slug, fase, report_id, spec_versione, pipeline_versione, prop_eval_versione, opzioni, "
-            "esito_script, metriche, prelim, avvisi, output, giudici, autore) "
-            "VALUES (%s,'book',%s,%s,%s,%s,%s,%s,%s,'[]',%s,%s,%s,%s) RETURNING id",
-            (slug, report_id, rep["spec_versione"], pp["versione"], pe["versione"], json.dumps(opzioni),
+            "INSERT INTO giudizio (slug, fase, report_id, spec_versione, pipeline_versione, pipeline_tipo, "
+            "prop_eval_versione, opzioni, via, esito_script, metriche, prelim, avvisi, output, giudici, autore) "
+            "VALUES (%s,'prop',%s,%s,%s,'verifica_prop',%s,%s,%s,%s,%s,'[]',%s,%s,%s,%s) RETURNING id",
+            (slug, report_id, rep["spec_versione"], vp["versione"], pe["versione"], json.dumps(opzioni), r["via"],
              r["esito_script"], json.dumps(r["metriche"]), json.dumps(avvisi), r["output"],
              json.dumps(giudice.sha_giudici()), autore)).fetchone()
-        catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": "book",
+        catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": "prop",
                                                        "report_id": report_id, "esito_script": r["esito_script"]})
     return giudizio(conn, gid)
 
@@ -328,8 +329,10 @@ def verbale(conn: psycopg.Connection, giudizio_id: int, autore: str, esito: str 
             raise Rifiutata(str(err)) from None
         conn.execute("INSERT INTO verdetto (giudizio_id, slug, fase, esito, nota, autore) VALUES (%s,%s,%s,%s,%s,%s)",
                      (giudizio_id, g["slug"], g["fase"], e, (nota or "").strip() or None, autore))
-        catena.aggiungi(conn, s["catena"], "verdetto", {"idea": g["slug"], "giudizio_id": giudizio_id,
-                                                       "fase": g["fase"], "esito": e})
+        corpo = {"idea": g["slug"], "giudizio_id": giudizio_id, "fase": g["fase"], "esito": e}
+        if g["fase"] == "prop" and e == "passa":
+            corpo["via"] = g["via"]                      # book: entra nel book (LIVE); A: da sola (VALIDATED)
+        catena.aggiungi(conn, s["catena"], "verdetto", corpo)
     return giudizio(conn, giudizio_id)
 
 
@@ -342,23 +345,20 @@ def per_ruolo(g: dict, vede: bool) -> dict:
 
 
 def preregistrazione(conn: psycopg.Connection, slug: str, spec_versione: int) -> dict:
-    """Quello che stampava lab.py prereg: via e k dichiarati, le varianti IS già nella famiglia, il k che
-    userà la via B e la sua soglia t. Gli avvisi non bloccano il blocco della SPEC: sono da leggere."""
+    """Al blocco della SPEC: la famiglia e quante varianti IS ha già. Nessun gate lo usa più (la soglia t della
+    via B non c'è: decide il book), ma dice quante prove sono già state fatte sulla stessa idea: chi legge la
+    verifica lo deve sapere. Gli avvisi non bloccano il blocco della SPEC: sono da leggere."""
     testo = strategie.documento(conn, slug, "spec", spec_versione)["testo"]
     info = giudice.leggi_spec(testo)
     fam = famiglia(conn, slug)
     firme = {(s, firma_input(sett)) for s, sett in conn.execute(
         "SELECT slug, settings FROM report WHERE fase = 'is' AND slug = ANY(%s)", (fam,))}
     ha_is = any(s == slug for s, _ in firme)
-    k = max(info["k"], len(firme) + (0 if ha_is else 1))
-    pp = impostazioni.modello(conn, "pipeline_prop")
     avvisi = []
     if not info["blocco"]:
-        avvisi.append("manca il blocco '## Pre-registrazione' (via, k-varianti, attesa, kill, costi)")
-    if not re.search(r"^\s*[-*]?\s*via:", testo, re.M | re.I):
-        avvisi.append("manca la riga 'via:': si giudica come via A")
-    if k > info["k"]:
-        avvisi.append(f"k-varianti dichiarato {info['k']}, ma la famiglia ({', '.join(fam)}) ha già {len(firme)} "
-                      f"varianti IS: la via B userà k = {k}")
-    return {"via": info["via"], "k_dichiarato": info["k"], "varianti_is_famiglia": len(firme), "k": k,
-            "soglia_t_via_b": round(max(pp.via_b.t_min, giudice.soglia_k(k)), 2), "famiglia": fam, "avvisi": avvisi}
+        avvisi.append("manca il blocco '## Pre-registrazione' (attesa, costi)")
+    if re.search(r"^\s*[-*]?\s*via:", testo, re.M | re.I):
+        avvisi.append("la riga 'via:' non conta più: la costruzione non ha soglie di edge, e la verifica prop passa "
+                      "con la via A oppure con il book")
+    return {"famiglia": fam, "varianti_is_famiglia": len(firme), "k": len(firme) + (0 if ha_is else 1),
+            "k_dichiarato": info["k"], "avvisi": avvisi}

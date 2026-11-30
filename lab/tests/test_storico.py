@@ -110,11 +110,11 @@ def test_import_stato_archivio_e_book(conn):
                                                            "entrata": "0900-1215", "max_giorno": 4, "flat": True}),
                           ("is", ids["OBO_S2_IS_2020-2024.xlsx"], {}), ("oos", ids["OBO_S5_OOS_2025-2026.xlsx"], {})):
         vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
-    gb = vd.giudica_book(conn, "obo", ids["OBO_S5_OOS_2025-2026.xlsx"], 1,
+    gb = vd.giudica_prop(conn, "obo", ids["OBO_S5_OOS_2025-2026.xlsx"], 1,
                          [{"report_id": oos_dpb["id"], "micro": 2}], "giudice")
-    m = gb["metriche"]
-    assert (gb["esito_script"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
-        ("passa", 2.9, 6.5, -1104.0)
+    m = gb["metriche"]["book"]
+    assert (gb["esito_script"], gb["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
+        ("passa", "book", 2.9, 6.5, -1104.0)
     print(f"k trend_following = {k_tf}")
     es = [r["id"] for r in st.indice(conn, "orb_breakout_es")["report"] if r["fase"] == "is"]
     assert len(es) == 3 and vd.k_famiglia(conn, "orb_breakout_es", es[0]) >= 3

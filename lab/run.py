@@ -8,7 +8,7 @@ solo Mario e il giudice.
 | misura | perimetro.misura.periodo (2020-2024)       | legato a ipotesi o SPEC      | Mario, agente |
 | meccanica | come la misura, ma solo conteggi, giorni e orari (meccanica.py): non conta nel tetto | ipotesi o SPEC | Mario, agente |
 | s1     | gli ultimi s1_giorni di dati (meccanica)   | legato a una SPEC bloccata   | Mario, agente |
-| is     | pipeline_prop.finestre is_dal -> is_al     | legato a una SPEC bloccata   | Mario         |
+| is     | pipeline.finestre is_dal -> is_al          | legato a una SPEC bloccata   | Mario         |
 | oos    | oos_dal -> ultimo giorno completo          | legato a una SPEC bloccata   | Mario, giudice|
 
 Le regole, da misura.py, cli.py e perimetro.yaml:
@@ -117,8 +117,8 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
                 raise Rifiutata(f"tetto mensile raggiunto: {len(gia)} idee misurate in {mese} nella catena "
                                 f"{s['catena']} (massimo {tetto}, perimetro v{imp_v}). L'idea aspetta il mese prossimo")
         else:
-            pp = impostazioni.ultima(conn, "pipeline_prop")
-            imp_tipo, imp_v = "pipeline_prop", pp["versione"]
+            pp = impostazioni.ultima(conn, "pipeline")
+            imp_tipo, imp_v = "pipeline", pp["versione"]
         (rid,) = conn.execute(
             "INSERT INTO run (slug, tipo, codice_versione, parametri, impostazione_tipo, impostazione_versione, autore) "
             "VALUES (%s,%s,%s,%s,%s,%s,%s) RETURNING id",
@@ -130,12 +130,10 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
 
 
 def _oos_permesso(conn: psycopg.Connection, slug: str) -> None:
-    """L'OOS dal motore è il passo di pipeline: dopo l'IS passato, una volta sola."""
+    """L'OOS dal motore è il passo della costruzione: dopo l'IS valido, una volta sola."""
     from lab import verdetti
-    if (c := verdetti.chiusa(conn, slug)) is not None:
-        raise Rifiutata(f"{slug} è al cimitero ({c['fase']}): niente OOS")
-    if (verdetti.finale(conn, slug, "is") or {}).get("esito") != "passa":
-        raise Rifiutata("l'OOS si gira solo dopo l'IS passato")
+    if (verdetti.finale(conn, slug, "is") or {}).get("esito") not in verdetti.DEVE_ESSERE["is"]:
+        raise Rifiutata("l'OOS si gira solo dopo l'IS giudicato valido")
     if any(v["fase"] == "oos" and v["esito"] != "invalido" for v in verdetti._verdetti(conn, [slug])):
         raise Doppione(f"l'OOS di {slug} è già stato giudicato: non si rigira")
     rep = conn.execute("SELECT fonte FROM report WHERE slug = %s AND fase = 'oos' LIMIT 1", (slug,)).fetchone()

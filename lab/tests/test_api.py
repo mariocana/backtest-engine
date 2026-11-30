@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -102,7 +102,9 @@ def seminato(client, db_url):
 def test_impostazioni_elenco_e_lettura(seminato):
     el = seminato.get("/api/impostazioni", headers=h(AGENTE)).json()["impostazioni"]
     assert {i["tipo"]: i["versione"] for i in el} == {t: 1 for t in
-                                                      ("perimetro", "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded")}
+                                                      ("perimetro", "pipeline", "verifica_prop", "verifica_live",
+                                                       "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded")}
+    assert {i["tipo"] for i in el if i["superata_da"]} == {"pipeline_prop", "pipeline_live"}
     per = seminato.get("/api/impostazioni/perimetro", headers=h(AGENTE)).json()
     assert per["corpo"]["mercati"]["NQ"] == {"dati": True} and "origine_testo" not in per
     con = seminato.get("/api/impostazioni/perimetro", params={"testo": 1}, headers=h(MARIO)).json()
@@ -130,14 +132,14 @@ def test_impostazioni_scrittura_solo_mario(seminato):
 
 
 def test_impostazioni_schema_e_riferimenti_422(seminato):
-    corpo = seminato.get("/api/impostazioni/pipeline_prop", headers=h(MARIO)).json()["corpo"]
-    corpo["gate_is"]["wr_min"] = 155
-    r = seminato.post("/api/impostazioni/pipeline_prop", json={"corpo": corpo, "nota": "x", "base_versione": 1},
+    corpo = seminato.get("/api/impostazioni/verifica_prop", headers=h(MARIO)).json()["corpo"]
+    corpo["via_a"]["wr_min"] = 155
+    r = seminato.post("/api/impostazioni/verifica_prop", json={"corpo": corpo, "nota": "x", "base_versione": 1},
                       headers=h(MARIO))
     assert r.status_code == 422 and r.json()["detail"]["errore"] == "schema"
-    corpo["gate_is"]["wr_min"] = 55
+    corpo["via_a"]["wr_min"] = 55
     corpo["gate_marginale"]["prop"] = "nessuna"
-    r = seminato.post("/api/impostazioni/pipeline_prop", json={"corpo": corpo, "nota": "x", "base_versione": 1},
+    r = seminato.post("/api/impostazioni/verifica_prop", json={"corpo": corpo, "nota": "x", "base_versione": 1},
                       headers=h(MARIO))
     assert r.status_code == 422 and r.json()["detail"]["errore"] == "riferimento"
 
