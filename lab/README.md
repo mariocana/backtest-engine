@@ -417,6 +417,17 @@ API `POST /api/simulazioni`, `GET /api/simulazioni[/{id}]`; client `simula --str
 `simulazioni`; nella scheda Lab la pagina **Simulatore**. Il test confronta il risultato con `book_sim.py`
 lanciato a mano in multicharts sugli stessi report: stessi pass rate, stesso netto.
 
+## L'export nel repo (30/11/2026)
+
+Il bottone **ESPORTA NEL REPO** della scheda Lab (`lab/esporta.py`) scrive in `multicharts/lab/<slug>/`, per ogni
+strategia nata nel Lab (dalla SPEC in poi): `SPEC.md`, l'ultimo EasyLanguage e l'ultimo Python con il loro nome,
+`CHECKLIST_Stage1.md` e `stato.md` (stato, costruzione, verifiche, versioni: gli esiti, mai i numeri). È una copia
+generata, solo dal DB verso git: si sovrascrive, non si modifica a mano. Scrive solo i file cambiati, e non tocca
+quelli che non sono suoi. Il commit lo fa Mario. In locale la cartella è montata nel container (`LAB_EXPORT_DIR`,
+`mario-desk/locale/docker-compose.yml`); dove non c'è, il bottone **ZIP** scarica lo stesso export.
+API `GET/POST /api/export`, `GET /api/export.zip`, solo mario. Lo storico di lab.py non si esporta: è già in
+`multicharts/strategies/`. I report no: la loro copia è il backup del DB.
+
 ## Variabili
 
 | Variabile | Cosa |

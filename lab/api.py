@@ -22,6 +22,11 @@ Il simulatore delle prop (mario e giudice; lab/simulatore.py, in background come
          funded?: {sezione?, prop?, migliori?, soglie?, n_sim?}, titolo?}
     GET  /api/simulazioni                                     le ultime, con lo stato
     GET  /api/simulazioni/{id}                                la richiesta e il risultato
+
+L'export nel repo git (solo mario; lab/esporta.py): SPEC, codice, checklist e stato delle strategie del Lab.
+    GET  /api/export                                          dove scrive (LAB_EXPORT_DIR, o null: solo zip)
+    POST /api/export                                          scrive nella cartella montata: nuovi, cambiati, estranei
+    GET  /api/export.zip                                      lo stesso export, da scaricare
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -78,7 +83,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni, numeri, run, simulatore, strategie, verdetti
+from lab import auth, catena, db, esporta, impostazioni, numeri, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -366,6 +371,23 @@ class Live(BaseModel):
 def strategia_live(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Live):
     """Mario mette in live una strategia verificata, o la toglie: nessun verdetto lo fa al suo posto."""
     return _esegui(strategie.metti_live, c, slug, body.attiva, body.nota, r)
+
+
+@app.get("/api/export")
+def export_dove(r: Annotated[str, Depends(solo_mario)]):
+    d = esporta.cartella()
+    return {"cartella": str(d) if d else None, "montata": bool(d and d.is_dir())}
+
+
+@app.post("/api/export")
+def export_scrivi(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    return _esegui(esporta.scrivi, c)
+
+
+@app.get("/api/export.zip")
+def export_zip(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    return Response(esporta.zip_(c), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="lab-strategie.zip"'})
 
 
 @app.post("/api/simulazioni", status_code=201)
