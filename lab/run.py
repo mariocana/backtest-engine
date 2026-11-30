@@ -365,6 +365,9 @@ def ciclo(pool, ferma: threading.Event, pausa_s: float = 2.0) -> None:
             with pool.connection() as c:
                 recupera_interrotte(c)
                 fatta = esegui_prossima(c, nome)
+                if fatta is None:                           # niente run: le simulazioni (lab/simulatore.py)
+                    from lab import simulatore
+                    fatta = simulatore.esegui_prossima(c, nome)
         except Exception:                                   # noqa: BLE001 - il lavoratore non muore
             import traceback
             traceback.print_exc()

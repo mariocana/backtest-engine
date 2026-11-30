@@ -268,6 +268,10 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
    e `pipeline_live` restano per la storia. Il k non è più una soglia: il blocco della SPEC lo stampa come
    informazione. `/ricerca` non è toccata.
 
+10. **Il simulatore delle prop** (30/11/2026): scegli strategie (un report ciascuna), micro, prop e finestra; il
+    Lab fa girare in background le copie di book_sim e funded_sim con le regole di prop_eval e prop_funded e salva il
+    risultato. Non è un verdetto. La pagina Simulatore nella scheda Lab, `simula` nel client.
+
 ## Decisioni sul k
 
 - **Deciso (a), 29/11/2026**: si importano solo le due catene del registro (`trials.jsonl` e

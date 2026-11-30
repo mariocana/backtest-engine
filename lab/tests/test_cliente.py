@@ -2,6 +2,7 @@
 import contextlib
 import io
 import json
+import re
 import shutil
 import socket
 import subprocess
@@ -213,3 +214,20 @@ def test_lo_storico_dal_client(lab_url, db_url):
     assert " 3499  2.68  1.12   64%  3.01" in riga and " 1439  1.11   64%  1.86" in riga
     rc, _, err = lab("documento", "drift_pullback", "nota", "-", stdin="x")
     assert rc == 1 and "storico di lab.py" in err
+
+
+def test_il_simulatore_dal_client(lab_url, db_url):
+    from lab import db, storico
+    if not storico.PIPELINE.exists():
+        pytest.skip("serve multicharts")
+    with db.connetti(db_url) as c:
+        storico.importa(c, storico.piano([v for v in storico.MANIFESTO
+                                          if v.slug in ("drift_pullback", "overnight_bias_orb")]))
+    rc, out, err = lab("simula", "--strat", "drift_pullback", "--strat", "overnight_bias_orb", "--micro", "2/1,1/1",
+                       "--sim", "1000", "--dal", "2025-01-01", "--attendi", ruolo="giudice")
+    assert rc == 0, err
+    assert "SIMULAZIONE #1" in out and "· fatta" in out and "LucidFlex 50k" in out
+    assert re.search(r"^  2/1\s+-?\d+", out, re.M) and "correlazione del P&L giornaliero: drift_pullback/overnight_bias_orb" in out
+    assert "#1    fatta" in lab("simulazioni")[1]
+    rc, _, err = lab("simula", "--strat", "drift_pullback", ruolo="agente")
+    assert rc == 1 and "403" in err

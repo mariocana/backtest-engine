@@ -39,6 +39,12 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
   verifica                                          le catene di hash
+  simula --strat SLUG[:REPORT_ID][=0,1,2] ... [--micro 2/1/1,1/1/1] [--prop a,b] [--dal D] [--al D]
+         [--sim N] [--funded [SEZIONE]] [--titolo T] [--attendi]
+                                                    il simulatore delle prop (mario, giudice): pass rate iid e
+                                                    contiguo, edge zero, giorni, $ per funded; con --funded l'EV
+  simulazione <id> [--attendi]                      il risultato di una simulazione
+  simulazioni                                       le ultime simulazioni
 
 Lo storico (fase 8): le strategie di lab.py sono nella catena storico, in sola lettura, con i verdetti di
 lab.py e i loro report (i numeri). Un nuovo tentativo su una di loro è un'idea nuova con --madre.
@@ -359,6 +365,91 @@ def c_live(a):
     _stampa(a, r, f"{a.slug}: {'fuori dal live' if a.esce else 'in live'} ({r['stato']})")
 
 
+def _tab_simulazione(d) -> str:
+    t = [f"SIMULAZIONE #{d['id']} {d['titolo']} · {d['stato']}"
+         + (f" · {d['durata_s']:.0f} s" if d.get("durata_s") else "")]
+    ric = d["richiesta"]
+    t += [f"  {p['nome']}: {p['nome_file']} ({p['fase']})" for p in ric["strategie"]]
+    t += [f"  AVVISO: {x}" for x in ric.get("avvisi", [])]
+    if d["stato"] == "errore":
+        return "\n".join(t + [d.get("errore") or ""])
+    r = d.get("risultato")
+    if not r:
+        return "\n".join(t + ["  (non ancora fatta)"])
+    if r.get("correlazioni"):
+        t.append("  correlazione del P&L giornaliero: " + " · ".join(f"{c['a']}/{c['b']} {c['r']:.2f}"
+                                                                    for c in r["correlazioni"]))
+    nomi = "/".join(p["nome"][:6] for p in ric["strategie"])
+    for k, p in r["prop"].items():
+        t.append(f"\n{p['nome']} ({k}) · {p['giorni']} giorni {p['dal']} → {p['al']} · ${p['costo_tentativo'] or 0:.0f} "
+                 f"a tentativo · DLL ${p['dll'] or 0:.0f} · automazione {p['automazione']}")
+        t.append(f"  {nomi:20} {'net $':>9} {'t':>6} {'maxDD':>7} {'peggiore':>9} | {'iid':>6} {'(95%)':>13} "
+                 f"{'contig':>7} | {'edge0':>6} | {'gg':>4} {'$/funded':>9}")
+        for x in p["righe"]:
+            flag = (" DLL" if x["oltre_dll"] else "") + (" >max_micro" if x["oltre_max_micro"] else "")
+            costo = f"${x['costo']:.0f}" if x.get("costo") is not None else "n/d"
+            t.append(f"  {'/'.join(map(str, x['micro'])):20} {x['net']:9.0f} {x['t']:6.2f} {x['dd']:7.0f} "
+                     f"{x['peggiore']:9.0f} | {x['iid']:5.1f}% [{x['iid_lo']:4.1f}-{x['iid_hi']:4.1f}%] "
+                     f"{x['contiguo']:6.1f}% | {x['edge0']:5.1f}% | {x['gg']:4.0f} {costo:>9}{flag}")
+    if r.get("funded"):
+        f = r["funded"]
+        t.append(f"\nFUNDED {f['nome']} · split {100 * f['split']:.0f}% · {f['orizzonte_giorni']} giorni "
+                 "(EV = $ incassati dal trader per conto)")
+        t.append(f"  {'micro':20} {'pass':>6} {'soglia':>7} {'EV $':>7} {'mediana':>8} {'>=1 pay':>8} "
+                 f"{'bruciati':>9} {'EV/tentativo':>13}")
+        for x in f["righe"]:
+            m = x["migliore"]
+            t.append(f"  {'/'.join(map(str, x['micro'])):20} {x['pass_iid']:5.1f}% {m['soglia']:7.0f} {m['ev']:7.0f} "
+                     f"{m['mediana']:8.0f} {m['almeno1']:7.0f}% {m['bruciati']:8.0f}% {x['ev_tentativo']:13.0f}")
+    t.append("\nScelte sugli stessi dati: il pass rate vero sarà più basso. Non è un verdetto.")
+    return "\n".join(t)
+
+
+def _attendi_sim(a, sid):
+    while True:
+        d = get(a, f"/simulazioni/{sid}")
+        if d["stato"] in ("fatta", "errore"):
+            return d
+        time.sleep(3)
+
+
+def c_simula(a):
+    strat = []
+    for x in a.strat:
+        testa, _, griglia = x.partition("=")
+        slug, _, rid = testa.partition(":")
+        p = {"slug": slug}
+        if rid:
+            p["report_id"] = int(rid)
+        if griglia:
+            p["micro"] = [int(v) for v in griglia.split(",")]
+        strat.append(p)
+    corpo = {"strategie": strat, "titolo": a.titolo or "", "dal": a.dal, "al": a.al}
+    if a.micro:
+        corpo["micro"] = [[int(v) for v in c.split("/")] for c in a.micro.split(",")]
+    if a.prop:
+        corpo["prop"] = a.prop.split(",")
+    if a.sim:
+        corpo["n_sim"] = a.sim
+    if a.funded is not None:
+        corpo["funded"] = {"sezione": a.funded} if a.funded else {}
+    d = post(a, "/simulazioni", corpo)
+    if a.attendi:
+        d = _attendi_sim(a, d["id"])
+    _stampa(a, d, _tab_simulazione(d))
+
+
+def c_simulazione(a):
+    d = _attendi_sim(a, a.id) if a.attendi else get(a, f"/simulazioni/{a.id}")
+    _stampa(a, d, _tab_simulazione(d))
+
+
+def c_simulazioni(a):
+    el = get(a, "/simulazioni")["simulazioni"]
+    _stampa(a, el, "\n".join(f"#{x['id']:<4} {x['stato']:9} {x['chiesta_il'][:16]} {x['titolo']}" for x in el)
+            or "nessuna simulazione")
+
+
 def c_annota(a):
     r = post(a, "/note", {"slug": None if a.slug == "-" else a.slug, "testo": a.testo})
     _stampa(a, r, f"annotato ({'log generale' if a.slug == '-' else a.slug}, voce {r['seq']})")
@@ -419,6 +510,11 @@ def parser() -> argparse.ArgumentParser:
     cmd("uccidi", c_uccidi, A("slug"), A("--passo", required=True, choices=["critic", "measure", "user"]), A("--motivo", required=True))
     cmd("live", c_live, A("slug"), A("--nota", required=True), A("--esce", action="store_true"))
     cmd("annota", c_annota, A("slug"), A("testo"))
+    cmd("simula", c_simula, A("--strat", action="append", required=True), A("--micro"), A("--prop"), A("--dal"),
+        A("--al"), A("--sim", type=int), A("--funded", nargs="?", const=""), A("--titolo"),
+        A("--attendi", action="store_true"))
+    cmd("simulazione", c_simulazione, A("id", type=int), A("--attendi", action="store_true"))
+    cmd("simulazioni", c_simulazioni)
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
     return ap

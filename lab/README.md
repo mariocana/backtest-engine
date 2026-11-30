@@ -392,6 +392,31 @@ le run e i giudizi di prima puntano lì (colonna `pipeline_tipo`).
 OBO contro l'OOS di DPB dà gli stessi numeri, ora come verifica prop: passa con Δ iid 2,9, Δ contiguo 6,5,
 giornata peggiore −$1.104.
 
+## Il simulatore delle prop (30/11/2026)
+
+Mario sceglie le strategie, i micro, le prop e una finestra; il Lab gli dice come andrebbe il book e, se lo chiede,
+quanto rende il conto funded. `lab/simulatore.py`, migrazione 010.
+
+- **Le strategie**: una per riga, ciascuna con un report IS o OOS (di default il rappresentativo: l'OOS se c'è).
+- **I micro**: le combinazioni esplicite (`2/1/1`) o la griglia dei micro di ciascuna (di default 0, 1, 2, almeno
+  una accesa; al massimo 200 combinazioni).
+- **Le prop**: le chiavi di `prop_eval` (di default quella di `verifica_prop`). `prop_firms.ini` e
+  `prop_funded.ini` si generano dalla versione in vigore: la fonte delle regole è una sola, il Lab.
+- **I costi**: la commissione del contratto intero si legge dal foglio Settings del report e si toglie; quella del
+  micro viene dalla prop (`comm_rt`, per esempio MGC per l'oro; se il micro non c'è, `comm_micro_rt` con un avviso).
+- **Il conto**: le copie identiche di `book_sim.py` (pass rate iid con l'intervallo al 95%, contiguo, edge zero,
+  giorni al pass, $ per funded, netto, t, max DD, giornata peggiore, correlazioni) e, con `funded`, di
+  `funded_sim.py` sulle combinazioni con il pass rate più alto (EV dei payout per conto, con la soglia di prelievo
+  migliore, e l'EV a tentativo).
+- **In background**, lo stesso lavoratore delle run (dopo le run), in un processo a parte; il risultato resta salvato
+  con la richiesta (append-only: richiesta, presa, esito), si riapre e si confronta.
+- **Non è un verdetto**: non cambia lo stato di nessuna strategia. Solo mario e giudice.
+
+API `POST /api/simulazioni`, `GET /api/simulazioni[/{id}]`; client `simula --strat SLUG[:REPORT][=0,1,2] ...
+[--micro 2/1] [--prop a,b] [--dal] [--al] [--sim N] [--funded [SEZIONE]] --attendi`, `simulazione <id>`,
+`simulazioni`; nella scheda Lab la pagina **Simulatore**. Il test confronta il risultato con `book_sim.py`
+lanciato a mano in multicharts sugli stessi report: stessi pass rate, stesso netto.
+
 ## Variabili
 
 | Variabile | Cosa |

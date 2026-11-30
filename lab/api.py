@@ -16,6 +16,12 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/strategie                                       elenco con stato, passo e i numeri (?catena=)
     POST /api/strategie/{slug}/live {attiva, nota}            Mario la mette in live (o la toglie): solo mario
+
+Il simulatore delle prop (mario e giudice; lab/simulatore.py, in background come le run):
+    POST /api/simulazioni {strategie: [{slug, report_id?, micro?}], micro?, prop?, dal?, al?, n_sim?,
+         funded?: {sezione?, prop?, migliori?, soglie?, n_sim?}, titolo?}
+    GET  /api/simulazioni                                     le ultime, con lo stato
+    GET  /api/simulazioni/{id}                                la richiesta e il risultato
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -72,7 +78,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, impostazioni, numeri, run, strategie, verdetti
+from lab import auth, catena, db, impostazioni, numeri, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -360,6 +366,21 @@ class Live(BaseModel):
 def strategia_live(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Live):
     """Mario mette in live una strategia verificata, o la toglie: nessun verdetto lo fa al suo posto."""
     return _esegui(strategie.metti_live, c, slug, body.attiva, body.nota, r)
+
+
+@app.post("/api/simulazioni", status_code=201)
+def simulazione_nuova(r: Numeri, c: Conn, body: dict):
+    return _esegui(simulatore.chiedi, c, body, r)
+
+
+@app.get("/api/simulazioni")
+def simulazioni(r: Numeri, c: Conn, limite: Annotated[int, Query(ge=1, le=500)] = 100):
+    return {"simulazioni": simulatore.elenco(c, limite)}
+
+
+@app.get("/api/simulazioni/{simulazione_id}")
+def simulazione_leggi(r: Numeri, c: Conn, simulazione_id: int):
+    return _esegui(simulatore.leggi, c, simulazione_id)
 
 
 @app.post("/api/strategie/{slug}/uccidi")
