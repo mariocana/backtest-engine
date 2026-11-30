@@ -4,7 +4,7 @@ Ogni scrittura è una transazione sola: la riga nella sua tabella e la voce nell
 (stessa catena dell'idea: `registro` o `prova`). Il formato delle voci `idea` e `killed` è quello
 di research-engine/src/ricerca/registry.py, così le idee importate e quelle nuove si leggono uguali.
 
-Le regole, portate da registry.py, cli.py e multicharts/docs/lab.py:
+Le regole, portate da registry.py, cli.py e dal vecchio lab.py di multicharts:
 - un'idea nasce dentro il perimetro della versione in vigore, e ne salva il numero;
 - un'idea esiste una volta sola; una variante è un'idea nuova con `madre`;
 - un'idea uccisa non si riapre: niente SPEC, codice o report dopo l'uccisione (le note sì);

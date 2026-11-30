@@ -5,11 +5,14 @@
 | tipo          | da dove                                                                    |
 |---------------|----------------------------------------------------------------------------|
 | perimetro     | research-engine/perimetro.yaml                                             |
-| prop_eval     | multicharts/docs/prop_firms.ini, letto come prop_sim.leggi_prop()          |
-| prop_funded   | multicharts/docs/prop_funded.ini, letto come funded_sim.regole()           |
+| prop_eval     | lab/semi/prop_firms.ini, letto come prop_sim.leggi_prop()                  |
+| prop_funded   | lab/semi/prop_funded.ini, letto come funded_sim.regole()                   |
 | pipeline_prop | le soglie nel codice dei giudici (SOGLIE_PROP qui sotto, verificate dai test)  |
-|               | e gli stage di multicharts/docs/pipeline_status.json                       |
-| pipeline_live | la bozza multicharts/docs/pipeline_live.md (BOZZA_LIVE qui sotto)          |
+|               | e gli stage di lab/semi/pipeline_status.json                               |
+| pipeline_live | la bozza lab/semi/pipeline_live.md (BOZZA_LIVE qui sotto)                  |
+
+lab/semi/ (30/11/2026): i file da cui sono nate le impostazioni, portati da multicharts/docs quando sono stati
+tolti da lì. Servono solo a seminare un DB nuovo (e ai test): le impostazioni vere sono nel Lab, versionate.
 | pipeline      | la costruzione (30/11/2026): le finestre dell'ultima pipeline_prop, i passi   |
 | verifica_prop | via A, gate OOS, trade peggiore e gate marginale dell'ultima pipeline_prop    |
 | verifica_live | l'ultima pipeline_live (la bozza)                                          |
@@ -33,6 +36,7 @@ import yaml
 from lab import db, impostazioni
 
 TRADING_LAB = Path(__file__).resolve().parents[2]
+SEMI = Path(__file__).resolve().parent / "semi"
 
 # Le soglie che i giudici applicano oggi, nel codice (non nei documenti):
 #   check_report.FASI[2] e [3], lab.VIA_B_MIN_T e VIA_B_PEGGIORE, gate_marginale (SOGLIA_IID, criteri
@@ -149,21 +153,18 @@ def semi(lab: Path) -> list[tuple[str, dict, str, str, str | None]]:
     """(tipo, corpo, nota, origine, testo d'origine) nell'ordine giusto: prop_eval prima di pipeline_prop."""
     rel = lambda p: f"{p.relative_to(lab)} @ {_commit(p)}"
     per = lab / "research-engine" / "perimetro.yaml"
-    ev = lab / "multicharts" / "docs" / "prop_firms.ini"
-    fu = lab / "multicharts" / "docs" / "prop_funded.ini"
-    st = lab / "multicharts" / "docs" / "pipeline_status.json"
-    li = lab / "multicharts" / "docs" / "pipeline_live.md"
-    codice = [lab / "multicharts" / "docs" / f for f in ("check_report.py", "lab.py", "gate_marginale.py")]
+    ev, fu, st, li = SEMI / "prop_firms.ini", SEMI / "prop_funded.ini", SEMI / "pipeline_status.json", SEMI / "pipeline_live.md"
+    codice = [SEMI.parent / "giudici" / f for f in ("check_report.py", "gate_marginale.py")]
     return [
         ("perimetro", yaml.safe_load(per.read_text()),
          "Prima versione: research-engine/perimetro.yaml. Storia nei commenti del file: errori standard prop "
          "da 3,0 a 2,229 il 18/11/2026, minimo $10 al giorno per micro tolto il 28/11/2026.",
          rel(per), per.read_text()),
-        ("prop_eval", leggi_prop_eval(ev), "Prima versione: multicharts/docs/prop_firms.ini.", rel(ev), ev.read_text()),
-        ("prop_funded", leggi_prop_funded(fu), "Prima versione: multicharts/docs/prop_funded.ini.", rel(fu), fu.read_text()),
+        ("prop_eval", leggi_prop_eval(ev), "Prima versione: prop_firms.ini di multicharts.", rel(ev), ev.read_text()),
+        ("prop_funded", leggi_prop_funded(fu), "Prima versione: prop_funded.ini di multicharts.", rel(fu), fu.read_text()),
         ("pipeline_prop", leggi_pipeline_prop(st), NOTA_PROP,
          "; ".join(rel(p) for p in [*codice, st]), None),
-        ("pipeline_live", BOZZA_LIVE, "Prima versione: la bozza di multicharts/docs/pipeline_live.md (12/11/2026).",
+        ("pipeline_live", BOZZA_LIVE, "Prima versione: la bozza di pipeline_live.md di multicharts (12/11/2026).",
          rel(li), li.read_text()),
     ]
 

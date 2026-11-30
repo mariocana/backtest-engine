@@ -1,4 +1,4 @@
-"""Fase 8: le strategie di lab.py (multicharts/docs/pipeline_status.json) entrano nel Lab.
+"""Fase 8: le strategie di lab.py (pipeline_status.json, ora in lab/semi/) entrano nel Lab.
 
     DATABASE_URL=... python -m lab.storico --prova      # il piano, senza scrivere niente
     DATABASE_URL=... python -m lab.storico              # l'import (si può rilanciare: salta quelle già dentro)
@@ -33,11 +33,11 @@ from pathlib import Path
 import psycopg
 
 from lab import catena, db, impostazioni, report_mc, strategie
-from lab.semina import TRADING_LAB
+from lab.semina import SEMI, TRADING_LAB
 
 MC = TRADING_LAB / "multicharts"
 STRATEGIE_MC = MC / "strategies"
-PIPELINE = MC / "docs" / "pipeline_status.json"
+PIPELINE = SEMI / "pipeline_status.json"          # congelato: da multicharts/docs, tolto da lì il 30/11/2026
 AUTORE = "storico"
 # gli stadi di lab.py che hanno una fase nel Lab (4 migliorie, 6 bootstrap, 7 prop sim restano negli stadi)
 FASE_DI_STADIO = {"1": "s1", "2": "is", "5": "oos", "8": "book"}

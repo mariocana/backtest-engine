@@ -8,7 +8,7 @@ LAB_TOKEN_AGENTE, LAB_TOKEN_GIUDICE. --ruolo sceglie quale token usare ed è obb
 ricercatore, critico e coder usano agente, il judge usa giudice. Il server decide cosa ciascuno vede. Senza un
 default, un agente che dimentica il ruolo riceve un errore invece della vista di Mario.
 
-Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
+Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   stato [--idee] [--catena lavoro|registro|storico|prova|tutte] [--tutti]
                                                     le strategie (dalla SPEC in poi) e a che punto sono; con --idee
                                                     le idee, mai arrivate a una SPEC (ricerca status, lab.py stato);
@@ -39,6 +39,7 @@ Comandi (al posto di `ricerca ...` e `multicharts/docs/lab.py ...`):
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
   verifica                                          le catene di hash
+  regole                                            le regole in vigore: versioni, costruzione, verifiche, prop
   simula --strat SLUG[:REPORT_ID][=0,1,2] ... [--micro 2/1/1,1/1/1] [--prop a,b] [--dal D] [--al D]
          [--sim N] [--funded [SEZIONE]] [--titolo T] [--attendi]
                                                     il simulatore delle prop (mario, giudice): pass rate iid e
@@ -360,6 +361,11 @@ def c_uccidi(a):
     _stampa(a, r, f"{a.slug}: chiusa al passo {a.passo} ({r['stato']})")
 
 
+def c_regole(a):
+    r = get(a, "/regole")
+    _stampa(a, r, r["testo"])
+
+
 def c_live(a):
     r = post(a, f"/strategie/{q(a.slug)}/live", {"attiva": not a.esce, "nota": a.nota})
     _stampa(a, r, f"{a.slug}: {'fuori dal live' if a.esce else 'in live'} ({r['stato']})")
@@ -517,6 +523,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("simulazioni", c_simulazioni)
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
+    cmd("regole", c_regole)
     return ap
 
 

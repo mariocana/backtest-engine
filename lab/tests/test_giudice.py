@@ -1,52 +1,34 @@
 """Il giudice del Lab dà gli stessi verdetti di lab.py.
 
-- Le copie in lab/giudici/ sono identiche a multicharts/docs.
-- Le funzioni portate da lab.py danno lo stesso risultato delle originali.
+- Le funzioni portate da lab.py danno lo stesso risultato delle originali: i valori di lab.py sono fissati qui
+  (registrati il 30/11/2026, prima di togliere multicharts/docs: lab/giudici/ ora sono gli originali).
 - Test d'oro: ogni verdetto s1/is/oos scritto in multicharts/strategies/*/verdicts/ si rifà sullo stesso
   report e dà lo stesso esito dello script, con le stesse n, t e DD.
 """
-import importlib.util
 import re
-import sys
 from pathlib import Path
 
 import pytest
 
 from lab import giudice as g
 from lab.schemi import PipelineProp
-from lab.semina import SOGLIE_PROP, TRADING_LAB
+from lab.semina import SEMI, SOGLIE_PROP, TRADING_LAB
 
 MC = TRADING_LAB / "multicharts"
-DOCS = MC / "docs"
 PIPE = PipelineProp.model_validate(SOGLIE_PROP | {"stage": []})
 
-richiede_mc = pytest.mark.skipif(not (DOCS / "lab.py").exists(), reason="serve multicharts accanto a backtest-engine")
+richiede_mc = pytest.mark.skipif(not (MC / "strategies").exists(), reason="servono i report di multicharts/strategies")
 
 
-@pytest.fixture(scope="module")
-def lab_py():
-    spec = importlib.util.spec_from_file_location("mc_lab_py", DOCS / "lab.py")
-    m = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(m)
-    return m
-
-
-@richiede_mc
-@pytest.mark.parametrize("f", g.FILE_GIUDICI)
-def test_copie_identiche(f):
-    assert (g.GIUDICI / f).read_bytes() == (DOCS / f).read_bytes(), \
-        f"lab/giudici/{f} non è più uguale a multicharts/docs/{f}: ricopialo"
-
-
-@richiede_mc
-def test_leggi_spec_e_soglia_k_come_lab_py(lab_py, tmp_path):
-    for testo in ("# x\nvia: B\nk-varianti: 3\n", "- via: A | B\n", "nulla\n", "## Pre-registrazione\n* via: a\n"):
-        f = tmp_path / "SPEC.md"
-        f.write_text(testo)
-        mio, suo = g.leggi_spec(testo), lab_py.leggi_spec(str(f))
-        assert (mio["via"], mio["k"], mio["blocco"]) == (suo["via"], suo["k"], suo["blocco"])
-    for k in (1, 2, 5, 20, 50):
-        assert g.soglia_k(k) == lab_py.soglia_k(k)
+def test_leggi_spec_e_soglia_k_come_lab_py():
+    """Quello che dava lab.py (leggi_spec, soglia_k), fissato."""
+    for testo, suo in (("# x\nvia: B\nk-varianti: 3\n", ("B", 3, False)), ("- via: A | B\n", ("A|B", 1, False)),
+                       ("nulla\n", ("A", 1, False)), ("## Pre-registrazione\n* via: a\n", ("A", 1, True))):
+        mio = g.leggi_spec(testo)
+        assert (mio["via"], mio["k"], mio["blocco"]) == suo
+    for k, suo in ((1, 0.0), (2, 0.5641895835477911), (5, 1.1629644736405942), (20, 1.86747505979842),
+                   (50, 2.2490736293898443)):
+        assert g.soglia_k(k) == pytest.approx(suo, abs=1e-12)
 
 
 def _fm(path: Path) -> tuple[dict, str]:
@@ -98,18 +80,16 @@ def test_d_oro_stesso_verdetto_di_lab_py(vfile, stem, fase):
 
 
 @richiede_mc
-def test_controlli_s1_come_lab_py(lab_py):
+def test_controlli_s1_come_lab_py():
+    """lab.controlli_s1 sullo S1 di OBO dava passa, 33 trade, peggiore −$3.720: fissato."""
     rep = MC / "strategies/OvernightBiasORB/reports/OBO_S1_100gg.xlsx"
     x10 = MC / "strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx"
     if not rep.exists():
         pytest.skip("report S1 di OBO non presente")
-    sys.path.insert(0, str(DOCS))
-    try:
-        suo = lab_py.controlli_s1(str(rep), str(x10), "0900-1215", 4, True)
-    finally:
-        sys.path.remove(str(DOCS))
-    mio = g.controlli_s1(str(rep), str(x10), "0900-1215", 4, True, nome_x10=lab_py.rel(str(x10)))
-    assert mio == suo
+    testo, esito, metr = g.controlli_s1(str(rep), str(x10), "0900-1215", 4, True,
+                                        nome_x10="strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx")
+    assert (esito, metr) == ("passa", {"n": 33, "peggiore": -3720.0})
+    assert "OK   scaling x10 (strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx)" in testo
 
 
 def test_gate_con_soglie_cambiate():
@@ -137,16 +117,15 @@ def test_regole_del_verbale():
 
 # ---------------------------------------------------------------- book (fase 5b)
 
-@richiede_mc
 def test_ini_generato_si_legge_come_l_originale():
     from lab.semina import leggi_prop_eval
     ps = g._modulo("prop_sim")
     originale = ps.PROP_FILE
-    ps.PROP_FILE = str(DOCS / "prop_firms.ini")
+    ps.PROP_FILE = str(SEMI / "prop_firms.ini")
     vecchio = ps.leggi_prop()
     import tempfile
     with tempfile.NamedTemporaryFile("w", suffix=".ini", delete=False) as f:
-        f.write(g.ini_da_prop_eval(leggi_prop_eval(DOCS / "prop_firms.ini")))
+        f.write(g.ini_da_prop_eval(leggi_prop_eval(SEMI / "prop_firms.ini")))
     ps.PROP_FILE = f.name
     try:
         assert ps.leggi_prop() == vecchio
@@ -181,7 +160,7 @@ def test_d_oro_book_come_lab_py(vfile):
             cand = (p, (MC / p).read_bytes(), float(m))
         elif k == "--dal":
             dal = v
-    r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(DOCS / "prop_firms.ini"), dal=dal)
+    r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(SEMI / "prop_firms.ini"), dal=dal)
     d = re.search(r"differenza \(pp\)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)", testo)
     pegg = re.search(r"candidata: \$(-?[\d.]+)", testo)
     fm = dict(x.split(":", 1) for x in re.match(r"^---\n(.*?)\n---", testo, re.S).group(1).splitlines())

@@ -10,7 +10,7 @@ from lab.schemi import Perimetro
 
 @pytest.fixture
 def lab_dir():
-    if not (TRADING_LAB / "multicharts" / "docs" / "prop_firms.ini").exists():
+    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
         pytest.skip("servono research-engine e multicharts accanto a backtest-engine")
     return TRADING_LAB
 
@@ -32,8 +32,8 @@ def test_semina_crea_v1_di_ogni_tipo_e_si_puo_rilanciare(conn, lab_dir):
 
 def test_semina_tiene_il_file_originale(seminato, lab_dir):
     v = imp.versione(seminato, "prop_eval", 1, con_testo=True)
-    assert v["origine"].startswith("multicharts/docs/prop_firms.ini @ ")
-    assert v["origine_testo"] == (lab_dir / "multicharts/docs/prop_firms.ini").read_text()
+    assert v["origine"].startswith("backtest-engine/lab/semi/prop_firms.ini @ ")
+    assert v["origine_testo"] == (lab_dir / "backtest-engine/lab/semi/prop_firms.ini").read_text()
     assert "screenshot di Mario" in v["origine_testo"]                   # i commenti non si perdono
 
 

@@ -231,3 +231,13 @@ def test_il_simulatore_dal_client(lab_url, db_url):
     assert "#1    fatta" in lab("simulazioni")[1]
     rc, _, err = lab("simula", "--strat", "drift_pullback", ruolo="agente")
     assert rc == 1 and "403" in err
+
+
+def test_le_regole_dal_lab(lab_url):
+    """Le regole in vigore le dice il Lab, a tutti i ruoli: versioni, costruzione, verifiche, prop."""
+    rc, out, err = lab("regole", ruolo="agente")
+    assert rc == 0, err
+    assert "Versioni: pipeline v1, verifica_prop v1, verifica_live v1" in out
+    assert "**Nessun verdetto manda al cimitero**" in out and "**1. Meccanica**" in out
+    assert "IS con t ≥ 2.0, WR ≥ 55.0%" in out and "**LucidFlex 50k" in out and "Δ pass rate iid ≥ +2.0 pp" in out
+    assert "| `apex_50k_eod` |" in out

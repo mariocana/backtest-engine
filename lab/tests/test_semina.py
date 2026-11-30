@@ -1,28 +1,29 @@
-"""I valori seminati sono quelli che i giudici di oggi usano davvero: si confrontano col codice."""
+"""I valori seminati sono quelli che i giudici di oggi usano davvero: si confrontano col codice dei giudici
+(lab/giudici/, gli originali dal 30/11/2026) e con i file di lab/semi/."""
 import importlib.util
 import sys
 
 import pytest
 
-from lab.semina import SOGLIE_PROP, TRADING_LAB, leggi_prop_eval, leggi_prop_funded
+from lab.semina import SEMI, SOGLIE_PROP, TRADING_LAB, leggi_prop_eval, leggi_prop_funded
 
-DOCS = TRADING_LAB / "multicharts" / "docs"
+GIUDICI = SEMI.parent / "giudici"
 
 
 @pytest.fixture(scope="module")
 def mc():
-    if not (DOCS / "check_report.py").exists():
-        pytest.skip("serve multicharts accanto a backtest-engine")
-    sys.path.insert(0, str(DOCS))
+    sys.path.insert(0, str(GIUDICI))
     mods = {}
-    for nome in ("check_report", "prop_sim", "gate_marginale", "funded_sim"):
-        spec = importlib.util.spec_from_file_location(f"_mc_{nome}", DOCS / f"{nome}.py")
+    for nome in ("check_report", "prop_sim", "gate_marginale", "audit_stress", "funded_sim"):
+        spec = importlib.util.spec_from_file_location(f"_mc_{nome}", GIUDICI / f"{nome}.py")
         m = importlib.util.module_from_spec(spec)
+        sys.modules.setdefault(nome, m)
         spec.loader.exec_module(m)
         mods[nome] = m
-    sys.modules.setdefault("prop_sim", mods["prop_sim"])
+    mods["prop_sim"].PROP_FILE = str(SEMI / "prop_firms.ini")      # i giudici leggono l'ini accanto a sé
+    mods["funded_sim"].QUI = str(SEMI)
     yield mods
-    sys.path.remove(str(DOCS))
+    sys.path.remove(str(GIUDICI))
 
 
 def _criterio(mc, fase, i, **m):
@@ -49,8 +50,8 @@ def test_gate_oos_come_check_report(mc):
 
 
 def test_via_b_e_finestre_come_lab_ed_esegui():
-    testo = (DOCS / "lab.py").read_text()
-    assert "VIA_B_MIN_T = 0.5" in testo and "VIA_B_PEGGIORE = 500.0" in testo
+    # lab.py (tolto il 30/11/2026) aveva VIA_B_MIN_T = 0.5 e VIA_B_PEGGIORE = 500.0
+    assert (SOGLIE_PROP["via_b"]["t_min"], SOGLIE_PROP["via_b"]["trade_peggiore_per_micro_max"]) == (0.5, 500.0)
     import esegui
     f = SOGLIE_PROP["finestre"]
     assert (str(esegui.IS[0]), str(esegui.IS[1]), str(esegui.OOS_DAL)) == (f["is_dal"], f["is_al"], f["oos_dal"])
@@ -65,7 +66,7 @@ def test_gate_marginale_come_il_codice(mc):
 
 def test_prop_eval_come_leggi_prop(mc):
     vecchio = mc["prop_sim"].leggi_prop()
-    nuovo = leggi_prop_eval(DOCS / "prop_firms.ini")["programmi"]
+    nuovo = leggi_prop_eval(SEMI / "prop_firms.ini")["programmi"]
     assert vecchio.keys() == nuovo.keys()
     for k, p in vecchio.items():
         n = nuovo[k]
@@ -80,7 +81,7 @@ def test_prop_eval_come_leggi_prop(mc):
 
 
 def test_prop_funded_come_regole(mc):
-    for sezione, n in leggi_prop_funded(DOCS / "prop_funded.ini")["programmi"].items():
+    for sezione, n in leggi_prop_funded(SEMI / "prop_funded.ini")["programmi"].items():
         vecchio = mc["funded_sim"].regole(sezione)
         for k, v in vecchio.items():
             assert v == n[k], (sezione, k)

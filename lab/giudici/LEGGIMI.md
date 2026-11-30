@@ -1,13 +1,10 @@
-# I giudici di multicharts, copiati senza modifiche
+# I giudici e i simulatori del Lab
 
-`check_report.py`, `prop_sim.py` e `gate_marginale.py` sono copie identiche, byte per byte, di
-`multicharts/docs/` (commit a0ffde5). Dal 30/11/2026 anche i simulatori `book_sim.py`, `audit_stress.py` e
-`funded_sim.py`, che usa il simulatore del Lab (`lab/simulatore.py`).
-Il servizio su Railway non ha il repo multicharts, quindi li porta con sé.
+`check_report.py`, `prop_sim.py`, `gate_marginale.py`, `book_sim.py`, `audit_stress.py` e `funded_sim.py` sono
+nati in `multicharts/docs/`. Dal 30/11/2026 gli originali sono **questi**: multicharts/docs è stato tolto e il Lab
+comanda. Si cambiano qui, con un commit; ogni verdetto e ogni simulazione salvano lo sha della copia usata.
 
-**Non si modificano qui.** Si cambiano in multicharts e si ricopiano: `lab/tests/test_giudice.py` e
-`lab/tests/test_simulatore.py` falliscono se le copie non sono più identiche agli originali.
-
-- **Le misure** le fanno queste copie, sempre.
-- **Le soglie** vengono dalla versione di `pipeline_prop` del giudizio (`lab/giudice.py`), che le applica alle
-  misure, così una soglia cambiata nelle impostazioni vale davvero.
+- **Le misure** le fanno questi file, sempre.
+- **Le soglie e le regole delle prop** vengono dalle impostazioni versionate del Lab (`lab/giudice.py`,
+  `lab/simulatore.py` generano prop_firms.ini e prop_funded.ini), così una soglia cambiata vale davvero.
+- I test d'oro (`lab/tests/test_giudice.py`) rifanno i verdetti di lab.py sui report di multicharts/strategies.

@@ -1,4 +1,4 @@
-"""Il giudizio di un report, senza DB: quello che fa `lab.py giudica` (multicharts/docs), sui byte del report.
+"""Il giudizio di un report, senza DB: quello che faceva `lab.py giudica` (multicharts, tolto il 30/11/2026), sui byte del report.
 
 - Le MISURE le fanno le copie identiche dei giudici in lab/giudici/ (check_report.leggi, misura,
   preliminari, rapporto).

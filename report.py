@@ -1,6 +1,6 @@
 """Un report .xlsx con la forma di quello di MultiCharts, da una lista di trade del motore.
 
-Stessi fogli e colonne che leggono check_report.py, lab.py, gate_marginale.py e book_sim.py: la
+Stessi fogli e colonne che leggono i giudici del Lab (check_report.py, gate_marginale.py, book_sim.py): la
 pipeline non distingue un report del motore da uno di MC, se non per la riga `Fonte` di Settings.
 P&L come MC: contratti NQ full-size, valore del punto e commissione per lato nel P&L di ogni trade.
 """

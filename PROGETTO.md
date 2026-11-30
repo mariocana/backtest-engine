@@ -272,6 +272,10 @@ solo nel Lab. Fino alla fase 7 `/ricerca` non registra idee: si usano l'API o la
     Lab fa girare in background le copie di book_sim e funded_sim con le regole di prop_eval e prop_funded e salva il
     risultato. Non è un verdetto. La pagina Simulatore nella scheda Lab, `simula` nel client.
 
+11. **Il Lab comanda** (30/11/2026): l'export nel repo (bottone ESPORTA, `multicharts/lab/`), le regole in vigore
+    da `GET /api/regole` al posto dei documenti, multicharts/docs ripulito (restano i quattro documenti di
+    `/ricerca`), gli originali dei giudici in `lab/giudici/`, i semi delle impostazioni in `lab/semi/`.
+
 ## Decisioni sul k
 
 - **Deciso (a), 29/11/2026**: si importano solo le due catene del registro (`trials.jsonl` e

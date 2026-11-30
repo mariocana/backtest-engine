@@ -1,6 +1,6 @@
 """Il Performance Report .xlsx di MultiCharts: Settings e List of Trades.
 
-Legge come mc_report.trade() e check_report.leggi() (multicharts/docs), senza dipendere da loro:
+Legge come mc_report.trade() e check_report.leggi() (lab/giudici), senza dipendere da loro:
 il servizio su Railway non ha il repo multicharts.
 
 - Settings: coppie nome/valore (input della strategia, commissione, Bar Magnifier, Export Time...).

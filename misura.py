@@ -9,7 +9,7 @@ definizione delle SPEC (DriftPullback: WR 63,5%, R:R 0,640, null 61,0%, eccesso 
 dipende dal rapporto target/stop: cambiarlo sposta WR e null insieme.
 
 Perche' dai trade del motore e non da un indicatore. I tre bug del 17/10/2026
-(docs/bug_misura_primo_tocco.md) stavano tutti negli indicatori di misura: tie-break dentro la
+(il bug del primo tocco, 2026) stavano tutti negli indicatori di misura: tie-break dentro la
 barra, non risolti esclusi, caso calcolato sulla geometria di progetto. Qui non esistono:
   - il motore risolve stop e target sul percorso a 1 minuto, come il Bar Magnifier;
   - ogni trade conta, anche quelli chiusi a tempo: niente "non risolti";

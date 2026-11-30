@@ -92,7 +92,7 @@ def test_token_uguali_rifiutati(monkeypatch):
 @pytest.fixture
 def seminato(client, db_url):
     from lab.semina import TRADING_LAB, semina
-    if not (TRADING_LAB / "multicharts" / "docs" / "prop_firms.ini").exists():
+    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
         pytest.skip("servono research-engine e multicharts accanto a backtest-engine")
     with db.connetti(db_url) as c:
         semina(c)

@@ -1,6 +1,7 @@
 """Il simulatore: sui report veri (DPB, Gold, Overnight Bias dallo storico) dà gli stessi numeri di book_sim.py
-lanciato a mano in multicharts, con le stesse regole e gli stessi costi."""
+lanciato a mano (la copia di lab/giudici, con prop_firms.ini di lab/semi), con le stesse regole e gli stessi costi."""
 import re
+import shutil
 import subprocess
 import sys
 
@@ -8,12 +9,11 @@ import pytest
 
 from lab import simulatore, storico
 from lab import strategie as st
-from lab.semina import TRADING_LAB, semina
+from lab.semina import SEMI, TRADING_LAB, semina
 from lab.strategie import Rifiutata
 
-DOCS = TRADING_LAB / "multicharts" / "docs"
-pytestmark = pytest.mark.skipif(not (DOCS / "book_sim.py").exists() or not storico.PIPELINE.exists(),
-                                reason="servono multicharts e i suoi report")
+pytestmark = pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
+                                reason="servono i report di multicharts/strategies")
 BOOK = ("drift_pullback", "gold_asian_range", "overnight_bias_orb")
 
 
@@ -24,12 +24,7 @@ def lab(conn):
     return conn
 
 
-def test_copie_identiche():
-    for f in simulatore.SIMULATORI:
-        assert (simulatore.giudice.GIUDICI / f).read_bytes() == (DOCS / f).read_bytes(), f"ricopia {f}"
-
-
-def test_come_book_sim_a_mano(lab):
+def test_come_book_sim_a_mano(lab, tmp_path):
     micro = [[2, 0, 0], [1, 1, 1], [2, 1, 1]]
     s = simulatore.chiedi(lab, {"strategie": [{"slug": x} for x in BOOK], "micro": micro, "dal": "2025-01-01",
                                 "al": "2026-10-15", "n_sim": 2000,
@@ -48,13 +43,16 @@ def test_come_book_sim_a_mano(lab):
     fu = f["risultato"]["funded"]
     assert fu["sezione"] == "lucidflex_50k_funded" and len(fu["righe"]) == 1 and fu["righe"][0]["migliore"]["soglia"] == 3000
 
-    # lo stesso conto con book_sim.py di multicharts, a mano
+    # lo stesso conto con book_sim.py lanciato a mano, con il prop_firms.ini di partenza
+    for f in simulatore.FILE:
+        shutil.copy(simulatore.giudice.GIUDICI / f, tmp_path / f)
+    shutil.copy(SEMI / "prop_firms.ini", tmp_path / "prop_firms.ini")
     rep = {p["slug"]: st.report(lab, p["report_id"], con_trade=False)["nome_file"] for p in s["richiesta"]["strategie"]}
     cart = {"drift_pullback": "DriftPullback", "gold_asian_range": "GoldAsianRange", "overnight_bias_orb": "OvernightBiasORB"}
     arg = []
     for slug, extra in (("drift_pullback", ""), ("gold_asian_range", ":25:MGC"), ("overnight_bias_orb", "")):
         arg += ["--strat", f"{slug}=strategies/{cart[slug]}/reports/{rep[slug]}{extra}"]
-    out = subprocess.run([sys.executable, str(DOCS / "book_sim.py"), *arg, "--micro", "2/0/0,1/1/1,2/1/1",
+    out = subprocess.run([sys.executable, str(tmp_path / "book_sim.py"), *arg, "--micro", "2/0/0,1/1/1,2/1/1",
                           "--dal", "2025-01-01", "--al", "2026-10-15", "--sim", "2000"],
                          cwd=TRADING_LAB / "multicharts", capture_output=True, text=True, check=True).stdout
     for r in p["righe"]:

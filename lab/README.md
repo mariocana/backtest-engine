@@ -428,6 +428,19 @@ quelli che non sono suoi. Il commit lo fa Mario. In locale la cartella è montat
 API `GET/POST /api/export`, `GET /api/export.zip`, solo mario. Lo storico di lab.py non si esporta: è già in
 `multicharts/strategies/`. I report no: la loro copia è il backup del DB.
 
+## Le regole le dice il Lab (30/11/2026)
+
+`GET /api/regole` (client `regole`, tutti i ruoli; `lab/regole.py`): le versioni in vigore delle impostazioni, le
+regole fisse del codice (costruzione, OOS una volta, nessun cimitero automatico, LIVE deciso da Mario...), le
+soglie della costruzione e della verifica prop, lo stato della verifica live e la tabella delle prop. Prende il posto
+dei documenti di multicharts/docs (pipeline_semplice.md, prop_vs_live.md, factory_trading.md), tolti il 30/11/2026:
+skill e agenti leggono qui, e una regola cambia solo con una versione nuova delle impostazioni.
+
+Con loro sono stati tolti da multicharts/docs anche lab.py e gli originali dei giudici e dei simulatori: gli
+originali ora sono `lab/giudici/` (LEGGIMI.md lì), e i file da cui sono nate le impostazioni (prop_firms.ini,
+prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, solo per seminare un DB nuovo e per i
+test. In multicharts/docs restano i quattro documenti di `/ricerca`, finché non si lavora su `/ricerca`.
+
 ## Variabili
 
 | Variabile | Cosa |

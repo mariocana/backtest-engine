@@ -8,7 +8,7 @@ Finestre: s1 = gli ultimi 100 giorni di dati (con anche il report x10, per lo sc
 is = 2020-01-01 -> 2024-12-31; oos = 2025-01-01 -> ultimo giorno completo dei dati.
 File: <cartella della SPEC>/reports/<PREF>_S1_100gg_motore.xlsx (e _x10), <PREF>_S2_IS_2020-2024_motore.xlsx,
 <PREF>_S5_OOS_2025-<anno>_motore.xlsx. Il suffisso _motore e' un rerun per il k di lab.py, non una
-variante. Poi: python3 multicharts/docs/lab.py giudica <SPEC> <fase> <report> come per MC.
+variante. Nel Lab le run s1, is, oos le fa `cliente.py run`, e il judge `cliente.py giudica`.
 
 --set Nome=valore cambia un input (numeri, true/false); va scritto nella SPEC, come su MC.
 --pref XYZ sceglie il prefisso dei file (default: il nome della strategia in maiuscolo).
@@ -83,7 +83,7 @@ def main():
         path = os.path.join(cartella, base + '.xlsx')
         net = report.scrivi(path, tr, st, p, a.strategia, comp, dal, al)
         print('%s: %d trade, net $%.0f, %s -> %s' % (mostra(path), len(tr), net, dal, al))
-    print('Ora: python3 multicharts/docs/lab.py giudica %s %s %s%s' % (
+    print('Ora: carica il report nel Lab e giudicalo (cliente.py report / giudica) %s %s %s%s' % (
         mostra(os.path.abspath(a.spec)), a.fase, mostra(os.path.join(cartella, giri[0][1] + '.xlsx')),
         ' --x10 %s' % mostra(os.path.join(cartella, giri[1][1] + '.xlsx')) if a.fase == 's1' else ''))
 

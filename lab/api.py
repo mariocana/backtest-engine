@@ -14,6 +14,7 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
     POST /api/impostazioni/{tipo}             solo Mario: {corpo, nota, base_versione} -> la versione successiva
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
+    GET  /api/regole                                          le regole in vigore: versioni, regole fisse, soglie, prop
     GET  /api/strategie                                       elenco con stato, passo e i numeri (?catena=)
     POST /api/strategie/{slug}/live {attiva, nota}            Mario la mette in live (o la toglie): solo mario
 
@@ -83,7 +84,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel
 
-from lab import auth, catena, db, esporta, impostazioni, numeri, run, simulatore, strategie, verdetti
+from lab import auth, catena, db, esporta, impostazioni, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -371,6 +372,12 @@ class Live(BaseModel):
 def strategia_live(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Live):
     """Mario mette in live una strategia verificata, o la toglie: nessun verdetto lo fa al suo posto."""
     return _esegui(strategie.metti_live, c, slug, body.attiva, body.nota, r)
+
+
+@app.get("/api/regole")
+def regole_in_vigore(r: Ruolo, c: Conn):
+    """Quale versione e quali condizioni sono attive: al posto dei documenti, per Mario, le skill e gli agenti."""
+    return regole.regole(c)
 
 
 @app.get("/api/export")
