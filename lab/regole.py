@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import psycopg
 
-from lab import impostazioni
+from lab import impostazioni, sentinella
 
 REGOLE_FISSE = [
     "Una strategia si **costruisce** una volta sola, senza destinazione: SPEC → s1 → IS → OOS. La costruzione "
@@ -33,6 +33,11 @@ REGOLE_FISSE = [
     "Le varianti di una famiglia (madre e discendenti) si contano: più prove sulla stessa idea vogliono dire più "
     "fortuna possibile nei numeri (il blocco della SPEC lo stampa).",
     "Chi scrive le strategie (ruolo agente) non vede numeri, report, dossier e verdetti con i loro numeri.",
+    "**I conti** (eval, funded, live) stanno nel Lab, con le loro versioni e i file: li vede solo Mario (catena "
+    "`conti`). Un conto si guarda dal vivo solo se ha il **numero del conto** del broker.",
+    "**La sentinella** (live_sentinel, sul VPS) guarda i conti aperti con le regole che le manda il Lab "
+    "(`regole.json`: la prop del giorno d'apertura, il picco del trailing, le soglie degli avvisi) e avvisa su "
+    "Telegram; il Lab importa il suo diario. Non decide niente e non tocca gli ordini.",
 ]
 
 
@@ -72,6 +77,14 @@ def regole(conn: psycopg.Connection) -> dict:
               f"## La prova d'ingresso nel portafoglio live (verifica_live v{v['verifica_live']['versione']})", "",
               "Non ancora attiva" + (" (è una bozza)" if vl.get("bozza") else "") + ": per il live ogni versione è "
               "'da provare'.", "",
+              "## I conti e la sentinella", "",
+              "La sentinella guarda i conti **aperti** (eval e funded) che hanno il numero del conto; le eval con le "
+              "regole della prop alla versione di prop_eval dell'apertura (MLL con trailing e lock, DLL, target, max "
+              "micro), funded e live solo per i dati che arrivano.", "",
+              f"Avvisi: **attenzione** sotto il {sentinella.AVVISI['soglie'][0]:.0%} del margine (MLL o DLL) rimasto, "
+              f"**pericolo** sotto il {sentinella.AVVISI['soglie'][1]:.0%}, **sfondato** a zero; **fermo** dopo "
+              f"{sentinella.AVVISI['soglia_fermo_s'] // 60} minuti senza dati a mercato aperto. Uno per conto, giornata, "
+              "regola e livello.", "",
               f"## Le prop (prop_eval v{v['prop_eval']['versione']})", "",
               "| chiave | nome | conto | target | MLL | DLL | trailing | $ tentativo | max micro | automazione |",
               "|---|---|---|---|---|---|---|---|---|---|"]

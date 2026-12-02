@@ -254,3 +254,27 @@ def test_le_destinazioni_dal_client(lab_url):
     rc, _, err = lab("destinazione", ruolo="agente")
     assert rc == 1 and "403" in err
     assert "Blocco morbido sul book" in lab("regole")[1]
+
+
+def test_conti_e_sentinella_dal_client(lab_url, db_url):
+    import json as _json
+
+    from lab import conti, db
+    assert lab("idea", "fine_mese", "--titolo", "Flussi di fine mese", "--porta", "user", "--orizzonte", "intraday",
+               "--mercato", "NQ")[0] == 0
+    with db.connetti(db_url) as c:
+        conti.apri(c, "e1", "prop", {"prop": "lucidflex_50k", "prop_eval_versione": 1, "account_id": "LTX1",
+                                     "strategie": [{"slug": "fine_mese", "micro": 1}]}, "eval", "mario")
+        for n, (tipo, d) in enumerate([("foto", {"account": "LTX1", "conto": "e1", "equity": 49700, "limite": 48000,
+                                                 "distanza": 1700, "mll": 2000}),
+                                       ("avviso", {"account": "LTX1", "conto": "e1", "livello": "attenzione",
+                                                   "codice": "mll", "testo": "LucidFlex: mancano $900 al MLL"}),
+                                       ("battito", {"mercato_aperto": True, "regole": "2026-12-02T10:00:00+00:00"})], 1):
+            c.execute("INSERT INTO sentinella_riga (file, riga, tipo, ts, account, conto, dati) VALUES "
+                      "('2026-12-02/diario_20261202T15.jsonl', %s, %s, '2026-12-02T15:00:00+00', %s, %s, %s)",
+                      (n, tipo, d.get("account"), d.get("conto"), _json.dumps(d | {"tipo": tipo})))
+    rc, out, _ = lab("conti")
+    assert rc == 0 and "equity $49,700.00, MLL a $1,700.00 (limite $48,000.00), 1 avviso" in out
+    rc, out, _ = lab("sentinella")
+    assert rc == 0 and "non collegata" in out and "e1: equity $49,700.00" in out and "mancano $900" in out
+    assert lab("sentinella", ruolo="agente")[0] != 0

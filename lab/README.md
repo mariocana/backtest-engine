@@ -3,6 +3,24 @@
 Registro di ricerca, pipeline e run del motore in un servizio solo, accanto al motore. Il progetto completo è in
 `PROGETTO.md` (radice di backtest-engine). I file del motore (`motore.py`, `dati.py`, …) non si toccano.
 
+## Il Lab oggi (02/12/2026)
+
+Le sezioni dopo questa sono in ordine di data e raccontano come ci si è arrivati: dove una cosa è cambiata c'è
+scritto *superato*. Oggi il Lab è così:
+- **La costruzione** (una volta, senza destinazione): idea → SPEC bloccata → s1 (passa o bug) → IS → OOS (validi
+  se i preliminari tornano, nessuna soglia di edge; l'OOS si guarda una volta). Le versioni di una strategia sono le
+  righe della stessa famiglia. Una strategia non ha uno stato di giudizio: restano il passo, i verdetti s1/IS/OOS,
+  i numeri; la uccide solo Mario.
+- **Le destinazioni** (tab Prop e Live del desk): per ogni versione uno stato calcolato (esclusa, attiva, pronta,
+  non entra, da riprovare, da provare) dalla **prova d'ingresso** contro il book in vigore e dalle esclusioni. Il
+  book è l'impostazione `book`: una versione nuova ci entra con una prova passata o una deroga.
+- **Il simulatore** delle prop: combinazioni di versioni, micro e prop; non decide niente, si conta.
+- **I conti** (eval, funded, live): nel Lab, versionati, con i file; catena `conti`, solo Mario.
+- **La sentinella** (`live_sentinel`, sul VPS): il Lab le manda le regole dei conti aperti e ne importa il diario;
+  i conti mostrano il dato dal vivo.
+- **Le regole** in vigore le dice il Lab (`GET /api/regole`, `cliente.py regole`); le soglie sono impostazioni
+  versionate. Lo storico di lab.py è nella catena `storico`, in sola lettura.
+
 ## Fase 1 (29/11/2026): la catena degli eventi
 
 - **`evento`**:
@@ -89,7 +107,7 @@ dell'idea (`registro` o `prova`), nella stessa transazione.
   `DEFAULT`, e import solo di `datetime math statistics collections itertools functools bisect`; niente
   `open`, `eval`, `exec`, dunder. Non è una sandbox: l'isolamento vero è il processo separato della fase 4.
 - **Stato**: si calcola dagli eventi. IDEA, TESTING o DEBUNKED, più il passo più avanti raggiunto.
-  VALIDATED e LIVE arrivano con i verdetti della fase 5.
+  VALIDATED e LIVE arrivano con i verdetti della fase 5. *(Superato il 02/12/2026: vedi «Niente stato di giudizio».)*
 
 **Cosa può fare il ruolo agente**:
 - crea idee;
@@ -220,7 +238,7 @@ script, la stessa via e gli stessi n, t e DD.
 - **Preliminari:** un preliminare NO obbliga a invalido.
 - **Cimitero:** una fase non passata manda la strategia al cimitero, cioè DEBUNKED e niente nuovi giudizi, senza
   un'uccisione inventata. Riaprirla è un'ipotesi nuova con `madre`.
-- **Stato:** l'OOS passato fa VALIDATED; LIVE arriva con il book (fase 5b).
+- **Stato:** l'OOS passato fa VALIDATED; LIVE arriva con il book (fase 5b). *(Superato il 02/12/2026: vedi «Niente stato di giudizio».)*
 
 **Il ruolo giudice** (`LAB_TOKEN_GIUDICE`):
 - vede report, trade, metriche, dossier e note;
@@ -237,6 +255,9 @@ Chi vede i numeri lo decide un solo predicato, `auth.vede_numeri`. L'agente vede
 
 ## Fase 5b (29/11/2026): book, OOS dal motore, replica, LIVE
 
+*(Superato il 02/12/2026: il gate marginale non è più un giudizio. Lo calcola la prova d'ingresso contro il book
+in vigore, vedi «Le destinazioni»; la fase `book` dei giudizi è stata tolta.)*
+
 **Il gate marginale (fase 3b).** `POST /api/strategie/{slug}/giudizi` con `fase: "book"`, l'OOS della candidata
 (`report_id`, `micro`) e il book di riferimento (`book: [{report_id, micro, costo_report?, costo_micro?}]`), come
 `lab.py giudica book --book ... --cand ...`.
@@ -248,7 +269,7 @@ Chi vede i numeri lo decide un solo predicato, `auth.vede_numeri`. L'agente vede
   da quelle del codice, il giudizio lo segnala.
 - **Test d'oro:** i tre book reali (OBO, First5PreOpen, VaultBreak v8) danno gli stessi Δ iid, Δ contiguo,
   giornata peggiore ed esito dei verdetti di multicharts.
-- **Stato:** il book passato porta a LIVE.
+- **Stato:** il book passato porta a LIVE. *(Superato il 02/12/2026: vedi «Niente stato di giudizio».)*
 
 **L'OOS dal motore** (`run` di tipo `oos`):
 - è il passo di pipeline: solo dopo l'IS passato, una volta sola. Il server rifiuta la run se:
@@ -318,7 +339,8 @@ DATABASE_URL=... uv run python -m lab.storico             # l'import (rilanciabi
 - slug e madre (le famiglie, che il k della via B conta);
 - cartella, SPEC, EasyLanguage, Python del motore, checklist;
 - lo stato: DriftPullback e Overnight Bias ORB LIVE (il book), VaultBreak v8 VALIDATED (fuori dal book), le
-  altre DEBUNKED. È una decisione di Mario e non si ricava dagli stadi;
+  altre DEBUNKED. È una decisione di Mario e non si ricava dagli stadi *(dal 02/12/2026 conta solo DEBUNKED,
+  cioè uccisa: il resto lo dicono il book e le prove d'ingresso storiche)*;
 - `rapp`: il report IS e OOS che lab.py aveva giudicato, quello di cui l'elenco mostra i numeri.
 
 **Entrano i numeri, non i log.**
@@ -351,6 +373,10 @@ periodo e netto anno per anno; 1 contratto, i costi sono quelli del report. Si c
 (`Symbol Name` non è un input). lab.py usava k = 4, la migliore di 4 strumenti.
 
 ## Pipeline generale (30/11/2026): costruzione e verifiche
+
+*(Superato in parte il 02/12/2026: la costruzione resta com'è; la verifica prop è diventata la prova
+d'ingresso contro il book in vigore («Le destinazioni»), e VALIDATED, LIVE e la messa in live sono stati tolti
+(«Niente stato di giudizio»).)*
 
 Decisione di Mario: una strategia si **costruisce** una volta sola, senza destinazione, e poi si **verifica**
 per ciascuna destinazione. Il campo destinazione resta solo alle idee di `/ricerca` (la misura usa i suoi minimi).
@@ -431,8 +457,9 @@ API `GET/POST /api/export`, `GET /api/export.zip`, solo mario. Lo storico di lab
 ## Le regole le dice il Lab (30/11/2026)
 
 `GET /api/regole` (client `regole`, tutti i ruoli; `lab/regole.py`): le versioni in vigore delle impostazioni, le
-regole fisse del codice (costruzione, OOS una volta, nessun cimitero automatico, LIVE deciso da Mario...), le
-soglie della costruzione e della verifica prop, lo stato della verifica live e la tabella delle prop. Prende il posto
+regole fisse del codice (costruzione, OOS una volta, nessun cimitero automatico, dove gira lo decide Mario per
+destinazione, blocco morbido sul book, conti e sentinella...), le soglie della costruzione e della prova
+d'ingresso, lo stato della prova live, gli avvisi della sentinella e la tabella delle prop. Prende il posto
 dei documenti di multicharts/docs (pipeline_semplice.md, prop_vs_live.md, factory_trading.md), tolti il 30/11/2026:
 skill e agenti leggono qui, e una regola cambia solo con una versione nuova delle impostazioni.
 
@@ -442,45 +469,42 @@ prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, 
 test. I quattro documenti di `/ricerca` (desk_ricerca.md, come_scegliere_un_paper.md, cosa_uccide_le_strategie.md,
 prompt_ricerca_strategie.md) sono nella skill, `.claude/skills/ricerca/`, fuori da git: multicharts/docs non c'è più.
 
-## La sentinella dei conti (02/12/2026)
+## Strategie e versioni, e il book (01/12/2026)
 
-La sentinella è un progetto a parte, `live_sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
-Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione 014), che comanda:
-- **le regole verso il VPS:** `dal_lab/regole.json`, generato dai conti aperti (eval o funded) che hanno il numero
-  del conto: le eval con le regole della prop alla versione di prop_eval dell'apertura (MLL, trailing, lock, DLL,
-  target, max micro) e il picco del trailing (`picco_usd` del conto, se corretto a mano); funded e live senza
-  regole di prop (solo dati e file fermo). Si riscrive solo quando cambia;
-- **il diario dal VPS:** `verso_mac/**/*.jsonl` → `sentinella_riga` (una riga del diario, una riga; si riprende
-  dall'ultima importata, le righe a metà aspettano);
-- **il dal vivo:** l'elenco dei conti ha `dal_vivo` (ultima foto: equity, limite, distanza dal MLL, picco), `GET
-  /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto.
+Una **strategia** è il codice e l'idea (VaultBreak, Gold Asian Range); le sue **versioni** sono le righe del Lab
+della stessa famiglia (la radice della catena di `madre` e le sue varianti): ognuna con la sua SPEC, i suoi input e
+il suo grafico, i suoi report e verdetti. Le regole (SPEC bloccata, OOS una volta, un verdetto per fase)
+restano sulla versione; le versioni sorelle si contano come prove sulla stessa idea (k), come prima.
 
-Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live_sentinel_sync`, o
-`LAB_SENTINELLA_DIR`); con la variabile impostata il Lab le sincronizza ogni 15 secondi in un thread suo. A mano:
-`python -m lab.sentinella --cartella ~/live_sentinel_sync`. Il test di fondo fa girare la sentinella vera di
-`../live_sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
+- **Input**: dai settings del report rappresentativo (OOS, altrimenti IS, altrimenti S1): MultiCharts li scrive lì.
+  Nel file EasyLanguage i default possono essere quelli di un'altra versione (VaultBreak base e v8 sono lo stesso
+  `VaultBreak.txt`): gli input giusti sono quelli della versione.
+- **Nome, sessione e fuso del grafico**: non stanno nei report. Li scrive Mario (`PUT /api/strategie/{slug}/versione`,
+  tabella `scheda_versione`, append-only); senza scheda il nome è "base" per la radice e lo slug senza quello della
+  radice per le altre (`vaultbreak_v8` → v8).
+- **Il book** di una prop è l'impostazione `book`, versionata come le altre: prop, `deciso_il`, `attivo_dal` e
+  `strategie: [{slug, micro}]`; le versioni e la prop devono esistere. La v1 è il book del 04/11/2026 (DPB 1 + Gold
+  pct1 1 + Overnight Bias ORB 1 micro su LucidFlex 50k), scritta da `python -m lab.storico` insieme alle schede.
+- **Gold pct1** è una versione a sé (`gold_asian_range_pct1`, madre `gold_asian_range`, nel book): la prima import
+  l'aveva lasciata dentro la variante A, morta al gate marginale. Il suo OOS è visto (girato dopo quello della A).
 
-## I conti (02/12/2026)
+Nel desk: la scheda Strategie raggruppa le versioni sotto la strategia; la pagina di una versione mostra le sorelle,
+il grafico e gli input; il book in vigore sta nel tab **Prop** (prima nella scheda Book), che lo manda al
+simulatore.
 
-`lab/conti.py`, migrazione 013: i conti prop e live stanno nel Lab e prendono il posto di
-`multicharts/live/conti.csv` e delle sue cartelle (che restano come archivio). Tabelle append-only:
-- `conto` (id come le cartelle di prima, `AAAA-MM-GG_prop_book`; destinazione prop o live);
-- `conto_versione`: il corpo versionato, l'ultima versione vale. Il corpo ha la prop (chiave di prop_eval,
-  controllata) e la versione di prop_eval all'apertura, oppure il broker per il live; il numero del conto
-  (Rithmic, per il collegamento a MultiCharts); il book con cui è stato aperto; le versioni e i micro; le date;
-  l'esito (aperto, pass, fail, fail da confermare, funded, funded chiuso); trade, vinti, P&L, costo,
-  attivazione, payout, nota. Aprire, aggiornare i numeri e chiudere sono versioni nuove, con la nota;
-- `conto_file`: dashboard, ordini e log di MultiCharts, report del grafico, note, nel DB.
-Ogni scrittura è una voce della catena `conti` (quarta catena, verificata con le altre; solo Mario la legge).
+## Niente stato di giudizio (02/12/2026, decisione di Mario)
 
-I totali: un conto conta come pass se l'eval è passata, anche se poi il funded è morto (pass rate sui conti
-decisi); il P&L di un'eval non sono soldi, quelli guadagnati sono **payout − costo − attivazione**.
+La costruzione non ha soglie di edge, quindi "VALIDATED" voleva dire solo "OOS fatto" e l'avrebbero preso quasi
+tutte: **una strategia non ha più uno stato** (niente IDEA/TESTING/VALIDATED/LIVE, niente `verifiche`, niente messa
+in live: tolti `strategie.metti_live`, `POST /api/strategie/{slug}/live` e `cliente.py live`). Restano i fatti:
+- `passo`: fin dove è arrivata la costruzione (nata … spec bloccata, codice, s1, is, oos);
+- `uccisa`: `{passo, ts, da}`, da Mario nel Lab (`da: "Lab"`) o al cimitero di lab.py (`da: "lab.py"`, le
+  DEBUNKED dello storico); `ferma` (replica in MultiCharts non ok); i `verdetti` scritti; i numeri.
 
-Import: `python -m lab.conti [--prova]` (rilanciabile; le sigle del book di `conti.csv` passano da
-`conti.SIGLE`, una sigla sconosciuta ferma l'import). API solo Mario: `GET /api/conti[?destinazione=]`,
-`GET /api/conti/{id}`, `GET /api/conti/{id}/file/{file_id}`, `POST /api/conti`, `POST /api/conti/{id}
-{corpo, nota, base_n}`, `POST /api/conti/{id}/file?nome=`. Client: `conti`, `conto`, `conto-file`. Desk: la
-sezione Conti dei tab Prop e Live. Il saldo dal vivo (indicatore `Mario_Conto` e sentinella sul VPS) è il punto 7.
+**Dove gira** una versione lo decidono i tab **Prop** (il book di una prop) e **Live** (il portafoglio) del desk,
+ognuno con il suo stato per versione e la sua prova d'ingresso («Le destinazioni»). Le voci `live` già scritte restano
+nella catena e non decidono più niente; nello storico `importata.stato` resta com'era scritto, e conta solo
+DEBUNKED (uccisa).
 
 ## Le destinazioni: prova d'ingresso, esclusioni, blocco morbido (02/12/2026)
 
@@ -519,41 +543,47 @@ lab.py lo conta ancora). La verifica prop come giudizio non c'è più: tolti `ve
 scritti restano. I golden del gate (OBO contro DPB: Δ iid 2,9, Δ contiguo 6,5, giornata peggiore −1104) ora
 passano dalla prova d'ingresso, con i costi dai report: stessi numeri.
 
-## Niente stato di giudizio (02/12/2026, decisione di Mario)
+## I conti (02/12/2026)
 
-La costruzione non ha soglie di edge, quindi "VALIDATED" voleva dire solo "OOS fatto" e l'avrebbero preso quasi
-tutte: **una strategia non ha più uno stato** (niente IDEA/TESTING/VALIDATED/LIVE, niente `verifiche`, niente messa
-in live: tolti `strategie.metti_live`, `POST /api/strategie/{slug}/live` e `cliente.py live`). Restano i fatti:
-- `passo`: fin dove è arrivata la costruzione (nata … spec bloccata, codice, s1, is, oos);
-- `uccisa`: `{passo, ts, da}`, da Mario nel Lab (`da: "Lab"`) o al cimitero di lab.py (`da: "lab.py"`, le
-  DEBUNKED dello storico); `ferma` (replica in MultiCharts non ok); i `verdetti` scritti; i numeri.
+`lab/conti.py`, migrazione 013: i conti prop e live stanno nel Lab e prendono il posto di
+`multicharts/live/conti.csv` e delle sue cartelle (che restano come archivio). Tabelle append-only:
+- `conto` (id come le cartelle di prima, `AAAA-MM-GG_prop_book`; destinazione prop o live);
+- `conto_versione`: il corpo versionato, l'ultima versione vale. Il corpo ha la prop (chiave di prop_eval,
+  controllata) e la versione di prop_eval all'apertura, oppure il broker per il live; il numero del conto
+  (Rithmic, per il collegamento a MultiCharts); il book con cui è stato aperto; le versioni e i micro; le date;
+  l'esito (aperto, pass, fail, fail da confermare, funded, funded chiuso); trade, vinti, P&L, costo,
+  attivazione, payout, nota. Aprire, aggiornare i numeri e chiudere sono versioni nuove, con la nota;
+- `conto_file`: dashboard, ordini e log di MultiCharts, report del grafico, note, nel DB.
+Ogni scrittura è una voce della catena `conti` (quarta catena, verificata con le altre; solo Mario la legge).
 
-**Dove gira** una versione lo decidono i tab **Prop** (il book di una prop) e **Live** (il portafoglio) del desk,
-ognuno con il suo stato per versione e la sua prova d'ingresso (in lavorazione). Le voci `live` già scritte restano
-nella catena e non decidono più niente; nello storico `importata.stato` resta com'era scritto, e conta solo
-DEBUNKED (uccisa).
+I totali: un conto conta come pass se l'eval è passata, anche se poi il funded è morto (pass rate sui conti
+decisi); il P&L di un'eval non sono soldi, quelli guadagnati sono **payout − costo − attivazione**.
 
-## Strategie e versioni, e il book (01/12/2026)
+Import: `python -m lab.conti [--prova]` (rilanciabile; le sigle del book di `conti.csv` passano da
+`conti.SIGLE`, una sigla sconosciuta ferma l'import). API solo Mario: `GET /api/conti[?destinazione=]`,
+`GET /api/conti/{id}`, `GET /api/conti/{id}/file/{file_id}`, `POST /api/conti`, `POST /api/conti/{id}
+{corpo, nota, base_n}`, `POST /api/conti/{id}/file?nome=`. Client: `conti`, `conto`, `conto-file`. Desk: la
+sezione Conti dei tab Prop e Live. Il saldo dal vivo viene dalla sentinella (sotto).
 
-Una **strategia** è il codice e l'idea (VaultBreak, Gold Asian Range); le sue **versioni** sono le righe del Lab
-della stessa famiglia (la radice della catena di `madre` e le sue varianti): ognuna con la sua SPEC, i suoi input e
-il suo grafico, i suoi report, verdetti e stato. Le regole (SPEC bloccata, OOS una volta, un verdetto per fase)
-restano sulla versione; le versioni sorelle si contano come prove sulla stessa idea (k), come prima.
+## La sentinella dei conti (02/12/2026)
 
-- **Input**: dai settings del report rappresentativo (OOS, altrimenti IS, altrimenti S1): MultiCharts li scrive lì.
-  Nel file EasyLanguage i default possono essere quelli di un'altra versione (VaultBreak base e v8 sono lo stesso
-  `VaultBreak.txt`): gli input giusti sono quelli della versione.
-- **Nome, sessione e fuso del grafico**: non stanno nei report. Li scrive Mario (`PUT /api/strategie/{slug}/versione`,
-  tabella `scheda_versione`, append-only); senza scheda il nome è "base" per la radice e lo slug senza quello della
-  radice per le altre (`vaultbreak_v8` → v8).
-- **Il book** di una prop è l'impostazione `book`, versionata come le altre: prop, `deciso_il`, `attivo_dal` e
-  `strategie: [{slug, micro}]`; le versioni e la prop devono esistere. La v1 è il book del 04/11/2026 (DPB 1 + Gold
-  pct1 1 + Overnight Bias ORB 1 micro su LucidFlex 50k), scritta da `python -m lab.storico` insieme alle schede.
-- **Gold pct1** è una versione a sé (`gold_asian_range_pct1`, madre `gold_asian_range`, nel book): la prima import
-  l'aveva lasciata dentro la variante A, morta al gate marginale. Il suo OOS è visto (girato dopo quello della A).
+La sentinella è un progetto a parte, `live_sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
+Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione 014), che comanda:
+- **le regole verso il VPS:** `dal_lab/regole.json`, generato dai conti aperti (eval o funded) che hanno il numero
+  del conto: le eval con le regole della prop alla versione di prop_eval dell'apertura (MLL, trailing, lock, DLL,
+  target, max micro) e il picco del trailing (`picco_usd` del conto, se corretto a mano); funded e live senza
+  regole di prop (solo dati e file fermo); e le soglie degli avvisi (`sentinella.AVVISI`: attenzione sotto il 50%
+  del margine rimasto, pericolo sotto il 25%, fermo dopo 120 secondi senza dati), che sul VPS vincono sulla
+  config. Si riscrive solo quando cambia;
+- **il diario dal VPS:** `verso_mac/**/*.jsonl` → `sentinella_riga` (una riga del diario, una riga; si riprende
+  dall'ultima importata, le righe a metà aspettano);
+- **il dal vivo:** l'elenco dei conti ha `dal_vivo` (ultima foto: equity, limite, distanza dal MLL, picco), `GET
+  /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto.
 
-Nel desk: la scheda Strategie raggruppa le versioni sotto la strategia; la pagina di una versione mostra le sorelle,
-il grafico e gli input; la scheda **Book** mostra il book in vigore e lo manda al simulatore.
+Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live_sentinel_sync`, o
+`LAB_SENTINELLA_DIR`); con la variabile impostata il Lab le sincronizza ogni 15 secondi in un thread suo. A mano:
+`python -m lab.sentinella --cartella ~/live_sentinel_sync`. Il test di fondo fa girare la sentinella vera di
+`../live_sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
 
 ## Variabili
 
@@ -568,6 +598,7 @@ il grafico e gli input; la scheda **Book** mostra il book in vigore e lo manda a
 | `LAB_DATI` | cache dei CSV, su un volume (`/data/lab-dati`) |
 | `LAB_WORKER` | `0` spegne il lavoratore delle run |
 | `LAB_RUN_TIMEOUT`, `LAB_RUN_MEMORIA_MB` | limiti del processo di una run (1800 s, 6144 MB) |
+| `LAB_SENTINELLA` | la cartella con `dal_lab/` e `verso_mac/` (Syncthing) della sentinella; senza, niente sincronizzazione |
 
 Per generare un token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 

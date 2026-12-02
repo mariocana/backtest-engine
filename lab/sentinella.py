@@ -25,6 +25,9 @@ from lab import db, impostazioni
 log = logging.getLogger("lab.sentinella")
 REGOLE = ("conto", "target", "mll", "trailing", "lock_sopra_conto", "dll", "dll_tipo", "max_micro")
 GUARDATI = ("aperto", "funded")
+# gli avvisi della sentinella: quota del margine (MLL o DLL) rimasta per "attenzione" e "pericolo", e dopo quanti
+# secondi senza dati a mercato aperto un conto è "fermo". Le decide il Lab: viaggiano in regole.json.
+AVVISI = {"soglie": [0.5, 0.25], "soglia_fermo_s": 120}
 
 
 def regole(conn: psycopg.Connection) -> dict:
@@ -47,7 +50,7 @@ def regole(conn: psycopg.Connection) -> dict:
                 voce |= {"nome": p["nome"], "conto_usd": p["conto"], **{k: p.get(k) for k in REGOLE if k != "conto"},
                          "picco": corpo.get("picco_usd") or p["conto"]}
         out.append(voce)
-    return {"v": 1, "da": "lab", "conti": out}
+    return {"v": 1, "da": "lab", "avvisi": AVVISI, "conti": out}
 
 
 def scrivi_regole(conn: psycopg.Connection, cartella: Path) -> bool:

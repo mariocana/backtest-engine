@@ -30,6 +30,7 @@ def lab(conn):
 
 def test_le_regole_per_la_sentinella(lab, tmp_path):
     r = sentinella.regole(lab)
+    assert r["avvisi"] == {"soglie": [0.5, 0.25], "soglia_fermo_s": 120}
     assert [(c["conto"], c["account"]) for c in r["conti"]] == [("e1", "LTX123"), ("l1", "AMP7")]
     e1 = r["conti"][0]
     assert e1["nome"].startswith("LucidFlex 50k") and (e1["conto_usd"], e1["mll"], e1["trailing"], e1["picco"]) == (50000, 2000, "eod", 50000)
