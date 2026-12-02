@@ -44,6 +44,10 @@ class RiferimentoMancante(ErroreImpostazioni):
     pass
 
 
+class SenzaProva(RiferimentoMancante):
+    """Il blocco morbido: una versione entra nel book senza prova d'ingresso passata e senza deroga."""
+
+
 class CatenaRotta(ErroreImpostazioni):
     pass
 
@@ -157,6 +161,20 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
         for v in corpo["strategie"]:
             if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v["slug"],)).fetchone():
                 raise RiferimentoMancante(f"book: {v['slug']!r} non è una versione del Lab")
+        # il blocco morbido (02/12/2026): una versione nuova nel book vuole una prova d'ingresso passata contro il
+        # book di partenza, oppure una deroga scritta (l'entrata senza criterio resta segnata sulla voce)
+        prima = ultima(conn, "book")
+        if prima is not None:
+            dentro = {v["slug"] for v in prima["corpo"]["strategie"]}
+            for v in corpo["strategie"]:
+                if v["slug"] in dentro or v.get("deroga"):
+                    continue
+                if not conn.execute("SELECT 1 FROM ingresso WHERE destinazione = 'prop' AND slug = %s AND "
+                                    "book_versione = %s AND esito = 'passa' AND NOT storico",
+                                    (v["slug"], prima["versione"])).fetchone():
+                    raise SenzaProva(f"book: {v['slug']} entra senza una prova d'ingresso passata contro il book "
+                                     f"v{prima['versione']}. Falla dal tab Prop, oppure scrivi una deroga sulla voce "
+                                     "(perché entra lo stesso)")
     elif tipo == "prop_eval":
         for t in CON_GATE_MARGINALE:
             pp = ultima(conn, t)

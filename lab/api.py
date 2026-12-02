@@ -17,6 +17,10 @@ Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, 
     GET  /api/regole                                          le regole in vigore: versioni, regole fisse, soglie, prop
     GET  /api/strategie                                       elenco con passo, uccisa, ferma e i numeri (?catena=)
     PUT  /api/strategie/{slug}/versione {nome?, sessione?, fuso?, nota?}   solo mario: la scheda della versione
+    GET  /api/destinazioni/{prop|live}                       solo mario: le versioni con lo stato per destinazione
+    GET  /api/destinazioni/{dest}/prove[?slug=]              solo mario: le prove d'ingresso (GET .../prove/{id}: il testo)
+    POST /api/destinazioni/{dest}/{slug}/prova {micro?, dal?, al?}   solo mario: la prova d'ingresso contro il book
+    POST /api/destinazioni/{dest}/{slug}/esclusione {esclusa, nota}  solo mario: esclude o riammette
 
 Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche, messa in live): la
 costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
@@ -88,9 +92,9 @@ from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Reques
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, db, esporta, impostazioni, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, db, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -284,6 +288,8 @@ def impostazione_salva(r: Annotated[str, Depends(solo_mario)], c: Conn, tipo: Ti
         return impostazioni.salva(c, tipo, body.corpo, body.nota, autore=r, base_versione=body.base_versione)
     except impostazioni.Invalida as e:
         raise HTTPException(422, {"errore": "schema", "dettagli": e.errori}) from None
+    except impostazioni.SenzaProva as e:
+        raise HTTPException(422, {"errore": "senza_prova", "dettagli": str(e)}) from None
     except impostazioni.RiferimentoMancante as e:
         raise HTTPException(422, {"errore": "riferimento", "dettagli": str(e)}) from None
     except (impostazioni.Conflitto, impostazioni.NessunCambiamento, impostazioni.CatenaRotta) as e:
@@ -379,6 +385,49 @@ class Scheda(BaseModel):
     sessione: str | None = None
     fuso: str | None = None
     nota: str | None = None
+
+
+# ---------------------------------------------------------------- destinazioni (02/12/2026)
+
+class ProvaIngresso(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    micro: float = Field(default=1.0, gt=0)
+    dal: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+    al: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
+
+
+class Esclusione(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    esclusa: bool
+    nota: str
+
+
+@app.get("/api/destinazioni/{dest}")
+def destinazione(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str):
+    return _esegui(ingressi.versioni, c, dest)
+
+
+@app.get("/api/destinazioni/{dest}/prove")
+def destinazione_prove(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, slug: str | None = None):
+    return {"prove": _esegui(ingressi.prove, c, dest, slug)}
+
+
+@app.get("/api/destinazioni/{dest}/prove/{ingresso_id}")
+def destinazione_prova(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, ingresso_id: int):
+    p = _esegui(ingressi.prova, c, ingresso_id)
+    if p["destinazione"] != dest:
+        raise HTTPException(404, f"la prova {ingresso_id} è della destinazione {p['destinazione']}")
+    return p
+
+
+@app.post("/api/destinazioni/{dest}/{slug}/prova", status_code=201)
+def destinazione_prova_nuova(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, slug: str, body: ProvaIngresso):
+    return _esegui(ingressi.prova_ingresso, c, dest, slug, r, body.micro, body.dal, body.al)
+
+
+@app.post("/api/destinazioni/{dest}/{slug}/esclusione", status_code=201)
+def destinazione_esclusione(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, slug: str, body: Esclusione):
+    return _esegui(ingressi.escludi, c, dest, slug, body.esclusa, body.nota, r)
 
 
 @app.put("/api/strategie/{slug}/versione")

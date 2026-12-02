@@ -66,6 +66,9 @@ def test_il_book(lab):
     with pytest.raises(impostazioni.Invalida, match="una volta"):
         impostazioni.salva(lab, "book", corpo, "prova", "mario", 1)
     corpo = b["corpo"] | {"strategie": b["corpo"]["strategie"] + [{"slug": "vaultbreak_v8", "micro": 1}]}
+    with pytest.raises(impostazioni.SenzaProva, match="vaultbreak_v8"):          # il blocco morbido
+        impostazioni.salva(lab, "book", corpo, "VaultBreak v8 dentro", "mario", 1)
+    corpo["strategie"][-1]["deroga"] = "prova"
     assert impostazioni.salva(lab, "book", corpo, "VaultBreak v8 dentro", "mario", 1)["versione"] == 2
 
 

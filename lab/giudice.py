@@ -327,7 +327,7 @@ def giudica_costruzione(fase: str, report: bytes, *, x10: bytes | None = None, e
             'output': testo}
 
 
-def giudica_prop(is_rep: tuple[str, bytes], oos_rep: tuple[str, bytes, float],
+def giudica_prop(is_rep: tuple[str, bytes], oos_rep: tuple,
                  book: list[tuple[str, bytes, float, float | None, float | None]], vp, prop_eval: dict,
                  dal: str | None = None, al: str | None = None) -> dict:
     """La verifica prop: passa da sola con la via A (il profilo prop del corso: gate IS e gate OOS), oppure se
@@ -436,7 +436,8 @@ def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, byte
                  timeout_s: int = 600, contesto: str = "pipeline_prop") -> dict:
     """Il gate marginale (fase 3b) come lab.py giudica book: la copia di gate_marginale.py in un processo a
     parte, con prop_firms.ini generato da prop_eval e soglie, simulazioni, seme e prop da pipeline_prop.
-    candidata: (nome, xlsx, micro). book: [(nome, xlsx, micro, costo_report, costo_micro)].
+    candidata: (nome, xlsx, micro) o (nome, xlsx, micro, costo_report, costo_micro); book: [(nome, xlsx, micro,
+    costo_report, costo_micro)]. Senza costi il giudice usa quelli di NQ/MNQ.
     L'esito è dato dalle soglie di pipeline_prop sui numeri che stampa il giudice."""
     import json as _json
     import subprocess
@@ -465,7 +466,10 @@ def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, byte
                     raise ErroreGiudizio("book: costo_report e costo_micro vanno insieme")
                 spec += f":{c_rep:g}:{c_mic:g}"
             argv += ["--book", spec]
-        argv += ["--cand", f"{file('cand', candidata[0], candidata[1])}:{candidata[2]:g}"]
+        spec = f"{file('cand', candidata[0], candidata[1])}:{candidata[2]:g}"
+        if len(candidata) == 5 and candidata[3] is not None and candidata[4] is not None:
+            spec += f":{candidata[3]:g}:{candidata[4]:g}"
+        argv += ["--cand", spec]
         if dal:
             argv += ["--dal", dal]
         if al:

@@ -30,7 +30,12 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   giudica <slug> s1|is|oos <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
                                                     la costruzione: s1 la meccanica (passa / bug), is e oos validi
   giudica <slug> prop <oos_id> --micro M [--book ID:MICRO[:COSTO_REPORT:COSTO_MICRO] ...] [--dal D --al D]
-                                                    la verifica prop: via A, oppure alza il pass rate del book
+                                                    la vecchia verifica prop (superata dalla prova d'ingresso)
+  destinazione [prop|live]                          (solo mario) ogni versione con il suo stato: esclusa, attiva,
+                                                    pronta, non entra, da riprovare, da provare
+  prova <slug> [--micro M] [--dal D --al D]         (solo mario) la prova d'ingresso contro il book in vigore
+  prove [--slug S] [--id N]                         (solo mario) le prove d'ingresso; --id: il testo di una
+  escludi <slug> --nota TESTO [--riammetti]         (solo mario) per la prop no (o di nuovo sì); --live per il live
   verbale <giudizio_id> [--esito invalido|sospeso|bug] [--nota TESTO]   l'esito è quello dello script
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
@@ -455,6 +460,48 @@ def c_annota(a):
     _stampa(a, r, f"annotato ({'log generale' if a.slug == '-' else a.slug}, voce {r['seq']})")
 
 
+def c_destinazione(a):
+    r = get(a, f"/destinazioni/{a.dest}")
+    b = r["book"]
+    righe = [f"{a.dest}: " + (f"book v{b['versione']} su {b['prop']}" if b else "nessun book" if a.dest == "prop" else "il portafoglio (non ancora)")
+             + ("" if r["prova_possibile"] else " · la prova d'ingresso non si fa ancora"), ""]
+    for v in sorted(r["versioni"], key=lambda x: (r["stati"].index(x["stato"]), x["slug"])):
+        u = v["ultima_prova"]
+        prova = (f"prova #{u['id']} {u['esito']}" + (f" (book v{u['book_versione']})" if u["book_versione"] else
+                 " (lab.py)")) if u else ""
+        extra = [f"{v['micro']:g} micro" if v["micro"] else "", f"DEROGA: {v['deroga']}" if v["deroga"] else "",
+                 f"esclusa: {v['esclusione']['nota']}" if v["esclusione"] else "", prova,
+                 f"{v['simulazioni']} simulazioni" if v["simulazioni"] else ""]
+        righe.append(f"{v['slug']:32} {v['stato']:13} " + " · ".join(x for x in extra if x))
+    _stampa(a, r, "\n".join(righe))
+
+
+def c_prova(a):
+    r = post(a, f"/destinazioni/{'live' if a.live else 'prop'}/{q(a.slug)}/prova",
+             {"micro": a.micro, "dal": a.dal, "al": a.al})
+    _stampa(a, r, r["output"] + "\n" + "\n".join(f"avviso: {x}" for x in r["avvisi"])
+            + f"\nprova d'ingresso #{r['id']}: {r['esito']} contro il book v{r['book_versione']} "
+            f"(dopo {r['simulazioni_prima']} simulazioni con la versione)")
+
+
+def c_prove(a):
+    d = "live" if a.live else "prop"
+    if a.id:
+        r = get(a, f"/destinazioni/{d}/prove/{a.id}")
+        return _stampa(a, r, r["output"])
+    r = get(a, f"/destinazioni/{d}/prove" + (f"?slug={q(a.slug)}" if a.slug else ""))
+    _stampa(a, r, "\n".join(f"#{p['id']:<4} {p['slug']:32} {p['esito']:9} "
+                             + (f"book v{p['book_versione']}" if p["book_versione"] else "lab.py")
+                             + f"  {p['creata_il'][:10]}  dopo {p['simulazioni_prima']} simulazioni"
+                             for p in r["prove"]) or "nessuna prova d'ingresso")
+
+
+def c_escludi(a):
+    d = "live" if a.live else "prop"
+    r = post(a, f"/destinazioni/{d}/{q(a.slug)}/esclusione", {"esclusa": not a.riammetti, "nota": a.nota})
+    _stampa(a, r, f"{a.slug}: {'esclusa dal' if r['attiva'] else 'riammessa nel'} {d} ({r['nota']})")
+
+
 def c_impostazione(a):
     r = get(a, f"/impostazioni/{a.tipo}" + (f"?versione={a.versione}" if a.versione else ""))
     _stampa(a, r, f"{a.tipo} v{r['versione']} ({r['autore']}, {r['creata_il'][:10]}): {r['nota']}\n"
@@ -514,6 +561,12 @@ def parser() -> argparse.ArgumentParser:
         A("--attendi", action="store_true"))
     cmd("simulazione", c_simulazione, A("id", type=int), A("--attendi", action="store_true"))
     cmd("simulazioni", c_simulazioni)
+    cmd("destinazione", c_destinazione, A("dest", nargs="?", default="prop", choices=["prop", "live"]))
+    cmd("prova", c_prova, A("slug"), A("--micro", type=float, default=1.0), A("--dal"), A("--al"),
+        A("--live", action="store_true"))
+    cmd("prove", c_prove, A("--slug"), A("--id", type=int), A("--live", action="store_true"))
+    cmd("escludi", c_escludi, A("slug"), A("--nota", required=True), A("--riammetti", action="store_true"),
+        A("--live", action="store_true"))
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
     cmd("regole", c_regole)

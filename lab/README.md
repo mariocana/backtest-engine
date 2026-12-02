@@ -442,6 +442,35 @@ prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, 
 test. I quattro documenti di `/ricerca` (desk_ricerca.md, come_scegliere_un_paper.md, cosa_uccide_le_strategie.md,
 prompt_ricerca_strategie.md) sono nella skill, `.claude/skills/ricerca/`, fuori da git: multicharts/docs non c'è più.
 
+## Le destinazioni: prova d'ingresso, esclusioni, blocco morbido (02/12/2026)
+
+`lab/ingressi.py`, migrazione 012. Ogni destinazione (`prop`: il book di una prop; `live`: il portafoglio) dà a
+ogni versione viva con un OOS uno **stato suo, calcolato** (mai scritto a mano), in quest'ordine:
+- `esclusa`: Mario l'ha esclusa per quella destinazione, con una nota (tabella `esclusione`, vale l'ultima riga;
+  si riammette con una riga nuova);
+- `attiva`: è nel book in vigore (per il live: nel portafoglio, quando ci sarà);
+- `pronta` / `non entra`: l'ultima prova d'ingresso, **contro il book in vigore**, passa / non passa;
+- `da riprovare`: l'ultima prova è contro un book vecchio, o viene da lab.py (`storico`);
+- `da provare`: nessuna prova.
+
+**La prova d'ingresso** (tabella `ingresso`) è il calcolo della verifica prop, ma contro il book in vigore: passa
+da sola con la via A, oppure se aggiunta al book ne alza il pass rate fuori campione (gate marginale) con il trade
+peggiore dell'IS entro il limite. Soglie di `verifica_prop`, prop del book, costi di ogni versione (anche della
+candidata) dal suo report e dalla prop, come nel simulatore. **Una per versione e per versione del book**: se il
+book cambia si riprova. Accanto, `simulazioni_prima`: quante simulazioni avevano già incluso la versione (il
+contatore; le simulazioni restano libere). Il live ha lo stesso schema, ma finché `verifica_live` è una bozza la
+prova non si fa.
+
+**Blocco morbido sul book**: salvando un book, una versione che non c'era nella versione precedente vuole una prova
+d'ingresso passata contro quella versione, oppure una `deroga` scritta sulla voce (`{slug, micro, deroga}`), che
+resta come segno di "entrata senza criterio". Il primo book non ha un book di partenza ed è libero. L'errore è
+`impostazioni.SenzaProva` (422, `errore: senza_prova`).
+
+API (solo Mario): `GET /api/destinazioni/{prop|live}`, `GET .../prove[?slug=]`, `GET .../prove/{id}`,
+`POST .../{slug}/prova {micro?, dal?, al?}`, `POST .../{slug}/esclusione {esclusa, nota}`. Client:
+`destinazione`, `prova`, `prove`, `escludi`. `giudica <slug> prop` (la vecchia verifica prop, con un book scritto a
+mano) resta per ora, superata dalla prova d'ingresso.
+
 ## Niente stato di giudizio (02/12/2026, decisione di Mario)
 
 La costruzione non ha soglie di edge, quindi "VALIDATED" voleva dire solo "OOS fatto" e l'avrebbero preso quasi

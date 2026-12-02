@@ -241,3 +241,16 @@ def test_le_regole_dal_lab(lab_url):
     assert "**Nessun verdetto manda al cimitero**" in out and "**1. Meccanica**" in out
     assert "IS con t ≥ 2.0, WR ≥ 55.0%" in out and "**LucidFlex 50k" in out and "Δ pass rate iid ≥ +2.0 pp" in out
     assert "| `apex_50k_eod` |" in out
+
+
+def test_le_destinazioni_dal_client(lab_url):
+    """destinazione, prove, escludi: solo Mario; senza book la prop lo dice."""
+    rc, out, err = lab("destinazione")
+    assert rc == 0, err
+    assert out.startswith("prop: nessun book")
+    rc, out, err = lab("destinazione", "live")
+    assert rc == 0 and "la prova d'ingresso non si fa ancora" in out
+    assert lab("prove")[1].strip() == "nessuna prova d'ingresso"
+    rc, _, err = lab("destinazione", ruolo="agente")
+    assert rc == 1 and "403" in err
+    assert "Blocco morbido sul book" in lab("regole")[1]

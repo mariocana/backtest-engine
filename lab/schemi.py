@@ -13,7 +13,7 @@ import re
 from datetime import date
 from typing import Literal
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_serializer, model_validator
 
 
 class Rigido(BaseModel):
@@ -353,6 +353,15 @@ class VerificaLive(PipelineLive):
 class VoceBook(Rigido):
     slug: str = Field(description="la versione della strategia (una riga del Lab)")
     micro: float = Field(gt=0)
+    deroga: str | None = Field(default=None, description="entrata senza una prova d'ingresso passata: perché "
+                               "(blocco morbido, 02/12/2026); resta scritta sulla voce")
+
+    @model_serializer(mode="wrap")
+    def _senza_deroga_vuota(self, h):
+        d = h(self)
+        if not (d.get("deroga") or "").strip():
+            d.pop("deroga", None)
+        return d
 
 
 class Book(Rigido):

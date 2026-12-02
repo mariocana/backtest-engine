@@ -14,7 +14,11 @@ REGOLE_FISSE = [
     "Una strategia si **costruisce** una volta sola, senza destinazione: SPEC → s1 → IS → OOS. La costruzione "
     "finisce all'OOS: **non c'è uno stato di giudizio** (niente VALIDATED né LIVE), restano il passo e i numeri.",
     "**Dove gira** lo decide Mario nei tab **Prop** (il book di una prop) e **Live** (il portafoglio), ognuno con "
-    "il suo stato per versione e la sua prova d'ingresso.",
+    "il suo stato per versione (esclusa, attiva, pronta, non entra, da riprovare, da provare) e la sua prova "
+    "d'ingresso. La prova si fa **contro il book in vigore**, una volta per versione del book: se il book cambia, si "
+    "riprova. Le simulazioni sono libere e non decidono niente (si contano: il contatore sta accanto alla prova).",
+    "**Blocco morbido sul book**: una versione nuova entra nel book con una prova d'ingresso passata contro il book "
+    "di partenza, oppure con una **deroga** scritta da Mario, che resta sulla voce (entrata senza criterio).",
     "La SPEC si carica e si **blocca prima** di codice e report: il blocco è la pre-registrazione. Una SPEC cambiata "
     "dopo un verdetto è una **variante**: un'idea nuova con madre.",
     "Un report esportato prima del blocco della SPEC non entra; la fase si controlla sulle date dei trade (un IS non "
@@ -40,7 +44,9 @@ def regole(conn: psycopg.Connection) -> dict:
     pl, vp, vl = v["pipeline"]["corpo"], v["verifica_prop"]["corpo"], v["verifica_live"]["corpo"]
     pe = v["prop_eval"]["corpo"]["programmi"]
     gm = vp["gate_marginale"]
-    prop_book = pe.get(gm["prop"], {})
+    bk = impostazioni.ultima(conn, "book")
+    pk = bk["corpo"]["prop"] if bk else gm["prop"]                 # la prova d'ingresso gira sulla prop del book
+    prop_book = pe.get(pk, {})
     f = pl["finestre"]
     a, o = vp["via_a"], vp["gate_oos"]
     righe = ["# Le regole in vigore nel Lab", "",
@@ -51,12 +57,13 @@ def regole(conn: psycopg.Connection) -> dict:
               f"OOS dal {f['oos_dal']}."]
     righe += [f"- **{s['id']}. {s['nome']}**: {s['gate']}" for s in pl["stage"]]
     righe += ["", f"## La prova d'ingresso nel book prop (verifica_prop v{v['verifica_prop']['versione']})", "",
-              "Per entrare nel book di una prop, dopo l'OOS valido; passa in uno dei due modi.", "",
+              "Per entrare nel book in vigore di una prop, dopo l'OOS; dal tab Prop. Passa in uno dei due modi.", "",
               f"1. **Da sola, via A**: IS con t ≥ {a['t_min']}, WR ≥ {a['wr_min']}%, R:R fra {a['rr_min']} e "
               f"{a['rr_max']}; e OOS con t ≥ {o['t_min']}, WR ≥ {o['wr_min']}%, R:R fra {o['rr_min']} e {o['rr_max']}"
               + (f", DD ≤ {o['dd_max_x_is']}× quello dell'IS" if o.get("dd_max_x_is") else "") + ".",
-              f"2. **Con il book**: aggiunta al book di riferimento ne alza il pass rate fuori campione sulla prop "
-              f"**{prop_book.get('nome', gm['prop'])}** (`{gm['prop']}`): Δ pass rate iid ≥ {gm['delta_iid_min_pp']:+} pp, "
+              f"2. **Con il book**: aggiunta al book in vigore ne alza il pass rate fuori campione sulla prop del "
+              f"book (oggi **{prop_book.get('nome', pk)}**, `{pk}`), con i costi di ogni versione dal suo "
+              f"report: Δ pass rate iid ≥ {gm['delta_iid_min_pp']:+} pp, "
               f"Δ contiguo ≥ {gm['delta_contiguo_min_pp']:+} pp"
               + (", giornata peggiore del book entro il DLL" if gm["giornata_peggiore_entro_dll"] else "")
               + f", media OOS della strategia > ${gm['avg_trade_candidata_min']:g}; e il trade peggiore dell'IS ≤ "
