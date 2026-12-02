@@ -29,7 +29,7 @@ from typing import Literal
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lab import catena, db, impostazioni
+from lab import catena, db, impostazioni, sentinella
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 ESITI = ("aperto", "pass", "fail", "fail da confermare", "funded", "funded chiuso")
@@ -68,6 +68,8 @@ class Corpo(BaseModel):
     pnl_lordo_usd: float | None = None
     pnl_netto_usd: float | None = None
     payout_usd: float = Field(default=0.0, ge=0)
+    picco_usd: float | None = Field(default=None, gt=0, description="il picco del trailing, se va corretto a mano "
+                                    "(la sentinella parte da qui, o dal saldo iniziale)")
     nota: str = ""
 
     @model_validator(mode="after")
@@ -220,11 +222,12 @@ def elenco(conn: psycopg.Connection, destinazione: str | None = None) -> dict:
         raise NonTrovata("la destinazione è prop o live")
     ids = [r[0] for r in conn.execute("SELECT id FROM conto" + (" WHERE destinazione = %s" if destinazione else "")
                                       + " ORDER BY id DESC", (destinazione,) if destinazione else ())]
+    vivo = sentinella.dal_vivo(conn)
     voci = []
     for cid in ids:
         x = leggi(conn, cid)
         voci.append({k: x[k] for k in ("id", "destinazione", "autore", "creato_il", "versione")}
-                    | {"file": len(x["file"]), "versioni": len(x["versioni"])})
+                    | {"file": len(x["file"]), "versioni": len(x["versioni"]), "dal_vivo": vivo.get(cid)})
     return {"conti": voci, "totali": totali(voci)}
 
 

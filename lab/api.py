@@ -27,6 +27,9 @@ Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, 
     POST /api/conti {id, destinazione, corpo, nota}          solo mario: apre un conto
     POST /api/conti/{id} {corpo, nota, base_n}               solo mario: una versione nuova (numeri, chiusura)
     POST /api/conti/{id}/file?nome=                          solo mario: carica un file (corpo: i byte)
+    GET  /api/sentinella                                     solo mario: l'ultimo battito, gli avvisi, il dal vivo
+    GET  /api/sentinella/regole                              solo mario: le regole che il Lab manda alla sentinella
+    GET  /api/conti/{id}/sentinella                          solo mario: le foto e gli avvisi di un conto
 
 Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche, messa in live): la
 costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
@@ -98,7 +101,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, db, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, db, sentinella, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -124,10 +127,15 @@ async def ciclo(app: FastAPI):
     if os.environ.get("LAB_WORKER", "1") != "0":
         lavoratore = threading.Thread(target=run.ciclo, args=(app.state.pool, ferma), name="lab-run", daemon=True)
         lavoratore.start()
+    sent = None
+    if os.environ.get("LAB_SENTINELLA"):        # regole.json verso il VPS e il diario della sentinella (lab/sentinella.py)
+        sent = threading.Thread(target=sentinella.ciclo, args=(app.state.pool, ferma), name="lab-sentinella", daemon=True)
+        sent.start()
     yield
     ferma.set()
-    if lavoratore:
-        lavoratore.join(timeout=10)
+    for t in (lavoratore, sent):
+        if t:
+            t.join(timeout=10)
     app.state.pool.close()
 
 
@@ -462,6 +470,22 @@ _TIPI_FILE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", 
 @app.get("/api/conti")
 def conti_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn, destinazione: str | None = None):
     return _esegui(conti.elenco, c, destinazione)
+
+
+@app.get("/api/sentinella")
+def sentinella_stato(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    return sentinella.stato(c)
+
+
+@app.get("/api/sentinella/regole")
+def sentinella_regole(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    return sentinella.regole(c)
+
+
+@app.get("/api/conti/{cid}/sentinella")
+def conto_sentinella(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
+    _esegui(conti.leggi, c, cid)
+    return sentinella.storia(c, cid)
 
 
 @app.get("/api/conti/{cid}")

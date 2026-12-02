@@ -442,6 +442,24 @@ prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, 
 test. I quattro documenti di `/ricerca` (desk_ricerca.md, come_scegliere_un_paper.md, cosa_uccide_le_strategie.md,
 prompt_ricerca_strategie.md) sono nella skill, `.claude/skills/ricerca/`, fuori da git: multicharts/docs non c'è più.
 
+## La sentinella dei conti (02/12/2026)
+
+La sentinella è un progetto a parte, `live_sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
+Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione 014), che comanda:
+- **le regole verso il VPS:** `dal_lab/regole.json`, generato dai conti aperti (eval o funded) che hanno il numero
+  del conto: le eval con le regole della prop alla versione di prop_eval dell'apertura (MLL, trailing, lock, DLL,
+  target, max micro) e il picco del trailing (`picco_usd` del conto, se corretto a mano); funded e live senza
+  regole di prop (solo dati e file fermo). Si riscrive solo quando cambia;
+- **il diario dal VPS:** `verso_mac/**/*.jsonl` → `sentinella_riga` (una riga del diario, una riga; si riprende
+  dall'ultima importata, le righe a metà aspettano);
+- **il dal vivo:** l'elenco dei conti ha `dal_vivo` (ultima foto: equity, limite, distanza dal MLL, picco), `GET
+  /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto.
+
+Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live_sentinel_sync`, o
+`LAB_SENTINELLA_DIR`); con la variabile impostata il Lab le sincronizza ogni 15 secondi in un thread suo. A mano:
+`python -m lab.sentinella --cartella ~/live_sentinel_sync`. Il test di fondo fa girare la sentinella vera di
+`../live_sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
+
 ## I conti (02/12/2026)
 
 `lab/conti.py`, migrazione 013: i conti prop e live stanno nel Lab e prendono il posto di
