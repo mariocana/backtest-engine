@@ -75,9 +75,8 @@ def test_nascita_dentro_il_perimetro(db):
     assert {k: idea[k] for k in ("kind", "idea", "door", "horizon", "market", "destination", "parent")} == {
         "kind": "idea", "idea": "fine_mese", "door": "user", "horizon": "intraday", "market": "NQ",
         "destination": "prop", "parent": None}
-    assert st.stato(db, "fine_mese") == {"stato": "IDEA", "passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None,
-                                          "repliche": {}, "ferma": [], "storico": None,
-                                          "verifiche": {"prop": None, "prop_via": None, "live": None}}
+    assert st.stato(db, "fine_mese") == {"passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None,
+                                          "repliche": {}, "ferma": [], "storico": None}
     with pytest.raises(st.Rifiutata, match="orizzonte 'daily' spento"):
         st.crea(db, "giornaliera", "t", "user", "daily", "NQ")
     with pytest.raises(st.Rifiutata, match="mancano i dati"):
@@ -97,9 +96,9 @@ def test_idee_importate_diventano_strategie(db, registro_file, prova_file):
     catena.importa(db, "prova", leggi(prova_file))
     assert st.allinea(db) == 10 and st.allinea(db) == 0
     tutte = {s["slug"]: s for s in st.elenco(db)}
-    assert tutte["monday_long"]["stato"] == "DEBUNKED" and tutte["monday_long"]["passo"] == "misurata"
+    assert tutte["monday_long"]["uccisa"]["da"] == "Lab" and tutte["monday_long"]["passo"] == "misurata"
     assert tutte["monday_long"]["uccisa"]["passo"] == "measure"
-    assert tutte["prova_nq_first5"]["catena"] == "prova" and tutte["prova_nq_first5"]["stato"] == "IDEA"
+    assert tutte["prova_nq_first5"]["catena"] == "prova" and tutte["prova_nq_first5"]["uccisa"] is None
     assert {s["slug"] for s in st.elenco(db, "registro")} == {"monday_long", "alta_frequenza_sharpe",
                                                               "regime_hmm_last_half_hour"}
     with pytest.raises(st.Rifiutata, match="uccisa"):
@@ -130,9 +129,8 @@ def test_spec_bloccata_prima_del_codice(db):
         st.blocca_spec(db, "fine_mese", 2)
     k = st.carica_codice(db, "fine_mese", "easylanguage", "Inputs: x(1);", "FineMese.txt", 1, "agente")
     assert (k["versione"], k["spec_versione"], k["motore"]) == (1, 1, None)
-    assert st.stato(db, "fine_mese") == {"stato": "TESTING", "passo": "codice", "uccisa": None, "verdetti": {}, "cimitero": None,
-                                          "repliche": {}, "ferma": [], "storico": None,
-                                          "verifiche": {"prop": None, "prop_via": None, "live": None}}
+    assert st.stato(db, "fine_mese") == {"passo": "codice", "uccisa": None, "verdetti": {}, "cimitero": None,
+                                          "repliche": {}, "ferma": [], "storico": None}
 
 
 def test_codice_python_controllato_senza_eseguirlo(con_spec):
@@ -232,7 +230,7 @@ def test_uccisione(db):
     with pytest.raises(st.Vietato, match="critic"):
         st.uccidi(db, "fine_mese", "user", "no", "agente")
     s = st.uccidi(db, "fine_mese", "critic", "nessun meccanismo", "agente")
-    assert s["stato"] == "DEBUNKED" and s["uccisa"]["passo"] == "critic"
+    assert s["uccisa"]["passo"] == "critic" and s["uccisa"]["da"] == "Lab"
     with pytest.raises(st.Rifiutata, match="uccisa"):
         st.uccidi(db, "fine_mese", "user", "di nuovo", "mario")
     v = catena.voci(db, "registro")[-1]

@@ -35,11 +35,10 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
   uccidi <slug> --passo critic|measure|user --motivo TESTO
-  live <slug> --nota TESTO [--esce]                 Mario la mette in live (verificata), o la toglie (solo mario)
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
-  impostazione <tipo> [--versione N]                perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded
+  impostazione <tipo> [--versione N]                perimetro, pipeline, verifica_prop, verifica_live, prop_eval, prop_funded, book
   verifica                                          le catene di hash
-  regole                                            le regole in vigore: versioni, costruzione, verifiche, prop
+  regole                                            le regole in vigore: versioni, costruzione, prove d'ingresso, prop
   simula --strat SLUG[:REPORT_ID][=0,1,2] ... [--micro 2/1/1,1/1/1] [--prop a,b] [--dal D] [--al D]
          [--sim N] [--funded [SEZIONE]] [--titolo T] [--attendi]
                                                     il simulatore delle prop (mario, giudice): pass rate iid e
@@ -145,31 +144,28 @@ def c_stato(a):
         el = [s for s in el if s["catena"] == a.catena]
     el = [s for s in el if (s["passo"] in PASSI_IDEA) == a.idee]
     if not a.tutti:
-        el = [s for s in el if s["stato"] != "DEBUNKED"]
+        el = [s for s in el if not s.get("uccisa")]
     righe = []
     if not a.idee and any(s.get("numeri") for s in el):
-        righe.append(f"{'':32} {'':9} {'':14} {'':4} {'IS: N  tr/g    PF   WIN     t':31} OOS: N    PF   WIN     t")
+        righe.append(f"{'':32} {'':14} {'':4} {'IS: N  tr/g    PF   WIN     t':31} OOS: N    PF   WIN     t")
     for s in sorted(el, key=lambda x: x["nata_il"]):
         v = " ".join(f"{f}:{e}" for f, e in s.get("verdetti", {}).items())
-        extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" uccisa({s['uccisa']['passo']})" if s.get("uccisa") else ""
+        extra = f" cimitero({s['cimitero']})" if s.get("cimitero") else f" UCCISA({s['uccisa']['passo']})" if s.get("uccisa") else ""
         extra += f" FERMA({','.join(s['ferma'])})" if s.get("ferma") else ""
         extra += " [storico lab.py]" if s.get("storico") else ""
-        ver = s.get("verifiche") or {}
-        if not a.idee and s["passo"] in ("oos", "book") and not s.get("storico"):
-            extra += f" prop:{ver.get('prop') or 'da verificare'} live:non verificata"
         num = s.get("numeri") or {}
         if num and not a.idee:
             v = f"{_num(num.get('is'), True):31} {_num(num.get('oos'))}  {v}"
         dest = f"{s.get('destinazione') or '':5} " if a.idee else ""     # la destinazione è delle idee di /ricerca
-        righe.append(f"{s['slug']:32} {s['stato']:9} {s['passo']:14} {s.get('mercato') or '':4} {dest}{v}{extra}")
+        righe.append(f"{s['slug']:32} {s['passo']:14} {s.get('mercato') or '':4} {dest}{v}{extra}")
     cosa = "idea" if a.idee else "strategia"
-    _stampa(a, el, "\n".join(righe) or f"nessuna {cosa} (--tutti mostra anche le DEBUNKED"
+    _stampa(a, el, "\n".join(righe) or f"nessuna {cosa} (--tutti mostra anche le uccise"
             + (", --idee le idee mai arrivate a una SPEC)" if not a.idee else ")"))
 
 
 def c_cerca(a):
     r = get(a, "/cerca?q=" + q(" ".join(a.parole)))["risultati"]
-    _stampa(a, r, "\n".join(f"{x['slug']} [{x['stato']}, {x['passo']}{', storico lab.py' if x['catena'] == 'storico' else ''}] "
+    _stampa(a, r, "\n".join(f"{x['slug']} [{x['passo']}{', uccisa' if x.get('uccisa') else ''}{', storico lab.py' if x['catena'] == 'storico' else ''}] "
                             f"in {', '.join(x['trovato_in'])}: …{x['estratto']}…"
                             for x in r) or "niente nel Lab")
 
@@ -188,7 +184,10 @@ def c_mostra(a):
     rapp = {x.get("report_id") for x in (d.get("numeri") or {}).values()}
     rep = "".join(f"\n    #{x['id']} {x['fase']} {x['fonte']} {x['nome_file']}{' ← rappresentativo' if x['id'] in rapp else ''}"
                   f"\n        {_numeri_report(x.get('numeri'))}" for x in d["report"] or [])
-    t = [f"{d['slug']}: {d['titolo']}", f"  stato {d['stato']}, passo {d['passo']}, verdetti {d['verdetti']}",
+    v = d.get("versione") or {}
+    t = [f"{d['slug']}: {d['titolo']}" + (f" (versione {v['nome']} di {v['strategia']})" if v else ""),
+         f"  passo {d['passo']}" + (f", UCCISA al passo {d['uccisa']['passo']} ({d['uccisa']['da']})" if d.get("uccisa") else "")
+         + f", verdetti {d['verdetti']}",
          f"  documenti: {doc or '—'}", f"  codice: {cod or '—'}"]
     if d.get("storico"):
         st = d["storico"]
@@ -358,17 +357,12 @@ def c_replica(a):
 
 def c_uccidi(a):
     r = post(a, f"/strategie/{q(a.slug)}/uccidi", {"passo": a.passo, "motivo": a.motivo})
-    _stampa(a, r, f"{a.slug}: chiusa al passo {a.passo} ({r['stato']})")
+    _stampa(a, r, f"{a.slug}: chiusa al passo {r['uccisa']['passo']}")
 
 
 def c_regole(a):
     r = get(a, "/regole")
     _stampa(a, r, r["testo"])
-
-
-def c_live(a):
-    r = post(a, f"/strategie/{q(a.slug)}/live", {"attiva": not a.esce, "nota": a.nota})
-    _stampa(a, r, f"{a.slug}: {'fuori dal live' if a.esce else 'in live'} ({r['stato']})")
 
 
 def _tab_simulazione(d) -> str:
@@ -514,7 +508,6 @@ def parser() -> argparse.ArgumentParser:
     cmd("giudizi", c_giudizi, A("slug"))
     cmd("replica", c_replica, A("id", type=int), A("report_mc_id", type=int))
     cmd("uccidi", c_uccidi, A("slug"), A("--passo", required=True, choices=["critic", "measure", "user"]), A("--motivo", required=True))
-    cmd("live", c_live, A("slug"), A("--nota", required=True), A("--esce", action="store_true"))
     cmd("annota", c_annota, A("slug"), A("testo"))
     cmd("simula", c_simula, A("--strat", action="append", required=True), A("--micro"), A("--prop"), A("--dal"),
         A("--al"), A("--sim", type=int), A("--funded", nargs="?", const=""), A("--titolo"),

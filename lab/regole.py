@@ -11,8 +11,10 @@ import psycopg
 from lab import impostazioni
 
 REGOLE_FISSE = [
-    "Una strategia si **costruisce** una volta sola, senza destinazione: SPEC → s1 → IS → OOS. Poi si **verifica** "
-    "per ciascuna destinazione (prop, live).",
+    "Una strategia si **costruisce** una volta sola, senza destinazione: SPEC → s1 → IS → OOS. La costruzione "
+    "finisce all'OOS: **non c'è uno stato di giudizio** (niente VALIDATED né LIVE), restano il passo e i numeri.",
+    "**Dove gira** lo decide Mario nei tab **Prop** (il book di una prop) e **Live** (il portafoglio), ognuno con "
+    "il suo stato per versione e la sua prova d'ingresso.",
     "La SPEC si carica e si **blocca prima** di codice e report: il blocco è la pre-registrazione. Una SPEC cambiata "
     "dopo un verdetto è una **variante**: un'idea nuova con madre.",
     "Un report esportato prima del blocco della SPEC non entra; la fase si controlla sulle date dei trade (un IS non "
@@ -22,9 +24,8 @@ REGOLE_FISSE = [
     "t, WR e il resto si guardano, non si giudicano.",
     "**L'OOS si guarda una volta sola** per strategia (anche dal motore: la run OOS è lo sguardo). Se una sorella "
     "della famiglia l'ha già visto, il verdetto è asimmetrico.",
-    "**Nessun verdetto manda al cimitero**: una strategia la uccide solo Mario. Una verifica che non passa resta "
-    "scritta ('prop: non passa').",
-    "Una verifica passata porta a **VALIDATED**; in **LIVE** la mette Mario (e la toglie), mai un verdetto.",
+    "**Nessun verdetto manda al cimitero**: una strategia la uccide solo Mario. Una prova d'ingresso che non passa "
+    "resta scritta nel tab della sua destinazione.",
     "Le varianti di una famiglia (madre e discendenti) si contano: più prove sulla stessa idea vogliono dire più "
     "fortuna possibile nei numeri (il blocco della SPEC lo stampa).",
     "Chi scrive le strategie (ruolo agente) non vede numeri, report, dossier e verdetti con i loro numeri.",
@@ -49,8 +50,8 @@ def regole(conn: psycopg.Connection) -> dict:
               f"- Finestre: S1 gli ultimi {f['s1_giorni']} giorni · IS {f['is_dal']} → {f['is_al']} · "
               f"OOS dal {f['oos_dal']}."]
     righe += [f"- **{s['id']}. {s['nome']}**: {s['gate']}" for s in pl["stage"]]
-    righe += ["", f"## La verifica prop (verifica_prop v{v['verifica_prop']['versione']})", "",
-              "Passa in uno dei due modi; si fa una volta per strategia, dopo l'OOS valido.", "",
+    righe += ["", f"## La prova d'ingresso nel book prop (verifica_prop v{v['verifica_prop']['versione']})", "",
+              "Per entrare nel book di una prop, dopo l'OOS valido; passa in uno dei due modi.", "",
               f"1. **Da sola, via A**: IS con t ≥ {a['t_min']}, WR ≥ {a['wr_min']}%, R:R fra {a['rr_min']} e "
               f"{a['rr_max']}; e OOS con t ≥ {o['t_min']}, WR ≥ {o['wr_min']}%, R:R fra {o['rr_min']} e {o['rr_max']}"
               + (f", DD ≤ {o['dd_max_x_is']}× quello dell'IS" if o.get("dd_max_x_is") else "") + ".",
@@ -61,9 +62,9 @@ def regole(conn: psycopg.Connection) -> dict:
               + f", media OOS della strategia > ${gm['avg_trade_candidata_min']:g}; e il trade peggiore dell'IS ≤ "
               f"${vp['trade_peggiore_per_micro_max']:g} per micro. {gm['n_sim']} simulazioni, seme {gm['seed']}.",
               "", "Anche una strategia senza edge passa con il book, se lo aiuta.", "",
-              f"## La verifica live (verifica_live v{v['verifica_live']['versione']})", "",
-              "Non ancora attiva" + (" (è una bozza)" if vl.get("bozza") else "") + ": le strategie risultano "
-              "'non verificate' per il live.", "",
+              f"## La prova d'ingresso nel portafoglio live (verifica_live v{v['verifica_live']['versione']})", "",
+              "Non ancora attiva" + (" (è una bozza)" if vl.get("bozza") else "") + ": per il live ogni versione è "
+              "'da provare'.", "",
               f"## Le prop (prop_eval v{v['prop_eval']['versione']})", "",
               "| chiave | nome | conto | target | MLL | DLL | trailing | $ tentativo | max micro | automazione |",
               "|---|---|---|---|---|---|---|---|---|---|"]

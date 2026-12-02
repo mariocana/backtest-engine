@@ -1,4 +1,4 @@
-"""Il simulatore: sui report veri (DPB, Gold, Overnight Bias dallo storico) dà gli stessi numeri di book_sim.py
+"""Il simulatore: sui report veri (DPB, Gold pct1, Overnight Bias dallo storico: il book del 04/11) dà gli stessi numeri di book_sim.py
 lanciato a mano (la copia di lab/giudici, con prop_firms.ini di lab/semi), con le stesse regole e gli stessi costi."""
 import re
 import shutil
@@ -14,13 +14,13 @@ from lab.strategie import Rifiutata
 
 pytestmark = pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
                                 reason="servono i report di multicharts/strategies")
-BOOK = ("drift_pullback", "gold_asian_range", "overnight_bias_orb")
+BOOK = ("drift_pullback", "gold_asian_range_pct1", "overnight_bias_orb")
 
 
 @pytest.fixture
 def lab(conn):
     semina(conn, TRADING_LAB)
-    storico.importa(conn, storico.piano([v for v in storico.MANIFESTO if v.slug in BOOK]))
+    storico.importa(conn, storico.piano([v for v in storico.MANIFESTO if v.slug in BOOK + ("gold_asian_range",)]))
     return conn
 
 
@@ -30,8 +30,8 @@ def test_come_book_sim_a_mano(lab, tmp_path):
                                 "al": "2026-10-15", "n_sim": 2000,
                                 "funded": {"migliori": 1, "soglie": [3000], "n_sim": 300}}, "mario")
     assert s["stato"] == "in coda" and s["richiesta"]["prop"] == ["lucidflex_50k"]
-    gar = next(p for p in s["richiesta"]["strategie"] if p["slug"] == "gold_asian_range")
-    assert gar["nome_file"] == "GAR_S5_OOS_A_2025-2026.xlsx"                       # il rappresentativo: l'OOS
+    gar = next(p for p in s["richiesta"]["strategie"] if p["slug"] == "gold_asian_range_pct1")
+    assert gar["nome_file"] == "GAR_S5_OOS_A_pct1_2025-2026.xlsx"                  # il rappresentativo: l'OOS di pct1
     assert gar["costi"]["lucidflex_50k"] == {"report_rt": 25.0, "micro_rt": 2.6}   # GC: 12,50 per lato, MGC
     f = simulatore.esegui_prossima(lab, "test")
     assert f["stato"] == "fatta", f["errore"]
@@ -48,9 +48,9 @@ def test_come_book_sim_a_mano(lab, tmp_path):
         shutil.copy(simulatore.giudice.GIUDICI / f, tmp_path / f)
     shutil.copy(SEMI / "prop_firms.ini", tmp_path / "prop_firms.ini")
     rep = {p["slug"]: st.report(lab, p["report_id"], con_trade=False)["nome_file"] for p in s["richiesta"]["strategie"]}
-    cart = {"drift_pullback": "DriftPullback", "gold_asian_range": "GoldAsianRange", "overnight_bias_orb": "OvernightBiasORB"}
+    cart = {"drift_pullback": "DriftPullback", "gold_asian_range_pct1": "GoldAsianRange", "overnight_bias_orb": "OvernightBiasORB"}
     arg = []
-    for slug, extra in (("drift_pullback", ""), ("gold_asian_range", ":25:MGC"), ("overnight_bias_orb", "")):
+    for slug, extra in (("drift_pullback", ""), ("gold_asian_range_pct1", ":25:MGC"), ("overnight_bias_orb", "")):
         arg += ["--strat", f"{slug}=strategies/{cart[slug]}/reports/{rep[slug]}{extra}"]
     out = subprocess.run([sys.executable, str(tmp_path / "book_sim.py"), *arg, "--micro", "2/0/0,1/1/1,2/1/1",
                           "--dal", "2025-01-01", "--al", "2026-10-15", "--sim", "2000"],

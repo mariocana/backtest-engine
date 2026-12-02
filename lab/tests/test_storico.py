@@ -21,7 +21,7 @@ def _prepara(conn):
 
 def test_il_piano_copre_tutta_la_pipeline():
     pl = storico.piano()
-    assert len(pl) == 22 and set(storico.FUORI) == {"Evento macro"}
+    assert len(pl) == 23 and set(storico.FUORI) == {"Evento macro"}
     # ogni file di reports/ e verdicts/ va in un posto solo
     visti = [f for p in pl.values() for f in [x for x, _ in p["report"]] + [x for x, _ in p["fuori"]]]
     assert len(visti) == len(set(visti))
@@ -44,19 +44,20 @@ def test_il_piano_copre_tutta_la_pipeline():
 def test_import_stato_archivio_e_book(conn):
     _prepara(conn)
     righe = storico.importa(conn, storico.piano())
-    assert sum("importata" in r for r in righe) == 22
+    assert sum("importata" in r for r in righe) == 23
     assert all(catena.verifica(conn, k)["ok"] for k in catena.CATENE)
     assert all("già nel Lab" in r for r in storico.importa(conn, storico.piano()))      # si rilancia: niente
 
     stati = {s["slug"]: s for s in st.elenco(conn)}
-    assert stati["drift_pullback"]["stato"] == "LIVE" and stati["overnight_bias_orb"]["stato"] == "LIVE"
-    assert stati["vaultbreak_v8"]["stato"] == "VALIDATED" and stati["vaultbreak_v8"]["madre"] == "vaultbreak"
-    assert stati["first5_preopen"]["stato"] == "DEBUNKED" and stati["first5_preopen"]["cimitero"] == "book"
-    assert stati["orb_breakout_es"]["stato"] == "DEBUNKED" and stati["orb_breakout_es"]["cimitero"] == "is"
+    # dal 02/12/2026 niente stato di giudizio: le vive sono vive, le DEBUNKED di lab.py sono uccise (da lab.py)
+    assert all(stati[x]["uccisa"] is None for x in ("drift_pullback", "overnight_bias_orb", "vaultbreak_v8"))
+    assert stati["vaultbreak_v8"]["madre"] == "vaultbreak" and "stato" not in stati["vaultbreak_v8"]
+    assert stati["first5_preopen"]["uccisa"]["passo"] == "book" and stati["first5_preopen"]["uccisa"]["da"] == "lab.py"
+    assert stati["orb_breakout_es"]["uccisa"]["passo"] == "is" and stati["orb_breakout_es"]["cimitero"] == "is"
     assert stati["drift_pullback"]["storico"]["stadi"]["8"] == "run"
     # Monday Long è viva, nel registro, figlia dell'idea uccisa alla misura
     ml = stati["monday_long_mc"]
-    assert (ml["catena"], ml["stato"], ml["madre"], ml["storico"]) == ("registro", "TESTING", "monday_long", None)
+    assert (ml["catena"], ml["passo"], ml["uccisa"], ml["madre"], ml["storico"]) == ("registro", "codice", None, "monday_long", None)
     assert st.documento(conn, "monday_long_mc", "spec")["bloccata_il"]
     assert st.codice(conn, "monday_long_mc", "python")["nome_file"] == "monday_long.py"
 
@@ -133,7 +134,7 @@ def test_i_numeri_li_vedono_mario_e_il_giudice(db_url, monkeypatch, conn):
     from lab.api import app
     with TestClient(app) as c:
         m = c.get("/api/strategie/drift_pullback", headers=h(MARIO)).json()
-        assert m["stato"] == "LIVE" and m["storico"]["stadi"]["8"] == "run" and "allegati" not in m
+        assert m["uccisa"] is None and m["storico"]["stadi"]["8"] == "run" and "allegati" not in m
         assert m["numeri"]["oos"]["n"] == 1439 and all("numeri" in x for x in m["report"])
         el = c.get("/api/strategie", headers=h(GIUDICE)).json()["strategie"]
         assert next(x for x in el if x["slug"] == "drift_pullback")["numeri"]["is"]["t"] == 3.01

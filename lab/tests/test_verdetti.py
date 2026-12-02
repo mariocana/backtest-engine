@@ -72,13 +72,13 @@ def test_obo_costruzione_senza_soglie_di_edge(obo):
     with pytest.raises(st.Rifiutata, match="non si cambia"):
         vd.verbale(conn, gi["id"], "giudice", esito="passa")
     assert vd.verbale(conn, gi["id"], "giudice")["verdetti"][0]["esito"] == "valido"
-    assert st.stato(conn, "obo")["stato"] == "TESTING"
+    assert st.stato(conn, "obo")["passo"] == "oos" and st.stato(conn, "obo")["uccisa"] is None
     go = vd.giudica(conn, "obo", "oos", ids["OBO_S5_OOS_2025-2026.xlsx"], "giudice")
     assert go["esito_script"] == "valido" and round(go["metriche"]["t"], 2) == 2.19
     vd.verbale(conn, go["id"], "giudice")
     s = st.stato(conn, "obo")
-    assert s["stato"] == "TESTING" and s["verdetti"] == {"s1": "passa", "is": "valido", "oos": "valido"}
-    assert s["verifiche"] == {"prop": None, "prop_via": None, "live": None}       # costruita, non ancora verificata
+    assert s["verdetti"] == {"s1": "passa", "is": "valido", "oos": "valido"}
+    assert "stato" not in s and "verifiche" not in s           # costruita: niente stato di giudizio (02/12/2026)
     with pytest.raises(st.Doppione, match="già un verdetto oos"):
         vd.giudica(conn, "obo", "oos", ids["OBO_S5_OOS_2025-2026.xlsx"], "giudice")
     st.scrivi_documento(conn, "obo", "spec", "SPEC cambiata", "agente")
@@ -105,13 +105,11 @@ def test_verifica_prop_che_non_passa_non_uccide(obo):
     assert "cimitero" not in gp["output"]
     vd.verbale(conn, gp["id"], "giudice")
     s = st.stato(conn, "obo")
-    assert s["stato"] == "TESTING" and s["cimitero"] is None and s["verifiche"]["prop"] == "non passa"
+    assert s["uccisa"] is None and s["cimitero"] is None and s["verdetti"]["prop"] == "non passa"
     with pytest.raises(st.Doppione, match="già un verdetto prop"):
         vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
-    with pytest.raises(st.Rifiutata, match="in live va solo una strategia verificata"):
-        st.metti_live(conn, "obo", True, "mi piace", "mario")
     st.uccidi(conn, "obo", "user", "non va bene per la prop, il live è lontano", "mario")
-    assert st.stato(conn, "obo")["stato"] == "DEBUNKED"
+    assert st.stato(conn, "obo")["uccisa"]["passo"] == "user"
 
 
 def test_l_esito_e_quello_dello_script(obo):
@@ -155,9 +153,9 @@ def test_senza_edge_la_costruzione_va_avanti(conn):
         vd.verbale(conn, gi["id"], "giudice", esito="non passa", nota="non mi piace")
     vd.verbale(conn, gi["id"], "giudice")
     s = st.stato(conn, "vwap_adx")
-    assert s["stato"] == "TESTING" and s["cimitero"] is None and s["verdetti"]["is"] == "valido"
+    assert s["uccisa"] is None and s["cimitero"] is None and s["verdetti"]["is"] == "valido"
     st.uccidi(conn, "vwap_adx", "user", "t 0,58: nessun edge, e per la prop non serve", "mario")
-    assert st.stato(conn, "vwap_adx")["stato"] == "DEBUNKED"
+    assert st.stato(conn, "vwap_adx")["uccisa"] is not None
     with pytest.raises(st.Rifiutata, match="uccisa"):
         vd.giudica(conn, "vwap_adx", "oos", is_["id"], "giudice")
 
@@ -216,12 +214,7 @@ def test_obo_fino_a_live_con_il_book_di_dpb(obo):
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
     vd.verbale(conn, gp["id"], "giudice")
     s = st.stato(conn, "obo")
-    assert s["stato"] == "VALIDATED" and s["verifiche"] == {"prop": "passa", "prop_via": "book", "live": None}
-    # in live la mette Mario, e la toglie quando vuole (per esempio se cambia il book)
-    assert st.metti_live(conn, "obo", True, "entra nel book a 1 micro", "mario")["stato"] == "LIVE"
-    with pytest.raises(st.Doppione, match="già in live"):
-        st.metti_live(conn, "obo", True, "di nuovo", "mario")
-    assert st.metti_live(conn, "obo", False, "fuori: cambia il book", "mario")["stato"] == "VALIDATED"
+    assert s["verdetti"]["prop"] == "passa" and "stato" not in s     # dove gira lo dice il tab Prop, non la strategia
 
 
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
@@ -262,7 +255,7 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     go = vd.giudica(conn, "sintetica", "oos", fo["report_ids"][0], "giudice")
     assert "replica in MultiCharts" in " ".join(go["avvisi"])
     vd.verbale(conn, go["id"], "giudice")
-    assert st.stato(conn, "sintetica")["stato"] == "TESTING"           # costruita: le verifiche dicono il resto
+    assert st.stato(conn, "sintetica")["passo"] == "oos"              # costruita: dove gira lo dicono Prop e Live
 
     # la replica: lo stesso report "da MultiCharts" (senza la riga Fonte del motore) è ok;
     # uno con i prezzi d'uscita spostati non lo è, e ferma la strategia

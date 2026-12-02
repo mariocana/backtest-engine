@@ -6,7 +6,7 @@ Fase 1, eventi:
     GET  /api/verifica                        ogni catena (eventi e impostazioni) ricontrollata dal raw
     GET  /api/eventi                          gli eventi; il ruolo agente li vede senza numeri
 
-Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_eval, prop_funded):
+Fase 2, impostazioni versionate (perimetro, pipeline, verifiche, prop_eval, prop_funded, book):
     GET  /api/impostazioni                    l'ultima versione di ogni tipo, senza corpo
     GET  /api/impostazioni/{tipo}             l'ultima versione (?versione=N per una vecchia, ?testo=1 col file d'origine)
     GET  /api/impostazioni/{tipo}/versioni    la storia
@@ -15,8 +15,14 @@ Fase 2, impostazioni versionate (perimetro, pipeline_prop, pipeline_live, prop_e
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/regole                                          le regole in vigore: versioni, regole fisse, soglie, prop
-    GET  /api/strategie                                       elenco con stato, passo e i numeri (?catena=)
-    POST /api/strategie/{slug}/live {attiva, nota}            Mario la mette in live (o la toglie): solo mario
+    GET  /api/strategie                                       elenco con passo, uccisa, ferma e i numeri (?catena=)
+    PUT  /api/strategie/{slug}/versione {nome?, sessione?, fuso?, nota?}   solo mario: la scheda della versione
+
+Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche, messa in live): la
+costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
+Strategie e versioni (01/12/2026): una riga del Lab è una VERSIONE; la STRATEGIA è la radice della sua famiglia
+(madre). Elenco e dettaglio hanno `versione`: strategia, nome, grafico (simbolo, timeframe, sessione, fuso) e input.
+Il book di una prop è l'impostazione `book` (prop, deciso_il, attivo_dal, strategie: [{slug, micro}]).
 
 Il simulatore delle prop (mario e giudice; lab/simulatore.py, in background come le run):
     POST /api/simulazioni {strategie: [{slug, report_id?, micro?}], micro?, prop?, dal?, al?, n_sim?,
@@ -359,19 +365,26 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
         for x in ind["report"]:
             x["numeri"] = numeri.di_report(c, x["id"])
         num = _numeri(c, slug, ev)
-    return s | strategie.stato(c, slug, ev) | ind | {"numeri": num} | {
+    rad = strategie.radici(c)
+    ver = strategie.versione_di(c, slug, ev, rad)
+    sorelle = [x for x, rr in rad.items() if rr == ver["strategia"]]
+    ver["versioni"] = sorted(({"slug": x, "nome": strategie.versione_di(c, x, rad=rad)["nome"]} for x in sorelle),
+                             key=lambda v: (v["slug"] != ver["strategia"], v["slug"]))
+    return s | strategie.stato(c, slug, ev) | ind | {"numeri": num, "versione": ver} | {
         "cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
 
 
-class Live(BaseModel):
-    attiva: bool = True
-    nota: str
+class Scheda(BaseModel):
+    nome: str | None = None
+    sessione: str | None = None
+    fuso: str | None = None
+    nota: str | None = None
 
 
-@app.post("/api/strategie/{slug}/live")
-def strategia_live(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Live):
-    """Mario mette in live una strategia verificata, o la toglie: nessun verdetto lo fa al suo posto."""
-    return _esegui(strategie.metti_live, c, slug, body.attiva, body.nota, r)
+@app.put("/api/strategie/{slug}/versione")
+def strategia_scheda(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Scheda):
+    """Il nome della versione, la sessione e il fuso del grafico (gli input vengono dai report)."""
+    return _esegui(strategie.scrivi_scheda, c, slug, body.nome, body.sessione, body.fuso, body.nota, r)
 
 
 @app.get("/api/regole")

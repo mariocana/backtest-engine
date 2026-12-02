@@ -147,42 +147,17 @@ def rappresentativi(conn: psycopg.Connection, slug: str, ev: list[dict]) -> dict
     return out
 
 
-def in_live(ev: list[dict]) -> bool:
-    """L'ultima voce `live` dice se Mario l'ha messa in live (o tolta)."""
-    ultima = next((e for e in reversed(ev) if e["kind"] == "live"), None)
-    return bool(ultima and ultima["attiva"])
-
-
-def metti_live(conn: psycopg.Connection, slug: str, attiva: bool, nota: str, autore: str) -> dict:
-    """Mario mette in live una strategia verificata (o la toglie, per esempio quando cambia il book): la
-    decisione è sua, nessun verdetto la prende al suo posto."""
-    if not nota.strip():
-        raise Rifiutata("serve una nota: perché entra (o esce)")
-    with conn.transaction():
-        _lock(conn, slug)
-        s, ev = _aperta(conn, slug, "una messa in live")
-        st = stato(conn, slug, ev)
-        if attiva and st["verifiche"]["prop"] != "passa" and st["verifiche"]["live"] != "passa":
-            raise Rifiutata(f"{slug} non ha una verifica passata (prop: {st['verifiche']['prop'] or 'da fare'}, "
-                            "live: non verificata): in live va solo una strategia verificata")
-        if in_live(ev) == attiva:
-            raise Doppione(f"{slug} è già {'in live' if attiva else 'fuori dal live'}")
-        catena.aggiungi(conn, s["catena"], "live", {"idea": slug, "attiva": attiva, "nota": nota.strip(),
-                                                   "autore": autore})
-    return stato(conn, slug)
-
-
 def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> dict:
-    """Pipeline generale (30/11/2026): IDEA, TESTING (in costruzione, o costruita e non ancora verificata),
-    VALIDATED (una verifica passata), LIVE (Mario l'ha messa in live: voce `live`, mai da sola),
-    DEBUNKED (uccisa da Mario: nessun verdetto manda al cimitero), e il passo più avanti raggiunto.
-    `verifiche`: prop passa / non passa / None (non verificata); live per ora sempre None.
-    Per lo storico, lo stato e i verdetti sono quelli di lab.py (`storico` dice da dove vengono)."""
+    """Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche): la
+    costruzione finisce all'OOS, e dove gira (book prop, portafoglio live) lo dicono i tab Prop e Live, ognuno
+    con il suo stato per versione. Qui restano i fatti:
+    - `passo`: il più avanti raggiunto (nata ... spec bloccata, codice, s1, is, oos);
+    - `uccisa`: uccisa da Mario nel Lab, oppure al cimitero di lab.py per lo storico (`da` dice quale);
+    - `ferma`: le fasi la cui replica in MultiCharts non regge;
+    - `verdetti`: gli esiti scritti (per lo storico quelli di lab.py, `storico` dice da dove vengono)."""
     ev = eventi(conn, slug) if ev is None else ev
     imp = importata(ev)
     finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa", "valido")}
-    via_prop = next((e.get("via") for e in ev if e["kind"] == "verdetto" and e["fase"] == "prop"
-                     and e["esito"] == "passa"), None)
     if imp:
         finali = dict(imp["verdetti"])
     repliche = {e["fase"]: e["esito"] for e in ev if e["kind"] == "replica"}       # l'ultima per fase
@@ -203,26 +178,13 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     morta = uccisione(ev)
     # il cimitero dei verdetti è quello di lab.py (lo storico); nel Lab una strategia la uccide solo Mario
     cimitero = next((f for f, e in finali.items() if e == "non passa"), None) if imp else None
-    if imp and not morta:
-        grande = imp["stato"]
-    elif morta:
-        grande = "DEBUNKED"
-    elif in_live(ev):
-        grande = "LIVE"
-    elif finali.get("prop") == "passa":
-        grande = "VALIDATED"
-    elif finali.get("book") == "passa":                   # i verdetti della pipeline di prima
-        grande = "LIVE"
-    elif finali.get("oos") == "passa":
-        grande = "VALIDATED"
-    elif PASSI.index(passo) >= PASSI.index("spec"):
-        grande = "TESTING"
+    if morta:
+        uccisa = {"passo": morta["step"], "ts": morta["ts"], "da": "Lab"}
+    elif imp and imp["stato"] == "DEBUNKED":
+        uccisa = {"passo": cimitero or "storico", "ts": imp["ts"], "da": "lab.py"}
     else:
-        grande = "IDEA"
-    return {"stato": grande, "passo": passo,
-            "uccisa": {"passo": morta["step"], "ts": morta["ts"]} if morta else None,
-            "verdetti": finali, "cimitero": cimitero, "repliche": repliche,
-            "verifiche": {"prop": finali.get("prop") or finali.get("book"), "prop_via": via_prop, "live": None},
+        uccisa = None
+    return {"passo": passo, "uccisa": uccisa, "verdetti": finali, "cimitero": cimitero, "repliche": repliche,
             "storico": {"stadi": imp["stadi"], "origine": imp["origine"], "nome": imp["nome"]} if imp else None,
             # lab.py: una replica non ok ferma la strategia finché non si capisce la differenza
             "ferma": sorted(f for f, e in repliche.items() if e == "non ok")}
@@ -233,11 +195,97 @@ def elenco(conn: psycopg.Connection, catena_: str | None = None) -> list[dict]:
     if catena_:
         sql, par = sql + " WHERE catena = %s", [catena_]
     out = []
+    rad = radici(conn)
     for r in conn.execute(sql + " ORDER BY nata_il, slug", par).fetchall():
         d = _riga(r)
-        d |= stato(conn, d["slug"])
+        ev = eventi(conn, d["slug"])
+        d |= stato(conn, d["slug"], ev)
+        d["versione"] = versione_di(conn, d["slug"], ev, rad)
         out.append(d)
     return out
+
+
+# ---------------------------------------------------------------- strategie e versioni (01/12/2026)
+#
+# Una STRATEGIA è il codice e l'idea: la radice di una famiglia (la catena di `madre`). Le sue VERSIONI sono le
+# righe di `strategia` della famiglia, radice compresa: ognuna con la sua SPEC, i suoi input e il suo grafico, i
+# suoi report, verdetti e stato. Gli input vengono dai settings del report rappresentativo (MultiCharts li scrive
+# lì); nome, sessione e fuso dalla scheda della versione (tabella scheda_versione, l'ultima riga).
+
+# i settings di MultiCharts che non sono input della strategia (gli stessi in ogni report)
+NON_INPUT = frozenset({
+    "End Date", "Start Date", "Export Time", "Compression", "Symbol Name", "Point Value", "Commission", "Slippage",
+    "Bar Magnifier", "Interest Rate", "Ask Data Series", "Bid Data Series", "Initial Capital", "Symbol Currency",
+    "Strategy Currency", "Display Currency as", "Backtesting Mode", "Backtesting Assumptions",
+    "Automate Trading (H)", "Number of Standard Deviations", "Minimum Acceptable Rate of Return",
+    "Degree of Risk Aversion of the Investor", "Fonte"})
+
+
+def radici(conn: psycopg.Connection) -> dict[str, str]:
+    """{slug: la radice della sua famiglia}: la strategia di cui è una versione."""
+    madre = dict(conn.execute("SELECT slug, madre FROM strategia").fetchall())
+    out = {}
+    for s in madre:
+        r, visti = s, set()
+        while madre.get(r) and r not in visti:
+            visti.add(r)
+            r = madre[r]
+        out[s] = r
+    return out
+
+
+def nome_versione(slug: str, radice: str) -> str:
+    """Il nome di default: "base" per la radice, altrimenti lo slug senza quello della radice (vaultbreak_v8 → v8)."""
+    if slug == radice:
+        return "base"
+    return slug[len(radice) + 1:] if slug.startswith(radice + "_") else slug
+
+
+def scheda(conn: psycopg.Connection, slug: str) -> dict | None:
+    r = conn.execute("SELECT n, nome, sessione, fuso, nota, autore, creata_il FROM scheda_versione WHERE slug = %s "
+                     "ORDER BY n DESC LIMIT 1", (slug,)).fetchone()
+    if r is None:
+        return None
+    return dict(zip(("n", "nome", "sessione", "fuso", "nota", "autore", "creata_il"), r[:6] + (r[6].isoformat(),)))
+
+
+def versione_di(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None,
+             rad: dict[str, str] | None = None) -> dict:
+    """Di quale strategia è versione, il suo nome, il grafico e gli input (dal report rappresentativo: l'OOS,
+    altrimenti l'IS, altrimenti lo S1)."""
+    rad = radici(conn) if rad is None else rad
+    radice = rad.get(slug, slug)
+    (titolo,) = conn.execute("SELECT titolo FROM strategia WHERE slug = %s", (radice,)).fetchone()
+    sk = scheda(conn, slug)
+    rapp = rappresentativi(conn, slug, eventi(conn, slug) if ev is None else ev)
+    rid = next((rapp[f] for f in ("oos", "is", "s1") if f in rapp), None)
+    settings, nome_file = {}, None
+    if rid is not None:
+        settings, nome_file = conn.execute("SELECT settings, nome_file FROM report WHERE id = %s", (rid,)).fetchone()
+    return {"strategia": radice, "strategia_titolo": titolo,
+            "nome": (sk or {}).get("nome") or nome_versione(slug, radice),
+            "grafico": {"simbolo": settings.get("Symbol Name"), "timeframe": settings.get("Compression"),
+                        "sessione": (sk or {}).get("sessione"), "fuso": (sk or {}).get("fuso")},
+            "input": {k: v for k, v in settings.items() if k not in NON_INPUT},
+            "input_da": nome_file, "scheda": sk}
+
+
+def scrivi_scheda(conn: psycopg.Connection, slug: str, nome: str | None, sessione: str | None, fuso: str | None,
+                  nota: str | None, autore: str) -> dict:
+    """Il nome della versione, la sessione e il fuso del grafico: una riga nuova, la vecchia resta. Vale anche per lo
+    storico: descrive il grafico, non tocca SPEC, codice e report."""
+    pulito = lambda x: (x or "").strip() or None
+    nuova = {"nome": pulito(nome), "sessione": pulito(sessione), "fuso": pulito(fuso), "nota": pulito(nota)}
+    with conn.transaction():
+        _lock(conn, slug)
+        strategia(conn, slug)
+        prima = scheda(conn, slug)
+        if prima and all(prima[k] == nuova[k] for k in nuova):
+            raise Doppione(f"{slug}: la scheda della versione è già così")
+        n = (prima or {}).get("n", 0) + 1
+        conn.execute("INSERT INTO scheda_versione (slug, n, nome, sessione, fuso, nota, autore) "
+                     "VALUES (%s,%s,%s,%s,%s,%s,%s)", (slug, n, *nuova.values(), autore))
+    return versione_di(conn, slug)
 
 
 def documento(conn: psycopg.Connection, slug: str, tipo: str, versione: int | None = None) -> dict:

@@ -6,7 +6,7 @@ sta già in multicharts/strategies) una cartella <slug>/ con:
 - il codice: l'ultimo EasyLanguage e l'ultimo Python, con il loro nome di file, senza toccarli (si incollano così
   in MultiCharts);
 - CHECKLIST_Stage1.md, se c'è (il documento `nota`);
-- stato.md: stato, costruzione, verifiche, versioni e date. Gli esiti sì, i numeri no: coder e ricercatore leggono
+- stato.md: passo, costruzione, versioni e date (dal 02/12/2026 niente stato di giudizio né verifiche). Gli esiti sì, i numeri no: coder e ricercatore leggono
   i file del repo, e chi scrive non vede i numeri.
 In cima alla cartella un README.md dice che è generata. I report .xlsx no: pesano, e la loro copia è il backup del DB.
 
@@ -33,7 +33,7 @@ Questa cartella la scrive il Lab (backtest-engine/lab, bottone ESPORTA della sch
 La fonte è il DB del Lab; una modifica fatta qui non arriva al Lab e la prossima esportazione la sovrascrive.
 
 Per ogni strategia: la SPEC, il codice EasyLanguage e Python (l'ultima versione), la checklist dello Stage 1 e
-`stato.md` (stato, costruzione, verifiche, versioni). I report e i numeri restano nel Lab.
+`stato.md` (passo, costruzione, versioni). I report e i numeri restano nel Lab.
 
 Esportata il {quando}.
 """
@@ -43,16 +43,13 @@ def _stato_md(s: dict, ind: dict, spec: dict | None) -> str:
     """`s` è una riga di strategie.elenco: la strategia e il suo stato."""
     st = s
     v = st["verdetti"]
-    ver = st["verifiche"]
     cod = ind["codice"]
     righe = [f"# {s['slug']}: {s['titolo']}", "",
-             f"- **stato**: {st['stato']} (passo più avanti: {st['passo']})",
+             f"- **passo più avanti**: {st['passo']}" + (" · **uccisa**" if st.get("uccisa") else ""),
+             f"- **versione**: {s['versione']['nome']} della strategia `{s['versione']['strategia']}`",
              f"- **mercato**: {s.get('mercato') or '—'} · orizzonte {s.get('orizzonte') or '—'}"
              + (f" · variante di `{s['madre']}`" if s.get("madre") else ""),
-             f"- **costruzione**: s1 {v.get('s1', '—')} · IS {v.get('is', '—')} · OOS {v.get('oos', '—')}",
-             f"- **verifica prop**: {ver.get('prop') or 'da fare'}"
-             + (f" ({'con il book' if ver.get('prop_via') == 'book' else 'da sola, via A'})" if ver.get("prop_via") else ""),
-             "- **verifica live**: non ancora attiva"]
+             f"- **costruzione**: s1 {v.get('s1', '—')} · IS {v.get('is', '—')} · OOS {v.get('oos', '—')}"]
     if st.get("uccisa"):
         righe.append(f"- **uccisa** al passo {st['uccisa']['passo']} il {st['uccisa']['ts'][:10]}")
     righe += ["", "## Versioni", ""]

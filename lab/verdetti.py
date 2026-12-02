@@ -15,7 +15,8 @@ Poi le VERIFICHE, una per destinazione, dopo l'OOS valido:
 - prop (`giudica_prop`): passa da sola con la via A (gate IS e OOS di verifica_prop), oppure se alza il pass
   rate del book fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per micro;
 - live: non ancora attiva (verifica_live è una bozza).
-Una verifica passata porta a VALIDATED; in LIVE la mette Mario (strategie.metti_live), mai un verdetto.
+Dal 02/12/2026 nessun verdetto dà uno stato alla strategia: la costruzione finisce all'OOS, e la verifica prop
+diventa la prova d'ingresso nel book del tab Prop.
 Una verifica che non passa non manda al cimitero: una strategia la uccide solo Mario (strategie.uccidi).
 I giudizi di prima (fase book, verdetti passa / non passa di is e oos) restano come sono stati scritti.
 """

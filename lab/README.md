@@ -442,6 +442,42 @@ prop_funded.ini, pipeline_live.md, pipeline_status.json) stanno in `lab/semi/`, 
 test. I quattro documenti di `/ricerca` (desk_ricerca.md, come_scegliere_un_paper.md, cosa_uccide_le_strategie.md,
 prompt_ricerca_strategie.md) sono nella skill, `.claude/skills/ricerca/`, fuori da git: multicharts/docs non c'è più.
 
+## Niente stato di giudizio (02/12/2026, decisione di Mario)
+
+La costruzione non ha soglie di edge, quindi "VALIDATED" voleva dire solo "OOS fatto" e l'avrebbero preso quasi
+tutte: **una strategia non ha più uno stato** (niente IDEA/TESTING/VALIDATED/LIVE, niente `verifiche`, niente messa
+in live: tolti `strategie.metti_live`, `POST /api/strategie/{slug}/live` e `cliente.py live`). Restano i fatti:
+- `passo`: fin dove è arrivata la costruzione (nata … spec bloccata, codice, s1, is, oos);
+- `uccisa`: `{passo, ts, da}`, da Mario nel Lab (`da: "Lab"`) o al cimitero di lab.py (`da: "lab.py"`, le
+  DEBUNKED dello storico); `ferma` (replica in MultiCharts non ok); i `verdetti` scritti; i numeri.
+
+**Dove gira** una versione lo decidono i tab **Prop** (il book di una prop) e **Live** (il portafoglio) del desk,
+ognuno con il suo stato per versione e la sua prova d'ingresso (in lavorazione). Le voci `live` già scritte restano
+nella catena e non decidono più niente; nello storico `importata.stato` resta com'era scritto, e conta solo
+DEBUNKED (uccisa).
+
+## Strategie e versioni, e il book (01/12/2026)
+
+Una **strategia** è il codice e l'idea (VaultBreak, Gold Asian Range); le sue **versioni** sono le righe del Lab
+della stessa famiglia (la radice della catena di `madre` e le sue varianti): ognuna con la sua SPEC, i suoi input e
+il suo grafico, i suoi report, verdetti e stato. Le regole (SPEC bloccata, OOS una volta, un verdetto per fase)
+restano sulla versione; le versioni sorelle si contano come prove sulla stessa idea (k), come prima.
+
+- **Input**: dai settings del report rappresentativo (OOS, altrimenti IS, altrimenti S1): MultiCharts li scrive lì.
+  Nel file EasyLanguage i default possono essere quelli di un'altra versione (VaultBreak base e v8 sono lo stesso
+  `VaultBreak.txt`): gli input giusti sono quelli della versione.
+- **Nome, sessione e fuso del grafico**: non stanno nei report. Li scrive Mario (`PUT /api/strategie/{slug}/versione`,
+  tabella `scheda_versione`, append-only); senza scheda il nome è "base" per la radice e lo slug senza quello della
+  radice per le altre (`vaultbreak_v8` → v8).
+- **Il book** di una prop è l'impostazione `book`, versionata come le altre: prop, `deciso_il`, `attivo_dal` e
+  `strategie: [{slug, micro}]`; le versioni e la prop devono esistere. La v1 è il book del 04/11/2026 (DPB 1 + Gold
+  pct1 1 + Overnight Bias ORB 1 micro su LucidFlex 50k), scritta da `python -m lab.storico` insieme alle schede.
+- **Gold pct1** è una versione a sé (`gold_asian_range_pct1`, madre `gold_asian_range`, nel book): la prima import
+  l'aveva lasciata dentro la variante A, morta al gate marginale. Il suo OOS è visto (girato dopo quello della A).
+
+Nel desk: la scheda Strategie raggruppa le versioni sotto la strategia; la pagina di una versione mostra le sorelle,
+il grafico e gli input; la scheda **Book** mostra il book in vigore e lo manda al simulatore.
+
 ## Variabili
 
 | Variabile | Cosa |

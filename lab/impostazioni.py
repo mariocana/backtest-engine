@@ -141,7 +141,8 @@ CON_GATE_MARGINALE = ("pipeline_prop", "verifica_prop")      # puntano a una pro
 
 
 def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
-    """pipeline_prop e verifica_prop puntano a una prop di prop_eval: quella prop deve esistere, prima e dopo."""
+    """pipeline_prop, verifica_prop e book puntano a una prop di prop_eval: quella prop deve esistere, prima e dopo;
+    il book anche a versioni del Lab che esistono."""
     if tipo in CON_GATE_MARGINALE:
         pe = ultima(conn, "prop_eval")
         prop = corpo["gate_marginale"]["prop"]
@@ -149,6 +150,13 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
             raise RiferimentoMancante(f"prima di {tipo} serve prop_eval: il gate marginale ne usa una prop")
         if prop not in pe["corpo"]["programmi"]:
             raise RiferimentoMancante(f"gate_marginale.prop {prop!r} non è in prop_eval v{pe['versione']}")
+    elif tipo == "book":
+        pe = ultima(conn, "prop_eval")
+        if pe is None or corpo["prop"] not in pe["corpo"]["programmi"]:
+            raise RiferimentoMancante(f"book.prop {corpo['prop']!r} non è una prop di prop_eval")
+        for v in corpo["strategie"]:
+            if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v["slug"],)).fetchone():
+                raise RiferimentoMancante(f"book: {v['slug']!r} non è una versione del Lab")
     elif tipo == "prop_eval":
         for t in CON_GATE_MARGINALE:
             pp = ultima(conn, t)
@@ -156,6 +164,10 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
                 raise RiferimentoMancante(f"{t} v{pp['versione']} usa la prop "
                                           f"{pp['corpo']['gate_marginale']['prop']!r} nel gate marginale: "
                                           f"cambia prima {t}")
+        bk = ultima(conn, "book")
+        if bk is not None and bk["corpo"]["prop"] not in corpo["programmi"]:
+            raise RiferimentoMancante(f"il book v{bk['versione']} gira sulla prop {bk['corpo']['prop']!r}: "
+                                      "cambia prima il book")
 
 
 def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: str, base_versione: int,

@@ -33,8 +33,8 @@ def test_i_file_dell_export(lab):
                        "fine_mese/CHECKLIST_Stage1.md", "fine_mese/stato.md"}
     assert ff["fine_mese/FineMese.txt"] == "Inputs: x(2);\n"                         # l'ultima versione, intatta
     s = ff["fine_mese/stato.md"]
-    assert "**stato**: TESTING" in s and "SPEC v1, bloccata il" in s and "easylanguage v2: `FineMese.txt`" in s
-    assert "verifica prop**: da fare" in s
+    assert "**passo più avanti**: codice" in s and "SPEC v1, bloccata il" in s and "easylanguage v2: `FineMese.txt`" in s
+    assert "verifica" not in s and "**stato**" not in s               # dal 02/12/2026 niente stato né verifiche
     assert "non si modifica qui" in ff["README.md"]
 
 

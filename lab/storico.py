@@ -58,7 +58,8 @@ class Voce:
     nome: str                       # come in pipeline_status.json
     slug: str
     cartella: str | None            # relativa a multicharts/strategies
-    stato: str | None               # DEBUNKED, VALIDATED, LIVE; None = viva nel registro (Monday Long)
+    stato: str | None               # lo stato di lab.py, scritto nella voce `importata`: DEBUNKED vuol dire uccisa
+                                    # (dal 02/12/2026 VALIDATED e LIVE non decidono più niente); None = viva nel registro
     mercato: str
     spec: str = "SPEC.md"
     el: tuple[str, ...] = ()        # le versioni dell'EasyLanguage, in ordine
@@ -68,6 +69,8 @@ class Voce:
     prefissi: tuple[str, ...] = ()  # in una cartella divisa: i file di reports/ e verdicts/ che sono suoi
     report_fase: dict = field(default_factory=dict)   # nome file -> fase, dove il nome non lo dice
     rapp: dict = field(default_factory=dict)          # fase -> il report che lab.py aveva giudicato
+    record: dict | None = None      # per una versione che pipeline_status.json non ha come voce sua: nome e stadi
+    nota: str | None = None         # va nella voce `importata`
 
 
 MANIFESTO = [
@@ -100,8 +103,17 @@ MANIFESTO = [
          prefissi=("VWAP_",),
          rapp={'is': 'VWAP_S2_IS_filtrata.xlsx', 'oos': 'VWAP_S5_OOS_filtrata_2025-2026.xlsx'}),
     Voce("Gold Asian Range", "gold_asian_range", "GoldAsianRange", "DEBUNKED", "GC", el=("GoldAsianRange.txt",),
-         py="gar",
+         py="gar", prefissi=("GAR_",),
          rapp={'is': 'GAR_S2_IS_A_tp0.xlsx', 'oos': 'GAR_S5_OOS_A_2025-2026.xlsx'}),
+    # 01/12/2026: la versione del book (decisione di Mario del 04/11/2026). In pipeline_status.json sta nelle note di
+    # Gold Asian Range ("pct1 nel gate marginale (OOS visto): passa i quattro criteri"), non in una voce sua: la
+    # prima import l'aveva lasciata dentro la variante A, morta al gate marginale
+    Voce("Gold Asian Range pct1", "gold_asian_range_pct1", "GoldAsianRange", "LIVE", "GC", el=("GoldAsianRange.txt",),
+         py="gar", madre="gold_asian_range", prefissi=("GAR_S4_IS_A_pct1", "GAR_S5_OOS_A_pct1"),
+         rapp={'is': 'GAR_S4_IS_A_pct1.xlsx', 'oos': 'GAR_S5_OOS_A_pct1_2025-2026.xlsx'},
+         record={"name": "Gold Asian Range pct1", "stages": {"8": "pass"}},
+         nota="OOS visto: girato dopo quello della variante A, nella stessa famiglia (verdetto asimmetrico, k = 2). "
+              "Gate marginale con DPB 2 micro: +9,0 pp iid, +15,6 contiguo, giornata peggiore -$1.034."),
     Voce("NQ First5", "nq_first5", "NQ_First5", "DEBUNKED", "NQ", el=("NQ_First5.txt",),
          rapp={'is': 'F5_S2_IS_base.xlsx'}),
     Voce("DriftPullback", "drift_pullback", "DriftPullback", "LIVE", "NQ",
@@ -212,7 +224,9 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
             per_cartella.setdefault(v.cartella, []).append(v)
     out = {}
     for v in manifesto:
-        r = record[v.nome]
+        r = record.get(v.nome) or v.record
+        if r is None:
+            raise SystemExit(f"{v.slug}: {v.nome!r} non è in pipeline_status.json e la voce non ha un record suo")
         base = STRATEGIE_MC / v.cartella
         voci_cart = per_cartella[v.cartella]
         prima = voci_cart[0] is v
@@ -395,7 +409,7 @@ def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
                              (slug, cat, r["name"], v.mercato, v.madre, dt.datetime.fromisoformat(ev["ts"]), ev["seq"]))
                 catena.aggiungi(conn, cat, "importata", {
                     "idea": slug, "nome": r["name"], "stato": v.stato, "stadi": r.get("stages", {}),
-                    "verdetti": p["verdetti"], "rappresentativi": v.rapp,
+                    "verdetti": p["verdetti"], "rappresentativi": v.rapp, **({"nota": v.nota} if v.nota else {}),
                     "origine": {"file": _rel(PIPELINE), "commit": commit, "spec": _rel(p["spec"]), "spec_commit": spec_commit}})
                 _doc(conn, slug, cat, "spec", p["spec"].read_text(encoding="utf8"))
                 for e in p["el"]:
@@ -409,8 +423,42 @@ def importa(conn: psycopg.Connection, pl: dict) -> list[str]:
                 if v.stato is None:
                     raise SystemExit(f"{slug}: report per una strategia viva, non previsto")
                 n_rep += _report(conn, slug, cat, f, fase, pp["versione"]) is not None
-        righe.append(f"{slug}: importata ({cat}, {v.stato or strategie.stato(conn, slug)['stato']}), "
+        righe.append(f"{slug}: importata ({cat}, {v.stato or strategie.stato(conn, slug)['passo']}), "
                      f"{n_rep} report")
+    return righe
+
+
+# ---------------------------------------------------------------- versioni e book (01/12/2026)
+
+# il nome della versione, la sessione e il fuso del grafico, dalle SPEC (gli input li danno i report)
+SCHEDE = {
+    "vaultbreak": ("base", "RTH 08:30-15:00 CT", "Exchange (CT)"),
+    "vaultbreak_v8": ("v8", "Globex", "Exchange (CT)"),
+    "gold_asian_range": ("A", "24/7", "Exchange (COMEX: ora di New York)"),
+    "gold_asian_range_pct1": ("pct1", "24/7", "Exchange (COMEX: ora di New York)"),
+    "drift_pullback": (None, "Globex 24h (data1 5 min, data2 15 min)", "CT"),
+    "overnight_bias_orb": (None, "Globex 17:00-16:00 CT", "Exchange (CT)"),
+}
+# il book deciso da Mario il 04/11/2026 (pipeline_status.json): in AA dal 16/11, VaultBreak v8 fuori
+BOOK = {"prop": "lucidflex_50k", "deciso_il": "2026-11-04", "attivo_dal": "2026-11-16",
+        "strategie": [{"slug": "drift_pullback", "micro": 1}, {"slug": "gold_asian_range_pct1", "micro": 1},
+                      {"slug": "overnight_bias_orb", "micro": 1}]}
+
+
+def versioni_e_book(conn: psycopg.Connection) -> list[str]:
+    """Le schede delle versioni che non ne hanno una, e il book se non c'è: si può rilanciare."""
+    righe = []
+    for slug, (nome, sessione, fuso) in SCHEDE.items():
+        if conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (slug,)).fetchone() and strategie.scheda(conn, slug) is None:
+            strategie.scrivi_scheda(conn, slug, nome, sessione, fuso, "dalla SPEC (lab.storico)", AUTORE)
+            righe.append(f"{slug}: scheda della versione")
+    presenti = {r[0] for r in conn.execute("SELECT slug FROM strategia WHERE slug = ANY(%s)",
+                                           ([v["slug"] for v in BOOK["strategie"]],))}
+    if impostazioni.ultima(conn, "book") is None and len(presenti) == len(BOOK["strategie"]):
+        impostazioni.salva(conn, "book", BOOK, "il book deciso da Mario il 04/11/2026 (pipeline_status.json): "
+                           "DPB 1 + Gold pct1 1 + Overnight Bias ORB 1 micro su LucidFlex, in AA dal 16/11",
+                           AUTORE, 0, origine=_rel(PIPELINE))
+        righe.append("book v1")
     return righe
 
 
@@ -428,7 +476,7 @@ def main(argv: list[str] | None = None) -> None:
         return
     with db.connetti() as c:
         db.migra(c)
-        for riga in importa(c, pl):
+        for riga in importa(c, pl) + versioni_e_book(c):
             print(riga)
         for k in catena.CATENE:
             s = catena.verifica(c, k)

@@ -203,7 +203,7 @@ def test_lo_storico_dal_client(lab_url, db_url):
     with db.connetti(db_url) as c:
         storico.importa(c, storico.piano([v for v in storico.MANIFESTO if v.slug == "drift_pullback"]))
     rc, out, _ = lab("stato")
-    assert rc == 0 and "drift_pullback" in out and "LIVE" in out and "[storico lab.py]" in out
+    assert rc == 0 and "drift_pullback" in out and "LIVE" not in out and "[storico lab.py]" in out
     assert "drift_pullback" not in lab("stato", "--catena", "registro")[1]
     out = lab("mostra", "drift_pullback")[1]
     assert "STORICO di lab.py ('DriftPullback'" in out and "8=run" in out

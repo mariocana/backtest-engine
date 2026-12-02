@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -103,7 +103,8 @@ def test_impostazioni_elenco_e_lettura(seminato):
     el = seminato.get("/api/impostazioni", headers=h(AGENTE)).json()["impostazioni"]
     assert {i["tipo"]: i["versione"] for i in el} == {t: 1 for t in
                                                       ("perimetro", "pipeline", "verifica_prop", "verifica_live",
-                                                       "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded")}
+                                                       "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded")} | {
+        "book": None}                                   # il book non si semina: lo scrive lab.storico
     assert {i["tipo"] for i in el if i["superata_da"]} == {"pipeline_prop", "pipeline_live"}
     per = seminato.get("/api/impostazioni/perimetro", headers=h(AGENTE)).json()
     assert per["corpo"]["mercati"]["NQ"] == {"dati": True} and "origine_testo" not in per
@@ -181,7 +182,7 @@ def test_strategie_flusso_completo_e_permessi(seminato):
     assert c.get(f"/api/report/{rid}/xlsx", headers=M).content == dati
 
     d_agente = c.get("/api/strategie/fine_mese", headers=A).json()
-    assert d_agente["stato"] == "TESTING" and d_agente["passo"] == "is"
+    assert d_agente["uccisa"] is None and d_agente["passo"] == "is"
     assert d_agente["report"] is None and "dossier" not in d_agente["documenti"]
     assert all("sha256" not in ev and "report_id" not in ev for ev in d_agente["cronologia"])
     d_mario = c.get("/api/strategie/fine_mese", headers=M).json()
@@ -189,9 +190,9 @@ def test_strategie_flusso_completo_e_permessi(seminato):
 
     assert c.post("/api/strategie/fine_mese/uccidi", json={"passo": "user", "motivo": "x"}, headers=A).status_code == 403
     assert c.post("/api/strategie/fine_mese/uccidi", json={"passo": "user", "motivo": "basta"},
-                  headers=M).json()["stato"] == "DEBUNKED"
+                  headers=M).json()["uccisa"]["passo"] == "user"
     el_ = [s for s in c.get("/api/strategie", headers=A).json()["strategie"] if s["slug"] == "fine_mese"][0]
-    assert el_["stato"] == "DEBUNKED"
+    assert el_["uccisa"]["da"] == "Lab"
     assert c.get("/api/strategie/inesistente", headers=M).status_code == 404
     assert c.get("/api/verifica", headers=M).json()["ok"]
 
@@ -237,7 +238,6 @@ MATRICE = [  # metodo, percorso, corpo, ruoli che possono
     ("post", "/api/strategie/x/codice/easylanguage", {"testo": "t", "nome_file": "f", "spec_versione": 1}, {"mario", "agente"}),
     ("post", "/api/strategie/x/run", {"tipo": "misura"}, {"mario", "agente"}),
     ("post", "/api/strategie/x/uccidi", {"passo": "critic", "motivo": "m"}, {"mario", "agente"}),
-    ("post", "/api/strategie/x/live", {"attiva": True, "nota": "n"}, {"mario"}),
     ("post", "/api/simulazioni", {"strategie": []}, {"mario", "giudice"}),
     ("get", "/api/simulazioni", None, {"mario", "giudice"}),
     ("get", "/api/export", None, {"mario"}),

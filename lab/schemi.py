@@ -348,6 +348,31 @@ class VerificaLive(PipelineLive):
     (le strategie risultano "non verificate" per il live)."""
 
 
+# ---------------------------------------------------------------- il book di una prop
+
+class VoceBook(Rigido):
+    slug: str = Field(description="la versione della strategia (una riga del Lab)")
+    micro: float = Field(gt=0)
+
+
+class Book(Rigido):
+    """Il book in vigore su una prop: le versioni che ci girano e quanti micro ciascuna. Una decisione di Mario;
+    il gate marginale e il simulatore lo leggono da qui, la scheda Conti lo confronta con i conti."""
+    prop: str = Field(description="una chiave di prop_eval")
+    deciso_il: date
+    attivo_dal: date | None = None
+    strategie: list[VoceBook] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _una_volta(self):
+        slug = [v.slug for v in self.strategie]
+        if len(set(slug)) != len(slug):
+            raise ValueError("una versione compare una volta sola nel book")
+        if self.attivo_dal and self.attivo_dal < self.deciso_il:
+            raise ValueError("attivo_dal viene dopo deciso_il")
+        return self
+
+
 # ---------------------------------------------------------------- registro dei tipi
 
 TIPI: dict[str, type[Rigido]] = {
@@ -359,6 +384,7 @@ TIPI: dict[str, type[Rigido]] = {
     "prop_funded": PropFunded,
     "pipeline_prop": PipelineProp,
     "pipeline_live": PipelineLive,
+    "book": Book,
 }
 # superati dalla pipeline generale: restano leggibili (i report e i giudizi di prima puntano lì), niente versioni nuove
 SUPERATI = {"pipeline_prop": "pipeline (la costruzione) e verifica_prop",
