@@ -16,7 +16,7 @@ scritto *superato*. Oggi il Lab è così:
   book è l'impostazione `book`: una versione nuova ci entra con una prova passata o una deroga.
 - **Il simulatore** delle prop: combinazioni di versioni, micro e prop; non decide niente, si conta.
 - **I conti** (eval, funded, live): nel Lab, versionati, con i file; catena `conti`, solo Mario.
-- **La sentinella** (`live_sentinel`, sul VPS): il Lab le manda le regole dei conti aperti e ne importa il diario;
+- **La sentinella** (`live-sentinel`, sul VPS): il Lab le manda le regole dei conti aperti e ne importa il diario;
   i conti mostrano il dato dal vivo.
 - **Le regole** in vigore le dice il Lab (`GET /api/regole`, `cliente.py regole`); le soglie sono impostazioni
   versionate. Lo storico di lab.py è nella catena `storico`, in sola lettura.
@@ -567,7 +567,7 @@ sezione Conti dei tab Prop e Live. Il saldo dal vivo viene dalla sentinella (sot
 
 ## La sentinella dei conti (02/12/2026)
 
-La sentinella è un progetto a parte, `live_sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
+La sentinella è un progetto a parte, `live-sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
 Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione 014), che comanda:
 - **le regole verso il VPS:** `dal_lab/regole.json`, generato dai conti aperti (eval o funded) che hanno il numero
   del conto: le eval con le regole della prop alla versione di prop_eval dell'apertura (MLL, trailing, lock, DLL,
@@ -580,10 +580,10 @@ Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione
 - **il dal vivo:** l'elenco dei conti ha `dal_vivo` (ultima foto: equity, limite, distanza dal MLL, picco), `GET
   /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto.
 
-Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live_sentinel_sync`, o
+Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live-sentinel-sync`, o
 `LAB_SENTINELLA_DIR`); con la variabile impostata il Lab le sincronizza ogni 15 secondi in un thread suo. A mano:
-`python -m lab.sentinella --cartella ~/live_sentinel_sync`. Il test di fondo fa girare la sentinella vera di
-`../live_sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
+`python -m lab.sentinella --cartella ~/live-sentinel-sync`. Il test di fondo fa girare la sentinella vera di
+`../live-sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
 
 ## Variabili
 

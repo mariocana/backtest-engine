@@ -1,4 +1,4 @@
-"""Il Lab e la sentinella dei conti (live_sentinel, 02/12/2026). Il Lab comanda e la sentinella esegue:
+"""Il Lab e la sentinella dei conti (live-sentinel, 02/12/2026). Il Lab comanda e la sentinella esegue:
 - il Lab scrive `regole.json` (quali conti guardare, con quali regole della prop) nella cartella che Syncthing
   porta al VPS (`<LAB_SENTINELLA>/dal_lab/`), solo quando cambia;
 - il Lab importa il diario che la sentinella scrive sul VPS e Syncthing porta qui (`<LAB_SENTINELLA>/verso_mac/`):
@@ -6,7 +6,7 @@
 - i conti mostrano il dato dal vivo: l'ultima foto, la distanza dal MLL, gli avvisi.
 
 Nel container il thread `ciclo` lo fa ogni 15 secondi se `LAB_SENTINELLA` è impostata. A mano:
-    python -m lab.sentinella --cartella ~/live_sentinel_sync
+    python -m lab.sentinella --cartella ~/live-sentinel-sync
 """
 from __future__ import annotations
 

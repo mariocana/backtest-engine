@@ -1,5 +1,5 @@
-"""Il Lab e la sentinella (live_sentinel): le regole verso il VPS, il diario dal VPS, il dal vivo nei conti. La
-prova di fondo usa la sentinella vera (../live_sentinel), con un file finto di MultiCharts."""
+"""Il Lab e la sentinella (live-sentinel): le regole verso il VPS, il diario dal VPS, il dal vivo nei conti. La
+prova di fondo usa la sentinella vera (../live-sentinel), con un file finto di MultiCharts."""
 import datetime as dt
 import json
 import sys
@@ -9,7 +9,7 @@ import pytest
 from lab import conti, sentinella, storico
 from lab.semina import TRADING_LAB, semina
 
-SENT = TRADING_LAB / "live_sentinel"
+SENT = TRADING_LAB / "live-sentinel"
 pytestmark = pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
                                 reason="servono i report di multicharts/strategies")
 EVAL = {"prop": "lucidflex_50k", "prop_eval_versione": 1, "account_id": "LTX123", "inizio": "2026-12-01",
@@ -63,7 +63,7 @@ def test_il_diario_si_importa_una_volta(lab, tmp_path):
     assert sentinella.storia(lab, "e1")["foto"][0]["equity"] == 49700
 
 
-@pytest.mark.skipif(not (SENT / "sentinella").exists(), reason="serve ../live_sentinel")
+@pytest.mark.skipif(not (SENT / "sentinella").exists(), reason="serve ../live-sentinel")
 def test_dal_lab_alla_sentinella_e_ritorno(lab, tmp_path):
     sys.path.insert(0, str(SENT))
     try:

@@ -35,7 +35,7 @@ REGOLE_FISSE = [
     "Chi scrive le strategie (ruolo agente) non vede numeri, report, dossier e verdetti con i loro numeri.",
     "**I conti** (eval, funded, live) stanno nel Lab, con le loro versioni e i file: li vede solo Mario (catena "
     "`conti`). Un conto si guarda dal vivo solo se ha il **numero del conto** del broker.",
-    "**La sentinella** (live_sentinel, sul VPS) guarda i conti aperti con le regole che le manda il Lab "
+    "**La sentinella** (live-sentinel, sul VPS) guarda i conti aperti con le regole che le manda il Lab "
     "(`regole.json`: la prop del giorno d'apertura, il picco del trailing, le soglie degli avvisi) e avvisa su "
     "Telegram; il Lab importa il suo diario. Non decide niente e non tocca gli ordini.",
 ]
