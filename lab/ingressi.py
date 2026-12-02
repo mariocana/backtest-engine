@@ -170,8 +170,9 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
             return rep["nome_file"], strategie.xlsx(conn, rid)[1], float(m), c_rep, c_mic
 
         libro, usati = [], []
-        for v in corpo["strategie"]:
-            o, _ = _oos_e_is(conn, v["slug"])
+        for v in corpo["strategie"]:                    # nel book: l'OOS giudicato, o l'ultimo caricato
+            o = _oos_e_is(conn, v["slug"])[0] or strategie.rappresentativi(conn, v["slug"],
+                                                                          strategie.eventi(conn, v["slug"])).get("oos")
             if o is None:
                 raise Rifiutata(f"il book ha {v['slug']}, che non ha un OOS")
             libro.append(parte(o, v["micro"]))

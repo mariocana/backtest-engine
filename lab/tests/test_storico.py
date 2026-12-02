@@ -1,7 +1,7 @@
 """Fase 8: lo storico di lab.py nel Lab, sui file veri di multicharts (si salta se non ci sono)."""
 import pytest
 
-from lab import catena, run, storico
+from lab import catena, impostazioni, ingressi, run, storico
 from lab import strategie as st
 from lab import verdetti as vd
 from lab.importa import leggi
@@ -111,10 +111,12 @@ def test_import_stato_archivio_e_book(conn):
                                                            "entrata": "0900-1215", "max_giorno": 4, "flat": True}),
                           ("is", ids["OBO_S2_IS_2020-2024.xlsx"], {}), ("oos", ids["OBO_S5_OOS_2025-2026.xlsx"], {})):
         vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
-    gb = vd.giudica_prop(conn, "obo", ids["OBO_S5_OOS_2025-2026.xlsx"], 1,
-                         [{"report_id": oos_dpb["id"], "micro": 2}], "giudice")
+    impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
+                                      "strategie": [{"slug": "drift_pullback", "micro": 2}]}, "DPB", "mario", 0)
+    gb = ingressi.prova_ingresso(conn, "prop", "obo", "mario")
+    assert gb["opzioni"]["book"][0]["report_id"] == oos_dpb["id"]
     m = gb["metriche"]["book"]
-    assert (gb["esito_script"], gb["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
+    assert (gb["esito"], gb["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
         ("passa", "book", 2.9, 6.5, -1104.0)
     print(f"k trend_following = {k_tf}")
     es = [r["id"] for r in st.indice(conn, "orb_breakout_es")["report"] if r["fase"] == "is"]

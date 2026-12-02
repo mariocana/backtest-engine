@@ -35,7 +35,7 @@ def test_vaultbreak_due_versioni_dello_stesso_codice(lab):
 
 def test_gold_pct1_versione_del_book(lab):
     s = next(x for x in st.elenco(lab) if x["slug"] == "gold_asian_range_pct1")
-    assert s["madre"] == "gold_asian_range" and s["uccisa"] is None and s["verdetti"] == {"book": "passa"}
+    assert s["madre"] == "gold_asian_range" and s["uccisa"] is None and s["verdetti"] == {}   # il book è una prova
     assert s["versione"]["strategia"] == "gold_asian_range" and s["versione"]["nome"] == "pct1"
     rep = {r["nome_file"]: r["fase"] for r in st.indice(lab, "gold_asian_range_pct1")["report"]}
     assert rep == {"GAR_S4_IS_A_pct1.xlsx": "is", "GAR_S5_OOS_A_pct1_2025-2026.xlsx": "oos"}

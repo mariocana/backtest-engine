@@ -29,8 +29,6 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   report <slug> <s1|is|oos> <file.xlsx> --spec N    carica un report di MultiCharts (solo mario)
   giudica <slug> s1|is|oos <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
                                                     la costruzione: s1 la meccanica (passa / bug), is e oos validi
-  giudica <slug> prop <oos_id> --micro M [--book ID:MICRO[:COSTO_REPORT:COSTO_MICRO] ...] [--dal D --al D]
-                                                    la vecchia verifica prop (superata dalla prova d'ingresso)
   destinazione [prop|live]                          (solo mario) ogni versione con il suo stato: esclusa, attiva,
                                                     pronta, non entra, da riprovare, da provare
   prova <slug> [--micro M] [--dal D --al D]         (solo mario) la prova d'ingresso contro il book in vigore
@@ -333,12 +331,7 @@ def _giudizio_testo(g):
 
 def c_giudica(a):
     corpo = {"fase": a.fase, "report_id": a.report_id, "report_x10_id": a.x10, "entrata": a.entrata,
-             "max_giorno": a.max_giorno, "flat": a.flat, "micro": a.micro, "dal": a.dal, "al": a.al, "book": []}
-    for b in a.book:
-        p = b.split(":")
-        corpo["book"].append({"report_id": int(p[0]), "micro": float(p[1]),
-                              "costo_report": float(p[2]) if len(p) > 2 else None,
-                              "costo_micro": float(p[3]) if len(p) > 3 else None})
+             "max_giorno": a.max_giorno, "flat": a.flat}
     g = post(a, f"/strategie/{q(a.slug)}/giudizi", corpo)
     _stampa(a, g, _giudizio_testo(g) + f"\nOra: verbale {g['id']} [--esito invalido|sospeso|bug] --nota \"...\"")
 
@@ -548,9 +541,8 @@ def parser() -> argparse.ArgumentParser:
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
-    cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos", "prop", "book"]), A("report_id", type=int),
-        A("--x10", type=int), A("--entrata"), A("--max-giorno", type=int), A("--flat", action="store_true"),
-        A("--micro", type=float), A("--book", action="append", default=[]), A("--dal"), A("--al"))
+    cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("report_id", type=int),
+        A("--x10", type=int), A("--entrata"), A("--max-giorno", type=int), A("--flat", action="store_true"))
     cmd("verbale", c_verbale, A("id", type=int), A("--esito"), A("--nota"))
     cmd("giudizi", c_giudizi, A("slug"))
     cmd("replica", c_replica, A("id", type=int), A("report_mc_id", type=int))

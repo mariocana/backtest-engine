@@ -468,8 +468,16 @@ resta come segno di "entrata senza criterio". Il primo book non ha un book di pa
 
 API (solo Mario): `GET /api/destinazioni/{prop|live}`, `GET .../prove[?slug=]`, `GET .../prove/{id}`,
 `POST .../{slug}/prova {micro?, dal?, al?}`, `POST .../{slug}/esclusione {esclusa, nota}`. Client:
-`destinazione`, `prova`, `prove`, `escludi`. `giudica <slug> prop` (la vecchia verifica prop, con un book scritto a
-mano) resta per ora, superata dalla prova d'ingresso.
+`destinazione`, `prova`, `prove`, `escludi`.
+
+**Punto 3 (02/12/2026): lo storico e la vecchia verifica prop.** Il gate marginale di lab.py (stadio 8, il verdetto
+`book` dello storico) è una prova d'ingresso `storico` (`lab.storico.prove_storiche`, rilanciabile; una riga per
+versione, senza book del Lab, con gli stadi e l'origine): VaultBreak v8 risulta "da riprovare", DPB, Gold pct1 e
+Overnight Bias ORB "attiva". `stato()` non mette più `book` tra i verdetti (restano s1, is, oos; il cimitero di
+lab.py lo conta ancora). La verifica prop come giudizio non c'è più: tolti `verdetti.giudica_prop`, la fase
+`prop`/`book` di `POST /api/strategie/{slug}/giudizi` e `giudica <slug> prop` del client; i giudizi `prop` già
+scritti restano. I golden del gate (OBO contro DPB: Δ iid 2,9, Δ contiguo 6,5, giornata peggiore −1104) ora
+passano dalla prova d'ingresso, con i costi dai report: stessi numeri.
 
 ## Niente stato di giudizio (02/12/2026, decisione di Mario)
 

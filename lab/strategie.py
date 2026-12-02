@@ -154,12 +154,14 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     - `passo`: il più avanti raggiunto (nata ... spec bloccata, codice, s1, is, oos);
     - `uccisa`: uccisa da Mario nel Lab, oppure al cimitero di lab.py per lo storico (`da` dice quale);
     - `ferma`: le fasi la cui replica in MultiCharts non regge;
-    - `verdetti`: gli esiti scritti (per lo storico quelli di lab.py, `storico` dice da dove vengono)."""
+    - `verdetti`: gli esiti della costruzione (s1, is, oos; per lo storico quelli di lab.py). Il gate marginale
+      di lab.py (stadio 8) è una prova d'ingresso storica (lab/ingressi.py), come la vecchia verifica prop."""
     ev = eventi(conn, slug) if ev is None else ev
     imp = importata(ev)
-    finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["esito"] in ("passa", "non passa", "valido")}
-    if imp:
-        finali = dict(imp["verdetti"])
+    finali = {e["fase"]: e["esito"] for e in ev if e["kind"] == "verdetto" and e["fase"] in ("s1", "is", "oos")
+              and e["esito"] in ("passa", "non passa", "valido")}
+    if imp:                                   # il book di lab.py (stadio 8) è una prova d'ingresso, non un verdetto
+        finali = {f: e for f, e in imp["verdetti"].items() if f != "book"}
     repliche = {e["fase"]: e["esito"] for e in ev if e["kind"] == "replica"}       # l'ultima per fase
     passi = {"nata"}
     for e in ev:
@@ -177,7 +179,7 @@ def stato(conn: psycopg.Connection, slug: str, ev: list[dict] | None = None) -> 
     passo = max(passi, key=PASSI.index)
     morta = uccisione(ev)
     # il cimitero dei verdetti è quello di lab.py (lo storico); nel Lab una strategia la uccide solo Mario
-    cimitero = next((f for f, e in finali.items() if e == "non passa"), None) if imp else None
+    cimitero = next((f for f, e in imp["verdetti"].items() if e == "non passa"), None) if imp else None
     if morta:
         uccisa = {"passo": morta["step"], "ts": morta["ts"], "da": "Lab"}
     elif imp and imp["stato"] == "DEBUNKED":

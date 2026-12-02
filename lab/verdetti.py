@@ -1,7 +1,7 @@
 """Giudizi e verdetti sul DB, con la pipeline generale (30/11/2026).
 
 Due passi, come in lab.py:
-1. `giudica` / `giudica_prop` controllano le regole, fanno girare il giudice (lab/giudice.py) e salvano il GIUDIZIO;
+1. `giudica` controlla le regole, fanno girare il giudice (lab/giudice.py) e salvano il GIUDIZIO;
 2. `verbale` salva il VERDETTO: l'esito dello script, oppure invalido / sospeso (con nota), bug per lo s1.
 
 La COSTRUZIONE è una sola, senza destinazione e senza soglie di edge:
@@ -11,14 +11,10 @@ La COSTRUZIONE è una sola, senza destinazione e senza soglie di edge:
   o un OOS di una sorella nella famiglia (anche dallo storico) rendono il verdetto asimmetrico (avviso);
 - la SPEC non cambia dopo un verdetto (blocca_spec rifiuta una SPEC nuova: è una variante);
 - un preliminare NO rende il report invalido.
-Poi le VERIFICHE, una per destinazione, dopo l'OOS valido:
-- prop (`giudica_prop`): passa da sola con la via A (gate IS e OOS di verifica_prop), oppure se alza il pass
-  rate del book fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per micro;
-- live: non ancora attiva (verifica_live è una bozza).
-Dal 02/12/2026 nessun verdetto dà uno stato alla strategia: la costruzione finisce all'OOS, e la verifica prop
-diventa la prova d'ingresso nel book del tab Prop.
-Una verifica che non passa non manda al cimitero: una strategia la uccide solo Mario (strategie.uccidi).
-I giudizi di prima (fase book, verdetti passa / non passa di is e oos) restano come sono stati scritti.
+Dal 02/12/2026 nessun verdetto dà uno stato alla strategia: la costruzione finisce all'OOS. La verifica prop
+(giudica_prop) non c'è più: è la prova d'ingresso contro il book in vigore (lab/ingressi.py, tab Prop).
+Nessun verdetto manda al cimitero: una strategia la uccide solo Mario (strategie.uccidi).
+I giudizi di prima (fase book o prop, verdetti passa / non passa di is e oos) restano come sono stati scritti.
 """
 from __future__ import annotations
 
@@ -30,9 +26,9 @@ import psycopg
 from lab import catena, giudice, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
-PRIMA = {"is": "s1", "oos": "is", "prop": "oos"}
+PRIMA = {"is": "s1", "oos": "is"}
 DEVE_ESSERE = {"s1": ("passa",), "is": ("valido", "passa"), "oos": ("valido", "passa")}   # passa: i verdetti di prima
-FASI = ("s1", "is", "oos")                        # la costruzione; la verifica prop ha giudica_prop
+FASI = ("s1", "is", "oos")                        # la costruzione; la prova d'ingresso è in lab/ingressi.py
 FINALI = ("passa", "non passa", "valido")
 SOGLIA_REPLICA_TRADE, SOGLIA_REPLICA_NET = 0.90, 0.10      # lab.py: come la calibrazione di backtest-engine
 
@@ -131,9 +127,8 @@ def _regole_comuni(conn: psycopg.Connection, slug: str, fase: str, report_id: in
     strategie._lock(conn, slug)
     s, _ = strategie._aperta(conn, slug, "un giudizio")
     rep = strategie.report(conn, report_id, con_trade=False)
-    attesa = "oos" if fase in ("book", "prop") else fase    # la verifica prop parte dall'OOS della strategia
-    if rep["slug"] != slug or rep["fase"] != attesa:
-        raise Rifiutata(f"il report {report_id} è un {rep['fase']} di {rep['slug']}, non un {attesa} di {slug}")
+    if rep["slug"] != slug or rep["fase"] != fase:
+        raise Rifiutata(f"il report {report_id} è un {rep['fase']} di {rep['slug']}, non un {fase} di {slug}")
     # 1. la SPEC non è cambiata dopo un verdetto già dato
     altri = [v for v in _verdetti(conn, [slug]) if v["esito"] != "sospeso"]
     for v in altri:
@@ -153,7 +148,8 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
             report_x10_id: int | None = None, entrata: str | None = None, max_giorno: int | None = None,
             flat: bool = False) -> dict:
     if fase not in FASI:
-        raise Rifiutata(f"la costruzione è {FASI}" + (": la verifica prop si giudica con giudica_prop"
+        raise Rifiutata(f"la costruzione è {FASI}" + (": la verifica prop è la prova d'ingresso contro il book "
+                                                         "in vigore (tab Prop, cliente.py prova)"
                                                          if fase in ("book", "prop") else ""))
     with conn.transaction():
         s, rep, altri = _regole_comuni(conn, slug, fase, report_id)
@@ -203,59 +199,6 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
              r["esito_script"], json.dumps(r["metriche"]), json.dumps(r["prelim"]), json.dumps(avvisi), r["output"],
              json.dumps(giudice.sha_giudici()), autore)).fetchone()
         catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": fase,
-                                                       "report_id": report_id, "esito_script": r["esito_script"]})
-    return giudizio(conn, gid)
-
-
-def giudica_prop(conn: psycopg.Connection, slug: str, report_id: int, micro: float, book: list[dict], autore: str,
-                 dal: str | None = None, al: str | None = None) -> dict:
-    """La verifica prop, dopo l'OOS valido: passa da sola con la via A (gate IS e OOS di verifica_prop), oppure
-    se la strategia (il suo OOS, a `micro`) alza il pass rate del book fuori campione, con il trade peggiore
-    dell'IS entro il limite per micro. `book`: [{report_id, micro, costo_report?, costo_micro?}], gli OOS delle
-    strategie del book di riferimento; vuoto = solo la via A. Non passa: la strategia resta (la uccide Mario)."""
-    if micro <= 0:
-        raise Rifiutata("micro della strategia: maggiore di zero")
-    with conn.transaction():
-        s, rep, _ = _regole_comuni(conn, slug, "prop", report_id)
-        g_oos = giudizio(conn, finale(conn, slug, "oos")["giudizio_id"])
-        if g_oos["report_id"] != report_id:
-            raise Rifiutata(f"il report {report_id} non è l'OOS giudicato di {slug} (è il {g_oos['report_id']})")
-        g_is = giudizio(conn, finale(conn, slug, "is")["giudizio_id"])
-        parti, visti = [], set()
-        for b in book:
-            rb = strategie.report(conn, int(b["report_id"]), con_trade=False)
-            if rb["fase"] != "oos" or rb["slug"] == slug or rb["id"] in visti or float(b["micro"]) <= 0:
-                raise Rifiutata(f"book: il report {rb['id']} deve essere l'OOS di un'altra strategia, una volta, "
-                                "con micro > 0")
-            visti.add(rb["id"])
-            parti.append((rb["nome_file"], strategie.xlsx(conn, rb["id"])[1], float(b["micro"]),
-                          b.get("costo_report"), b.get("costo_micro")))
-        vp, pe = impostazioni.ultima(conn, "verifica_prop"), impostazioni.ultima(conn, "prop_eval")
-        if vp is None or pe is None:
-            raise Rifiutata("nessuna verifica_prop o prop_eval: lancia prima lab.semina")
-        modello = impostazioni.modello(conn, "verifica_prop", vp["versione"])
-        try:
-            r = giudice.giudica_prop(strategie.xlsx(conn, g_is["report_id"]),
-                                     (rep["nome_file"], strategie.xlsx(conn, report_id)[1], float(micro)),
-                                     parti, modello, pe["corpo"], dal, al)
-        except giudice.ErroreGiudizio as e:
-            raise Rifiutata(str(e)) from None
-        avvisi = []
-        if r["script_dice"] is not None and r["script_dice"] != r["metriche"]["book_esito"]:
-            avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di verifica_prop "
-                          f"v{vp['versione']} sono diverse da quelle del codice")
-        if rep["fonte"] == "motore":
-            avvisi.append("OOS dal motore Python: il report definitivo e' la replica in MultiCharts")
-        opzioni = {"micro": micro, "book": book, "dal": dal, "al": al, "prop": modello.gate_marginale.prop,
-                   "is_report_id": g_is["report_id"]}
-        (gid,) = conn.execute(
-            "INSERT INTO giudizio (slug, fase, report_id, spec_versione, pipeline_versione, pipeline_tipo, "
-            "prop_eval_versione, opzioni, via, esito_script, metriche, prelim, avvisi, output, giudici, autore) "
-            "VALUES (%s,'prop',%s,%s,%s,'verifica_prop',%s,%s,%s,%s,%s,'[]',%s,%s,%s,%s) RETURNING id",
-            (slug, report_id, rep["spec_versione"], vp["versione"], pe["versione"], json.dumps(opzioni), r["via"],
-             r["esito_script"], json.dumps(r["metriche"]), json.dumps(avvisi), r["output"],
-             json.dumps(giudice.sha_giudici()), autore)).fetchone()
-        catena.aggiungi(conn, s["catena"], "giudizio", {"idea": slug, "giudizio_id": gid, "fase": "prop",
                                                        "report_id": report_id, "esito_script": r["esito_script"]})
     return giudizio(conn, gid)
 

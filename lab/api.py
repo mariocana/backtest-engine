@@ -72,9 +72,7 @@ Fase 7, per i client locali (lab/cliente.py):
 
 Fase 5b (mario e giudice):
     POST /api/strategie/{slug}/run {tipo: "oos"}              l'OOS dal motore: dopo l'IS passato, una volta sola
-    POST /api/strategie/{slug}/giudizi {fase: "prop", report_id (l'OOS), micro, book: [{report_id, micro,
-         costo_report?, costo_micro?}], dal?, al?}            la verifica prop: via A, oppure alza il pass rate del book
-                                                              ("book" vale come "prop")
+    (la verifica prop con un book scritto a mano non c'è più dal 02/12/2026: è la prova d'ingresso, /api/destinazioni)
     POST /api/giudizi/{id}/replica {report_mc_id}             il report MC che replica un giudizio del motore
 
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
@@ -573,13 +571,6 @@ def run_leggi(r: Ruolo, c: Conn, run_id: int):
 
 # ---------------------------------------------------------------- giudizi e verdetti (fase 5a)
 
-class ParteBook(BaseModel):
-    report_id: int
-    micro: float
-    costo_report: float | None = None
-    costo_micro: float | None = None
-
-
 class NuovoGiudizio(BaseModel):
     fase: str
     report_id: int
@@ -587,10 +578,6 @@ class NuovoGiudizio(BaseModel):
     entrata: str | None = None                # s1
     max_giorno: int | None = None             # s1
     flat: bool = False                        # s1
-    micro: float | None = None                # prop: i micro della strategia
-    book: list[ParteBook] = []                # prop: gli OOS del book di riferimento (vuoto: solo via A)
-    dal: str | None = None                    # prop
-    al: str | None = None                     # prop
 
 
 class Replica(BaseModel):
@@ -604,11 +591,6 @@ class Verbale(BaseModel):
 
 @app.post("/api/strategie/{slug}/giudizi", status_code=201)
 def giudizio_nuovo(r: Giudica, c: Conn, slug: str, body: NuovoGiudizio):
-    if body.fase in ("prop", "book"):
-        if body.micro is None:
-            raise HTTPException(422, "prop: serve micro (i micro della strategia)")
-        return _esegui(verdetti.giudica_prop, c, slug, body.report_id, body.micro,
-                       [p.model_dump() for p in body.book], r, body.dal, body.al)
     return _esegui(verdetti.giudica, c, slug, body.fase, body.report_id, r, report_x10_id=body.report_x10_id,
                    entrata=body.entrata, max_giorno=body.max_giorno, flat=body.flat)
 

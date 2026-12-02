@@ -445,13 +445,40 @@ BOOK = {"prop": "lucidflex_50k", "deciso_il": "2026-11-04", "attivo_dal": "2026-
                       {"slug": "overnight_bias_orb", "micro": 1}]}
 
 
+def prove_storiche(conn: psycopg.Connection) -> list[str]:
+    """02/12/2026: il gate marginale di lab.py (stadio 8, "book") diventa una prova d'ingresso prop `storico`,
+    senza un book del Lab: la versione che non è nel book risulta "da riprovare" contro il book in vigore. Una
+    per versione; si può rilanciare."""
+    righe = []
+    for slug, cat in conn.execute("SELECT slug, catena FROM strategia WHERE catena = 'storico' ORDER BY slug").fetchall():
+        imp = strategie.importata(strategie.eventi(conn, slug))
+        esito = (imp or {}).get("verdetti", {}).get("book")
+        if esito not in ("passa", "non passa") or conn.execute(
+                "SELECT 1 FROM ingresso WHERE slug = %s AND storico", (slug,)).fetchone():
+            continue
+        nota = (f"lab.py, stadio 8 (gate marginale contro il book di allora): {imp['stadi'].get('8')}. "
+                "Non è contro il book in vigore: va riprovata.")
+        with conn.transaction():
+            (iid,) = conn.execute(
+                "INSERT INTO ingresso (destinazione, slug, storico, esito, via, opzioni, nota, autore) "
+                "VALUES ('prop', %s, true, %s, %s, %s, %s, %s) RETURNING id",
+                (slug, esito, "book" if esito == "passa" else None,
+                 json.dumps({"stadi": imp["stadi"], "origine": imp["origine"]}), nota, AUTORE)).fetchone()
+            catena.aggiungi(conn, cat, "ingresso", {"idea": slug, "destinazione": "prop", "ingresso_id": iid,
+                                                   "book_versione": None, "esito": esito, "storico": True})
+        righe.append(f"{slug}: prova d'ingresso storica ({esito})")
+    return righe
+
+
 def versioni_e_book(conn: psycopg.Connection) -> list[str]:
-    """Le schede delle versioni che non ne hanno una, e il book se non c'è: si può rilanciare."""
+    """Le schede delle versioni che non ne hanno una, le prove d'ingresso storiche e il book se non c'è: si può
+    rilanciare."""
     righe = []
     for slug, (nome, sessione, fuso) in SCHEDE.items():
         if conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (slug,)).fetchone() and strategie.scheda(conn, slug) is None:
             strategie.scrivi_scheda(conn, slug, nome, sessione, fuso, "dalla SPEC (lab.storico)", AUTORE)
             righe.append(f"{slug}: scheda della versione")
+    righe += prove_storiche(conn)
     presenti = {r[0] for r in conn.execute("SELECT slug FROM strategia WHERE slug = ANY(%s)",
                                            ([v["slug"] for v in BOOK["strategie"]],))}
     if impostazioni.ultima(conn, "book") is None and len(presenti) == len(BOOK["strategie"]):

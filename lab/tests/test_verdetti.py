@@ -7,7 +7,7 @@ import re
 import openpyxl
 import pytest
 
-from lab import catena, ingressi, strategie as st, verdetti as vd
+from lab import catena, impostazioni, ingressi, strategie as st, verdetti as vd
 from lab.semina import TRADING_LAB, semina
 
 MC = TRADING_LAB / "multicharts" / "strategies"
@@ -88,30 +88,25 @@ def test_obo_costruzione_senza_soglie_di_edge(obo):
     assert catena.verifica(conn, "registro")["ok"]
 
 
-def test_verifica_prop_che_non_passa_non_uccide(obo):
-    """Senza book resta solo la via A: OBO ha WR 53,8% e R:R 1,45 nell'IS, fuori dal profilo prop. Non passa,
-    e la strategia resta dov'è: la uccide solo Mario."""
+def test_la_verifica_prop_e_la_prova_d_ingresso(obo):
+    """Dal 02/12/2026 la verifica prop non si giudica: è la prova d'ingresso contro il book in vigore. Senza book
+    non si fa; con un book di sole altre strategie OBO non passa la via A (WR 53,8% e R:R 1,45 nell'IS), e resta
+    dov'è: la uccide solo Mario."""
     conn, ids = obo
     oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
-    with pytest.raises(st.Rifiutata, match="prop richiede prima oos"):
-        vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    with pytest.raises(st.Rifiutata, match="prova d'ingresso"):
+        vd.giudica(conn, "obo", "prop", oos, "giudice")
     assert ingressi._oos_e_is(conn, "obo") == (None, None)               # la prova d'ingresso vuole i giudicati
     _costruisci(conn, ids)
     assert ingressi._oos_e_is(conn, "obo") == (oos, ids["OBO_S2_IS_2020-2024.xlsx"])
-    with pytest.raises(st.Rifiutata, match="non un oos di obo"):
-        vd.giudica_prop(conn, "obo", ids["OBO_S2_IS_2020-2024.xlsx"], 1, [], "giudice")
-    gp = vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
-    assert (gp["fase"], gp["esito_script"], gp["via"], gp["pipeline_versione"]) == ("prop", "non passa", None, 1)
-    assert gp["metriche"]["via_a"] is False and gp["metriche"]["book"] is None
-    assert "WR >= 55%" in gp["output"] and "nessun book di riferimento" in gp["output"]
-    assert "cimitero" not in gp["output"]
-    vd.verbale(conn, gp["id"], "giudice")
+    with pytest.raises(st.Rifiutata, match="nessun book"):
+        ingressi.prova_ingresso(conn, "prop", "obo", "mario")
     s = st.stato(conn, "obo")
-    assert s["uccisa"] is None and s["cimitero"] is None and s["verdetti"]["prop"] == "non passa"
-    with pytest.raises(st.Doppione, match="già un verdetto prop"):
-        vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    assert s["uccisa"] is None and s["cimitero"] is None and set(s["verdetti"]) == {"s1", "is", "oos"}
     st.uccidi(conn, "obo", "user", "non va bene per la prop, il live è lontano", "mario")
     assert st.stato(conn, "obo")["uccisa"]["passo"] == "user"
+    with pytest.raises(st.Rifiutata, match="uccisa"):
+        ingressi.prova_ingresso(conn, "prop", "obo", "mario")
 
 
 def test_l_esito_e_quello_dello_script(obo):
@@ -193,8 +188,8 @@ def test_k_della_famiglia_conta_le_varianti(conn):
 
 # ---------------------------------------------------------------- la verifica prop (pipeline generale)
 
-def test_obo_fino_a_live_con_il_book_di_dpb(obo):
-    """La verifica prop passa con il book: gli stessi numeri del gate marginale di lab.py (il golden)."""
+def test_obo_entra_nel_book_di_dpb(obo):
+    """La prova d'ingresso passa con il book: gli stessi numeri del gate marginale di lab.py (il golden)."""
     conn, ids = obo
     dpb_oos = MC / "DriftPullback" / "reports" / "DPB_S5_OOS_2025-2026.xlsx"
     if not dpb_oos.exists():
@@ -205,18 +200,18 @@ def test_obo_fino_a_live_con_il_book_di_dpb(obo):
     dpb = st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")["id"]
     oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
     _costruisci(conn, ids)
-    with pytest.raises(st.Rifiutata, match="l'OOS di un'altra strategia"):
-        vd.giudica_prop(conn, "obo", oos, 1, [{"report_id": oos, "micro": 1}], "giudice")
-    gp = vd.giudica_prop(conn, "obo", oos, 1, [{"report_id": dpb, "micro": 2}], "giudice")
+    impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
+                                      "strategie": [{"slug": "dpb", "micro": 2}]}, "DPB da solo", "mario", 0)
+    gp = ingressi.prova_ingresso(conn, "prop", "obo", "mario")
+    assert gp["opzioni"]["book"] == [{"slug": "dpb", "report_id": dpb, "micro": 2}] and gp["opzioni"]["oos_report_id"] == oos
     m = gp["metriche"]["book"]
-    assert (gp["esito_script"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
+    assert (gp["esito"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
         ("passa", "book", 2.9, 6.5, -1104.0)
     assert gp["metriche"]["via_a"] is False and gp["metriche"]["trade_peggiore_ok"]
-    assert gp["prop_eval_versione"] == 1 and gp["opzioni"]["prop"] == "lucidflex_50k" and gp["avvisi"] == []
+    assert gp["prop_eval_versione"] == 1 and gp["avvisi"] == []
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
-    vd.verbale(conn, gp["id"], "giudice")
-    s = st.stato(conn, "obo")
-    assert s["verdetti"]["prop"] == "passa" and "stato" not in s     # dove gira lo dice il tab Prop, non la strategia
+    assert {v["slug"]: v["stato"] for v in ingressi.versioni(conn, "prop")["versioni"]} == {"dpb": "attiva", "obo": "pronta"}
+    assert set(st.stato(conn, "obo")["verdetti"]) == {"s1", "is", "oos"}    # la prova non è un verdetto
 
 
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):

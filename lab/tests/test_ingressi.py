@@ -3,7 +3,7 @@ book in vigore, le esclusioni, il contatore delle simulazioni e il blocco morbid
 import pytest
 from fastapi.testclient import TestClient
 
-from lab import impostazioni, ingressi, simulatore, storico
+from lab import catena, impostazioni, ingressi, simulatore, storico
 from lab.semina import TRADING_LAB, semina
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
@@ -29,9 +29,15 @@ def stati(conn, dest="prop"):
 def test_stati_prova_esclusione_e_blocco_morbido(lab):
     st = stati(lab)
     assert {st[s] for s in ("drift_pullback", "gold_asian_range_pct1", "overnight_bias_orb")} == {"attiva"}
-    assert st["vaultbreak_v8"] == "da provare"
+    # il gate marginale di lab.py è una prova d'ingresso storica: non è contro il book in vigore, va riprovata
+    assert st["vaultbreak_v8"] == "da riprovare"
     v8 = next(v for v in ingressi.versioni(lab, "prop")["versioni"] if v["slug"] == "vaultbreak_v8")
-    assert v8["simulazioni"] == 0 and v8["ultima_prova"] is None
+    u = v8["ultima_prova"]
+    assert v8["simulazioni"] == 0 and u["storico"] and u["esito"] == "passa" and u["book_versione"] is None
+    assert {p["slug"] for p in ingressi.prove(lab, "prop")} >= {"vaultbreak_v8", "gold_asian_range_pct1",
+                                                                 "overnight_bias_orb"}
+    assert storico.prove_storiche(lab) == []                                # si può rilanciare
+    assert all(catena.verifica(lab, c)["ok"] for c in ("storico", "registro"))
 
     # il contatore: le simulazioni restano libere, ma si contano
     simulatore.chiedi(lab, {"strategie": [{"slug": "vaultbreak_v8"}, {"slug": "drift_pullback"}], "micro": [[1, 1]]},
@@ -63,7 +69,7 @@ def test_stati_prova_esclusione_e_blocco_morbido(lab):
     with pytest.raises(Doppione):
         ingressi.escludi(lab, "prop", "vaultbreak_v8", True, "ancora", "mario")
     ingressi.escludi(lab, "prop", "vaultbreak_v8", False, "ci ripenso", "mario")
-    assert stati(lab)["vaultbreak_v8"] in ("pronta", "non entra")
+    assert stati(lab)["vaultbreak_v8"] in ("pronta", "non entra")         # l'ultima prova vince sulla storica
 
     # il blocco morbido: senza prova passata contro il book di partenza serve una deroga, che resta sulla voce
     b = impostazioni.ultima(lab, "book")
@@ -111,7 +117,7 @@ def test_api(lab, db_url, monkeypatch):
         corpo = b["corpo"] | {"strategie": b["corpo"]["strategie"] + [{"slug": "vaultbreak", "micro": 1}]}
         r = c.post("/api/impostazioni/book", json={"corpo": corpo, "nota": "x", "base_versione": 1}, headers=hm)
         assert r.status_code == 422 and r.json()["detail"]["errore"] == "senza_prova"
-        assert c.get("/api/destinazioni/prop/prove", headers=hm).json() == {"prove": []}
+        assert all(p["storico"] for p in c.get("/api/destinazioni/prop/prove", headers=hm).json()["prove"])
 
 
 

@@ -11,8 +11,8 @@ Le regole sul DB (ordine delle fasi, OOS una volta, k della famiglia, SPEC cambi
 stanno in lab/verdetti.py.
 
 Pipeline generale (30/11/2026): `giudica_costruzione` per la costruzione (s1 la meccanica come prima; IS e OOS
-solo la validità, senza soglie di edge) e `giudica_prop` per la verifica prop (via A su IS e OOS, oppure il
-gate marginale del book). `giudica_report` resta: è la catena di lab.py, quella che i test confrontano.
+solo la validità, senza soglie di edge) e `giudica_prop` per la prova d'ingresso prop
+(lab/ingressi.py: via A su IS e OOS, oppure il gate marginale contro il book in vigore). `giudica_report` resta: è la catena di lab.py, quella che i test confrontano.
 """
 from __future__ import annotations
 
