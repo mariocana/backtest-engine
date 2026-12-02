@@ -26,7 +26,7 @@ import json
 
 import psycopg
 
-from lab import catena, giudice, impostazioni, simulatore, strategie
+from lab import catena, giudice, impostazioni, simulatore, strategie, verdetti
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 DESTINAZIONI = ("prop", "live")
@@ -80,8 +80,17 @@ def _book(conn: psycopg.Connection) -> dict | None:
 
 
 def _oos_e_is(conn: psycopg.Connection, slug: str) -> tuple[int | None, int | None]:
-    rapp = strategie.rappresentativi(conn, slug, strategie.eventi(conn, slug))
-    return rapp.get("oos"), rapp.get("is")
+    """L'OOS e l'IS della versione: quelli giudicati validi nel Lab; per lo storico quelli che lab.py aveva
+    giudicato (i rappresentativi)."""
+    ev = strategie.eventi(conn, slug)
+    if strategie.importata(ev):
+        rapp = strategie.rappresentativi(conn, slug, ev)
+        return rapp.get("oos"), rapp.get("is")
+
+    def giudicato(fase):
+        f = verdetti.finale(conn, slug, fase)
+        return verdetti.giudizio(conn, f["giudizio_id"])["report_id"] if f and f["esito"] == "valido" else None
+    return giudicato("oos"), giudicato("is")
 
 
 # ---------------------------------------------------------------- scrittura
@@ -122,6 +131,9 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
         st = strategie.stato(conn, slug)
         if st["uccisa"]:
             raise Rifiutata(f"{slug} è uccisa: non entra da nessuna parte")
+        if st["ferma"]:
+            raise Rifiutata(f"{slug} è ferma (replica in MultiCharts non ok: {', '.join(st['ferma'])}): prima si "
+                            "capisce la differenza")
         if (e := esclusione(conn, destinazione, slug)) and e["attiva"]:
             raise Rifiutata(f"{slug} è esclusa dalla prop ({e['nota']}): riammettila prima")
         bk = _book(conn)
@@ -136,9 +148,7 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
                            "il book cambia")
         oos, is_ = _oos_e_is(conn, slug)
         if oos is None or is_ is None:
-            raise Rifiutata(f"{slug}: servono l'IS e l'OOS (la costruzione finisce all'OOS)")
-        if not st["storico"] and st["verdetti"].get("oos") not in ("valido", "passa"):
-            raise Rifiutata(f"{slug}: l'OOS non ha ancora un verdetto valido")
+            raise Rifiutata(f"{slug}: servono l'IS e l'OOS giudicati validi (la costruzione finisce all'OOS)")
         pe = impostazioni.ultima(conn, "prop_eval")
         vp = impostazioni.ultima(conn, "verifica_prop")
         if pe is None or vp is None:
@@ -167,6 +177,8 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
             libro.append(parte(o, v["micro"]))
             usati.append({"slug": v["slug"], "report_id": o, "micro": v["micro"]})
         cand = parte(oos, micro)
+        if strategie.report(conn, oos, con_trade=False)["fonte"] == "motore":
+            avvisi.append("OOS dal motore Python: il report definitivo è la replica in MultiCharts")
         is_rep = strategie.report(conn, is_, con_trade=False)
         try:
             r = giudice.giudica_prop((is_rep["nome_file"], strategie.xlsx(conn, is_)[1]), cand, libro, modello,

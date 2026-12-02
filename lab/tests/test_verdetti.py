@@ -7,7 +7,7 @@ import re
 import openpyxl
 import pytest
 
-from lab import catena, strategie as st, verdetti as vd
+from lab import catena, ingressi, strategie as st, verdetti as vd
 from lab.semina import TRADING_LAB, semina
 
 MC = TRADING_LAB / "multicharts" / "strategies"
@@ -95,7 +95,9 @@ def test_verifica_prop_che_non_passa_non_uccide(obo):
     oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
     with pytest.raises(st.Rifiutata, match="prop richiede prima oos"):
         vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
+    assert ingressi._oos_e_is(conn, "obo") == (None, None)               # la prova d'ingresso vuole i giudicati
     _costruisci(conn, ids)
+    assert ingressi._oos_e_is(conn, "obo") == (oos, ids["OBO_S2_IS_2020-2024.xlsx"])
     with pytest.raises(st.Rifiutata, match="non un oos di obo"):
         vd.giudica_prop(conn, "obo", ids["OBO_S2_IS_2020-2024.xlsx"], 1, [], "giudice")
     gp = vd.giudica_prop(conn, "obo", oos, 1, [], "giudice")
@@ -290,3 +292,5 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     assert r2["esito"] == "non ok" and r2["quota"] == 1.0 and abs(r2["scarto"]) > 0.10
     s = st.stato(conn, "sintetica")
     assert s["repliche"] == {"oos": "ok", "s1": "non ok"} and s["ferma"] == ["s1"]
+    with pytest.raises(st.Rifiutata, match="ferma"):                    # niente prova d'ingresso da ferma
+        ingressi.prova_ingresso(conn, "prop", "sintetica", "mario")
