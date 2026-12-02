@@ -34,6 +34,9 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   prova <slug> [--micro M] [--dal D --al D]         (solo mario) la prova d'ingresso contro il book in vigore
   prove [--slug S] [--id N]                         (solo mario) le prove d'ingresso; --id: il testo di una
   escludi <slug> --nota TESTO [--riammetti]         (solo mario) per la prop no (o di nuovo sì); --live per il live
+  conti [prop|live]                                 (solo mario) i conti, con pass rate e soldi guadagnati
+  conto <id>                                        (solo mario) l'ultima versione, la storia e i file
+  conto-file <id> <file>                            (solo mario) carica un file nel conto (dashboard, ordini, log...)
   verbale <giudizio_id> [--esito invalido|sospeso|bug] [--nota TESTO]   l'esito è quello dello script
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
@@ -495,6 +498,43 @@ def c_escludi(a):
     _stampa(a, r, f"{a.slug}: {'esclusa dal' if r['attiva'] else 'riammessa nel'} {d} ({r['nota']})")
 
 
+def _usd(x):
+    return "—" if x is None else f"{'-' if x < 0 else ''}${abs(x):,.2f}"
+
+
+def c_conti(a):
+    r = get(a, "/conti" + (f"?destinazione={a.dest}" if a.dest else ""))
+    t = r["totali"]
+    righe = [f"{x['id']:34} {x['destinazione']:5} {x['versione']['corpo']['esito']:18} "
+             f"{x['versione']['corpo'].get('prop') or x['versione']['corpo'].get('broker') or '':16} "
+             f"costo {_usd(x['versione']['corpo']['costo_usd']):>9}  P&L {_usd(x['versione']['corpo']['pnl_netto_usd']):>10}  "
+             f"payout {_usd(x['versione']['corpo']['payout_usd'])}" for x in r["conti"]]
+    righe += ["", f"{t['conti']} conti, {t['aperti']} aperti · pass {t['passati']}/{t['decisi']}"
+              + (f" ({t['pass_rate']:g}%)" if t["pass_rate"] is not None else "")
+              + f" · costi {_usd(t['costo_usd'] + t['attivazione_usd'])} · payout {_usd(t['payout_usd'])}"
+              f" · guadagnati {_usd(t['guadagno_usd'])}"]
+    _stampa(a, r, "\n".join(righe) if r["conti"] else "nessun conto")
+
+
+def c_conto(a):
+    r = get(a, f"/conti/{q(a.id)}")
+    c = r["versione"]["corpo"]
+    righe = [f"{r['id']} ({r['destinazione']}) · v{r['versione']['n']} · {c['esito']}",
+             "  " + ", ".join(f"{v['slug']} {v['micro']:g}" for v in c["strategie"])
+             + (f" · book v{c['book_versione']}" if c.get("book_versione") else "")]
+    righe += [f"  {k}: {c[k]}" for k in ("prop", "broker", "account_id", "acquisto", "inizio", "fine", "trade", "vinti",
+                                         "pnl_lordo_usd", "pnl_netto_usd", "costo_usd", "attivazione_usd", "payout_usd",
+                                         "nota") if c.get(k) not in (None, "")]
+    righe += ["", "versioni:"] + [f"  v{v['n']} {v['creata_il'][:16]} {v['autore']}: {v['nota']}" for v in r["versioni"]]
+    righe += ["", "file:"] + [f"  #{f['id']} {f['nome']} ({f['tipo']}, {f['byte']} byte)" for f in r["file"]]
+    _stampa(a, r, "\n".join(righe))
+
+
+def c_conto_file(a):
+    r = _chiama(a, "POST", f"/conti/{q(a.id)}/file?nome={q(Path(a.file).name)}", dati=Path(a.file).read_bytes())
+    _stampa(a, r, f"{a.id}: file #{r['id']} {r['nome']} ({r['tipo']})")
+
+
 def c_impostazione(a):
     r = get(a, f"/impostazioni/{a.tipo}" + (f"?versione={a.versione}" if a.versione else ""))
     _stampa(a, r, f"{a.tipo} v{r['versione']} ({r['autore']}, {r['creata_il'][:10]}): {r['nota']}\n"
@@ -559,6 +599,9 @@ def parser() -> argparse.ArgumentParser:
     cmd("prove", c_prove, A("--slug"), A("--id", type=int), A("--live", action="store_true"))
     cmd("escludi", c_escludi, A("slug"), A("--nota", required=True), A("--riammetti", action="store_true"),
         A("--live", action="store_true"))
+    cmd("conti", c_conti, A("dest", nargs="?", choices=["prop", "live"]))
+    cmd("conto", c_conto, A("id"))
+    cmd("conto-file", c_conto_file, A("id"), A("file"))
     cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
     cmd("verifica", c_verifica)
     cmd("regole", c_regole)

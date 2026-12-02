@@ -23,7 +23,7 @@ def leggi(path: Path) -> list[dict]:
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="lab.importa", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("catena", choices=catena.CATENE)
+    ap.add_argument("catena", choices=("registro", "prova"))
     ap.add_argument("file", type=Path)
     a = ap.parse_args(argv)
     with db.connetti() as c:

@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -44,7 +44,7 @@ def test_verifica_e_eventi(client, db_url, registro_file):
     with db.connetti(db_url) as c:
         catena.importa(c, "registro", leggi(registro_file))
     r = client.get("/api/verifica", headers=h(MARIO)).json()
-    assert r["ok"] and {s["catena"]: s["voci"] for s in r["catene"]} == {"registro": 10, "prova": 0, "storico": 0}
+    assert r["ok"] and {s["catena"]: s["voci"] for s in r["catene"]} == {"registro": 10, "prova": 0, "storico": 0, "conti": 0}
 
     tutti = client.get("/api/eventi", headers=h(MARIO)).json()["eventi"]
     assert len(tutti) == 10 and tutti[4]["kind"] == "measure" and "metrics" in tutti[4]

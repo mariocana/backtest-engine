@@ -21,6 +21,12 @@ Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, 
     GET  /api/destinazioni/{dest}/prove[?slug=]              solo mario: le prove d'ingresso (GET .../prove/{id}: il testo)
     POST /api/destinazioni/{dest}/{slug}/prova {micro?, dal?, al?}   solo mario: la prova d'ingresso contro il book
     POST /api/destinazioni/{dest}/{slug}/esclusione {esclusa, nota}  solo mario: esclude o riammette
+    GET  /api/conti[?destinazione=prop|live]                 solo mario: i conti, con i totali
+    GET  /api/conti/{id}                                     solo mario: le versioni e i file
+    GET  /api/conti/{id}/file/{file_id}                      solo mario: un file (dashboard, ordini, log, report)
+    POST /api/conti {id, destinazione, corpo, nota}          solo mario: apre un conto
+    POST /api/conti/{id} {corpo, nota, base_n}               solo mario: una versione nuova (numeri, chiusura)
+    POST /api/conti/{id}/file?nome=                          solo mario: carica un file (corpo: i byte)
 
 Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche, messa in live): la
 costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
@@ -92,7 +98,7 @@ from fastapi.responses import JSONResponse, Response
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, db, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, db, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -180,6 +186,8 @@ def eventi(r: Ruolo, c: Conn,
            limite: Annotated[int, Query(ge=1, le=1000)] = 200):
     if catena_ not in catena.CATENE:
         raise HTTPException(422, f"la catena è una di {catena.CATENE}")
+    if catena_ == "conti" and r != "mario":
+        raise HTTPException(403, "la catena conti è di Mario")
     sql = "SELECT raw, importato FROM evento WHERE catena = %s AND seq > %s"
     par: list = [catena_, dopo]
     if idea is not None:
@@ -426,6 +434,65 @@ def destinazione_prova_nuova(r: Annotated[str, Depends(solo_mario)], c: Conn, de
 @app.post("/api/destinazioni/{dest}/{slug}/esclusione", status_code=201)
 def destinazione_esclusione(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, slug: str, body: Esclusione):
     return _esegui(ingressi.escludi, c, dest, slug, body.esclusa, body.nota, r)
+
+
+# ---------------------------------------------------------------- conti (02/12/2026)
+
+class NuovoConto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    id: str
+    destinazione: str
+    corpo: dict
+    nota: str
+
+
+class VersioneConto(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    corpo: dict
+    nota: str
+    base_n: int
+
+
+MAX_FILE_CONTO = 20 * 1024 * 1024
+_TIPI_FILE = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".csv": "text/csv; charset=utf-8",
+              ".md": "text/markdown; charset=utf-8", ".txt": "text/plain; charset=utf-8",
+              ".xlsx": "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"}
+
+
+@app.get("/api/conti")
+def conti_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn, destinazione: str | None = None):
+    return _esegui(conti.elenco, c, destinazione)
+
+
+@app.get("/api/conti/{cid}")
+def conto_leggi(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
+    return _esegui(conti.leggi, c, cid)
+
+
+@app.get("/api/conti/{cid}/file/{fid}")
+def conto_file(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str, fid: int):
+    nome, dati = _esegui(conti.file, c, cid, fid)
+    est = os.path.splitext(nome)[1].lower()
+    return Response(dati, media_type=_TIPI_FILE.get(est, "application/octet-stream"),
+                    headers={"Content-Disposition": f'inline; filename="{nome}"'})
+
+
+@app.post("/api/conti", status_code=201)
+def conto_apri(r: Annotated[str, Depends(solo_mario)], c: Conn, body: NuovoConto):
+    return _esegui(conti.apri, c, body.id, body.destinazione, body.corpo, body.nota, r)
+
+
+@app.post("/api/conti/{cid}", status_code=201)
+def conto_aggiorna(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str, body: VersioneConto):
+    return _esegui(conti.aggiorna, c, cid, body.corpo, body.nota, r, body.base_n)
+
+
+@app.post("/api/conti/{cid}/file", status_code=201)
+async def conto_carica(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str, nome: str, request: Request):
+    dati = await request.body()
+    if len(dati) > MAX_FILE_CONTO:
+        raise HTTPException(413, f"file oltre {MAX_FILE_CONTO // (1024 * 1024)} MB")
+    return await run_in_threadpool(_esegui, conti.carica_file, c, cid, nome, dati, r)
 
 
 @app.put("/api/strategie/{slug}/versione")
