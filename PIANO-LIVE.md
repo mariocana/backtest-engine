@@ -46,6 +46,16 @@ kill switch del Desk (le strategie girano ed eseguono in MultiCharts, la sentine
   - il grafico a ventaglio (banda del 90%, metà centrale, mediana, modello, conti), la tabella giorno per giorno
     (modello, conti, differenza) e il riepilogo di tutte le strategie.
 - **Dove:** Lab (calcolo e stato); tab Prop e Live.
+- **Un calcolo comune, mostrato in ciascun tab** (niente tab comune): un solo modulo del Lab, per versione e per
+  destinazione. Il confronto modello contro backtest è lo stesso per prop e live; cambiano le versioni (book in
+  vigore o portafoglio live), la data da cui si conta (l'ingresso nel book o nel portafoglio) e i conti:
+  - **prop:** tanti conti a vita breve (eval bocciate, conti nuovi), quindi il conto mediano del giorno con il
+    P&L diviso per i micro;
+  - **live:** di solito un conto che dura.
+
+  Bench vuol dire cose diverse: nel prop Mario può togliere la versione dal book; nel live si lega a scalini e
+  spegnimento di `verifica_live` (decisione b). Il Paperlab (fase 8) è un'altra cosa: lì "paper" sono i genomi
+  senza soldi, con stati propri, fuori da tutti e due i tab.
 - **Regola:** il Lab calcola lo stato e decide Mario. La sentinella manda su Telegram un avviso quando una strategia
   scende di stato.
 
