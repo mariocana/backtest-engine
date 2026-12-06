@@ -270,8 +270,9 @@ def test_conti_e_sentinella_dal_client(lab_url, db_url):
                                        ("avviso", {"account": "LTX1", "conto": "e1", "livello": "attenzione",
                                                    "codice": "mll", "testo": "LucidFlex: mancano $900 al MLL"}),
                                        ("battito", {"mercato_aperto": True, "regole": "2026-12-02T10:00:00+00:00"})], 1):
+            # un'ora fa, non una data fissa: "1 avviso" conta le ultime 24 ore
             c.execute("INSERT INTO sentinella_riga (file, riga, tipo, ts, account, conto, dati) VALUES "
-                      "('2026-12-02/diario_20261202T15.jsonl', %s, %s, '2026-12-02T15:00:00+00', %s, %s, %s)",
+                      "('2026-12-02/diario_20261202T15.jsonl', %s, %s, now() - interval '1 hour', %s, %s, %s)",
                       (n, tipo, d.get("account"), d.get("conto"), _json.dumps(d | {"tipo": tipo})))
     rc, out, _ = lab("conti")
     assert rc == 0 and "equity $49,700.00, MLL a $1,700.00 (limite $48,000.00), 1 avviso" in out

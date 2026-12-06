@@ -569,22 +569,31 @@ sezione Conti dei tab Prop e Live. Il saldo dal vivo viene dalla sentinella (sot
 ## La sentinella dei conti (02/12/2026)
 
 La sentinella è un progetto a parte, `live-sentinel/` (gira sul VPS: il connettore MultiCharts, le regole, gli avvisi
-Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazione 014), che comanda:
-- **le regole verso il VPS:** `dal_lab/regole.json`, generato dai conti aperti (eval o funded) che hanno il numero
+Telegram, il diario). Qui c'è la parte del Lab (`lab/sentinella.py`, migrazioni 014, 015 e 016), che comanda. Dal
+05/12/2026 i dati passano dal **bridge VPS-Mac su Railway** (`live-sentinel/bridge`, PIANO-LIVE fase 0a), non più da
+cartelle Syncthing:
+- **le regole verso il VPS:** `regole.json`, caricato sul bridge (`PUT /regole`), generato dai conti aperti (eval o funded) che hanno il numero
   del conto: le eval con le regole della prop alla versione di prop_eval dell'apertura (MLL, trailing, lock, DLL,
   target, max micro) e il picco del trailing (`picco_usd` del conto, se corretto a mano); funded e live senza
   regole di prop (solo dati e file fermo); e le soglie degli avvisi (`sentinella.AVVISI`: attenzione sotto il 50%
   del margine rimasto, pericolo sotto il 25%, fermo dopo 120 secondi senza dati), che sul VPS vincono sulla
-  config. Si riscrive solo quando cambia;
-- **il diario dal VPS:** `verso_mac/**/*.jsonl` → `sentinella_riga` (una riga del diario, una riga; si riprende
-  dall'ultima importata, le righe a metà aspettano);
+  config. Si carica solo quando il contenuto cambia (`generato_il` a parte; anche dopo un riavvio del Lab);
+- **il diario dal VPS:** le righe che la sentinella ha mandato al bridge → `sentinella_riga` (una riga del diario,
+  una riga, con la stessa chiave di prima: il file `AAAA-MM-GG/diario_...jsonl` e il numero della riga). Il Lab chiede
+  quelle dopo l'ultimo `seq` preso da quell'archivio del bridge (`sentinella_cursore`, migrazione 016; il `seq` di
+  ogni riga in `sentinella_riga`, 015); così il bridge sa cosa può cancellare (dopo 30 giorni). Se il volume del
+  bridge si perde, l'archivio ha un nome nuovo: il Lab riprende da capo (le righe che ha già non rientrano) e
+  ricarica le regole;
 - **il dal vivo:** l'elenco dei conti ha `dal_vivo` (ultima foto: equity, limite, distanza dal MLL, picco), `GET
-  /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto.
+  /api/sentinella` l'ultimo battito e gli avvisi, `GET /api/conti/{id}/sentinella` foto e avvisi del conto;
+- **la spia BRIDGE del desk:** `GET /api/bridge` (solo mario) chiede `/stato` al bridge e dice cosa non va: il
+  bridge non risponde, il VPS non manda righe da 5 minuti (il battito è ogni minuto), un `_recent.csv` non arriva da
+  3 ore a Globex aperto, il thread del Lab non riesce a prendere il diario.
 
-Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/live-sentinel-sync`, o
-`LAB_SENTINELLA_DIR`); con la variabile impostata il Lab le sincronizza ogni 15 secondi in un thread suo. A mano:
-`python -m lab.sentinella --cartella ~/live-sentinel-sync`. Il test di fondo fa girare la sentinella vera di
-`../live-sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
+Con `LAB_BRIDGE_URL` e `LAB_BRIDGE_TOKEN` (il token del Mac) il Lab lo fa ogni 15 secondi in un thread suo; se il
+bridge è giù riprova, senza fermare niente. A mano: `python -m lab.sentinella`. I test usano il bridge vero, servito
+da uvicorn su una porta locale; quello di fondo fa il giro intero con la sentinella vera di `../live-sentinel` e il
+suo trasporto: regole Lab → bridge → VPS, connettore finto di MultiCharts, diario VPS → bridge → Lab.
 
 ## L'export del database (05/12/2026)
 
@@ -627,7 +636,7 @@ MB, 36 secondi): le 24 tabelle con gli stessi conteggi e le quattro catene valid
 | `LAB_DATI` | cache dei CSV, su un volume (`/data/lab-dati`) |
 | `LAB_WORKER` | `0` spegne il lavoratore delle run |
 | `LAB_RUN_TIMEOUT`, `LAB_RUN_MEMORIA_MB` | limiti del processo di una run (1800 s, 6144 MB) |
-| `LAB_SENTINELLA` | la cartella con `dal_lab/` e `verso_mac/` (Syncthing) della sentinella; senza, niente sincronizzazione |
+| `LAB_BRIDGE_URL`, `LAB_BRIDGE_TOKEN` | il bridge VPS-Mac su Railway e il token del Mac: regole e diario della sentinella; senza, niente sentinella |
 | `LAB_BACKUP_DIR` | la cartella degli export del database; senza, l'export si scarica |
 | `LAB_PG_CLIENT` | la cartella di `pg_dump` e `pg_restore`, se non sono nel PATH (i test la usano per quelli finti) |
 

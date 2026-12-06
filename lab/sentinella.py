@@ -1,12 +1,16 @@
-"""Il Lab e la sentinella dei conti (live-sentinel, 02/12/2026). Il Lab comanda e la sentinella esegue:
-- il Lab scrive `regole.json` (quali conti guardare, con quali regole della prop) nella cartella che Syncthing
-  porta al VPS (`<LAB_SENTINELLA>/dal_lab/`), solo quando cambia;
-- il Lab importa il diario che la sentinella scrive sul VPS e Syncthing porta qui (`<LAB_SENTINELLA>/verso_mac/`):
-  foto dei conti, avvisi, battiti, una riga del diario per riga di `sentinella_riga`;
-- i conti mostrano il dato dal vivo: l'ultima foto, la distanza dal MLL, gli avvisi.
+"""Il Lab e la sentinella dei conti (live-sentinel). Il Lab comanda e la sentinella esegue; dal 05/12/2026 i dati
+viaggiano dal bridge su Railway (live-sentinel/bridge, PIANO-LIVE fase 0a), non più da cartelle Syncthing:
+- il Lab carica `regole.json` sul bridge (quali conti guardare, con quali regole della prop), solo quando cambia;
+  la sentinella sul VPS lo legge da lì;
+- il Lab prende dal bridge le righe del diario che la sentinella ha mandato (foto dei conti, avvisi, battiti), dopo
+  l'ultima che ha (`seq`): una riga del diario, una riga di `sentinella_riga`, con la stessa chiave (file, riga);
+- i conti mostrano il dato dal vivo: l'ultima foto, la distanza dal MLL, gli avvisi;
+- `bridge_stato` dice al desk se il VPS parla (l'ultima riga arrivata sul bridge), se le barre di MultiCharts
+  arrivano a mercato aperto e se il Lab prende il diario.
 
-Nel container il thread `ciclo` lo fa ogni 15 secondi se `LAB_SENTINELLA` è impostata. A mano:
-    python -m lab.sentinella --cartella ~/live-sentinel-sync
+Nel container il thread `ciclo` lo fa ogni 15 secondi se LAB_BRIDGE_URL e LAB_BRIDGE_TOKEN (il token del Mac) sono
+impostate. A mano:
+    python -m lab.sentinella
 """
 from __future__ import annotations
 
@@ -16,7 +20,9 @@ import json
 import logging
 import os
 import threading
-from pathlib import Path
+import urllib.error
+import urllib.request
+from zoneinfo import ZoneInfo
 
 import psycopg
 
@@ -53,64 +59,12 @@ def regole(conn: psycopg.Connection) -> dict:
     return {"v": 1, "da": "lab", "avvisi": AVVISI, "conti": out}
 
 
-def scrivi_regole(conn: psycopg.Connection, cartella: Path) -> bool:
-    """Scrive dal_lab/regole.json se il contenuto è cambiato (generato_il a parte). True se l'ha scritto."""
-    r = regole(conn)
-    f = Path(cartella) / "dal_lab" / "regole.json"
-    if f.exists():
-        try:
-            prima = json.loads(f.read_text(encoding="utf-8"))
-            if {k: v for k, v in prima.items() if k != "generato_il"} == r:
-                return False
-        except (OSError, json.JSONDecodeError):
-            pass
-    f.parent.mkdir(parents=True, exist_ok=True)
-    tmp = f.with_suffix(".tmp")
-    tmp.write_text(json.dumps(r | {"generato_il": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")},
-                              ensure_ascii=False, indent=1), encoding="utf-8")
-    tmp.replace(f)
-    return True
-
-
-def importa_diario(conn: psycopg.Connection, cartella: Path) -> dict:
-    """Le righe nuove del diario (solo righe complete). Si può rilanciare: ogni file riparte dall'ultima riga
-    importata."""
-    base = Path(cartella) / "verso_mac"
-    nuove = cattive = 0
-    if not base.exists():
-        return {"nuove": 0, "cattive": 0}
-    fatte = dict(conn.execute("SELECT file, max(riga) FROM sentinella_riga GROUP BY file").fetchall())
-    for f in sorted(base.rglob("*.jsonl")):
-        rel = f.relative_to(base).as_posix()
-        testo = f.read_text(encoding="utf-8", errors="replace")
-        righe = testo.split("\n")[:-1]                    # l'ultima, senza a capo, è a metà o vuota
-        da = fatte.get(rel, 0)
-        if len(righe) <= da:
-            continue
-        with conn.transaction():
-            for n, riga in enumerate(righe[da:], start=da + 1):
-                try:
-                    d = json.loads(riga)
-                    ts = dt.datetime.fromisoformat(d["ts"])
-                    if ts.tzinfo is None:
-                        ts = ts.replace(tzinfo=dt.timezone.utc)
-                    tipo = str(d["tipo"])
-                except (ValueError, KeyError, TypeError):
-                    d, ts, tipo = {"riga": riga[:2000]}, dt.datetime.now(dt.timezone.utc), "cattiva"
-                    cattive += 1
-                conn.execute("INSERT INTO sentinella_riga (file, riga, tipo, ts, account, conto, dati) "
-                             "VALUES (%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                             (rel, n, tipo, ts, d.get("account"), d.get("conto"), json.dumps(d)))
-                nuove += 1
-    return {"nuove": nuove, "cattive": cattive}
-
-
 def stato(conn: psycopg.Connection, avvisi: int = 20) -> dict:
     """L'ultimo battito, gli avvisi recenti e l'ultima foto di ogni conto."""
     b = conn.execute("SELECT ts, dati FROM sentinella_riga WHERE tipo = 'battito' ORDER BY ts DESC LIMIT 1").fetchone()
     av = conn.execute("SELECT ts, dati FROM sentinella_riga WHERE tipo = 'avviso' ORDER BY ts DESC LIMIT %s",
                       (avvisi,)).fetchall()
-    return {"configurata": bool(os.environ.get("LAB_SENTINELLA")),
+    return {"configurata": configurata(),
             "battito": {"ts": b[0].isoformat(), **b[1]} if b else None,
             "avvisi": [{"ts": t.isoformat(), **d} for t, d in av], "dal_vivo": dal_vivo(conn)}
 
@@ -139,34 +93,178 @@ def storia(conn: psycopg.Connection, conto: str, limite: int = 2000) -> dict:
             "avvisi": [{"ts": t.isoformat(), **d} for t, d in av]}
 
 
-def sincronizza(conn: psycopg.Connection, cartella: Path) -> dict:
-    return {"regole_scritte": scrivi_regole(conn, cartella), **importa_diario(conn, cartella)}
+CT = ZoneInfo("America/Chicago")
+LIMITE = 2000
+SILENZIO_VPS_S = 300            # il battito arriva ogni 60 s, sempre: dopo 5 minuti senza righe il VPS non parla
+BARRE_VECCHIE_H = 3             # le barre recenti partono ogni ora: dopo 3 ore a mercato aperto qualcosa non va
+
+
+class ErroreBridge(Exception):
+    pass
+
+
+def configurata() -> bool:
+    return bool(os.environ.get("LAB_BRIDGE_URL") and os.environ.get("LAB_BRIDGE_TOKEN"))
+
+
+class Bridge:
+    """Il client del bridge con il token del Mac (urllib: nessuna dipendenza in più)."""
+
+    def __init__(self, url: str | None = None, token: str | None = None, timeout: float = 20):
+        self.url = (url or os.environ.get("LAB_BRIDGE_URL") or "").rstrip("/")
+        self.token = token or os.environ.get("LAB_BRIDGE_TOKEN") or ""
+        if not (self.url and self.token):
+            raise ErroreBridge("bridge non configurato: LAB_BRIDGE_URL e LAB_BRIDGE_TOKEN")
+        self.timeout = timeout
+        self.regole_mandate: dict | None = None     # quello che c'è sul bridge, generato_il a parte
+        self.archivio: str | None = None            # il nome del database del bridge (cambia se il volume si perde)
+
+    def chiama(self, metodo: str, percorso: str, corpo: bytes | None = None) -> tuple[int, bytes]:
+        req = urllib.request.Request(self.url + percorso, data=corpo, method=metodo,
+                                     headers={"Authorization": f"Bearer {self.token}", "Content-Type": "application/json"})
+        try:
+            with urllib.request.urlopen(req, timeout=self.timeout) as r:
+                return r.status, r.read()
+        except urllib.error.HTTPError as e:
+            if e.code == 404:
+                return 404, b""
+            raise ErroreBridge(f"{metodo} {percorso}: HTTP {e.code} {e.read()[:300].decode(errors='replace')}") from None
+        except (urllib.error.URLError, OSError) as e:
+            raise ErroreBridge(f"{metodo} {percorso}: {e}") from None
+
+    def json(self, percorso: str):
+        st, b = self.chiama("GET", percorso)
+        return json.loads(b) if st == 200 else None
+
+
+def manda_regole(conn: psycopg.Connection, br: Bridge) -> bool:
+    """Carica regole.json sul bridge se il contenuto è cambiato (generato_il a parte). True se l'ha caricato."""
+    r = regole(conn)
+    if br.regole_mandate is None:
+        sul_bridge = br.json("/regole")
+        br.regole_mandate = {k: v for k, v in sul_bridge.items() if k != "generato_il"} if sul_bridge else {}
+    if br.regole_mandate == r:
+        return False
+    corpo = r | {"generato_il": dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")}
+    br.chiama("PUT", "/regole", json.dumps(corpo, ensure_ascii=False, indent=1).encode())
+    br.regole_mandate = r
+    return True
+
+
+def _leggi_riga(testo: str) -> tuple[str, dt.datetime, dict, bool]:
+    """Una riga del diario: (tipo, ts, dati, cattiva). Una riga che non si legge entra come "cattiva"."""
+    try:
+        d = json.loads(testo)
+        ts = dt.datetime.fromisoformat(d["ts"])
+        if ts.tzinfo is None:
+            ts = ts.replace(tzinfo=dt.timezone.utc)
+        return str(d["tipo"]), ts, d, False
+    except (ValueError, KeyError, TypeError):
+        return "cattiva", dt.datetime.now(dt.timezone.utc), {"riga": testo[:2000]}, True
+
+
+def importa(conn: psycopg.Connection, br: Bridge) -> dict:
+    """Le righe del diario dopo l'ultima presa da questo archivio del bridge (`sentinella_cursore`). Si può
+    rilanciare: (file, riga) non entra due volte, e chiedere `dopo=N` dice al bridge che fino a N il Lab ha tutto.
+    Un archivio nuovo (il volume del bridge rifatto) si riprende da capo, e le regole si ricaricano."""
+    nuove = cattive = 0
+    if br.archivio is None:
+        br.archivio = br.json("/diario?dopo=0&limite=1")["archivio"]
+    while True:
+        riga_c = conn.execute("SELECT seq FROM sentinella_cursore WHERE archivio = %s", (br.archivio,)).fetchone()
+        dopo = riga_c[0] if riga_c else 0
+        d = br.json(f"/diario?dopo={dopo}&limite={LIMITE}")
+        if d["archivio"] != br.archivio:
+            log.warning("sentinella: il bridge ha un archivio nuovo (%s, prima %s): riprendo da capo",
+                        d["archivio"], br.archivio)
+            br.archivio, br.regole_mandate = d["archivio"], None
+            continue
+        righe = d["righe"]
+        if not righe:
+            break
+        with conn.transaction():
+            for r in righe:
+                tipo, ts, dati, cattiva = _leggi_riga(r["testo"])
+                n = conn.execute("INSERT INTO sentinella_riga (file, riga, tipo, ts, account, conto, dati, seq) "
+                                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                                 (r["file"], r["riga"], tipo, ts, dati.get("account"), dati.get("conto"),
+                                  json.dumps(dati), r["seq"])).rowcount
+                nuove += n
+                cattive += cattiva and n
+            conn.execute("INSERT INTO sentinella_cursore (archivio, seq) VALUES (%s, %s) ON CONFLICT (archivio) "
+                         "DO UPDATE SET seq = excluded.seq, aggiornato = now()", (br.archivio, righe[-1]["seq"]))
+        if len(righe) < LIMITE:
+            break
+    return {"nuove": nuove, "cattive": cattive}
+
+
+_ULTIMO: dict = {}                  # l'ultimo giro del thread: per la spia del desk
+
+
+def sincronizza(conn: psycopg.Connection, br: Bridge) -> dict:
+    imp = importa(conn, br)                   # prima: se il bridge è rifatto, le regole vanno ricaricate subito
+    return {"regole_mandate": manda_regole(conn, br), **imp}
 
 
 def ciclo(pool, ferma: threading.Event, ogni_s: float = 15.0) -> None:
-    """Il thread del Lab: regole e diario ogni 15 secondi, se LAB_SENTINELLA è impostata."""
-    cartella = os.environ.get("LAB_SENTINELLA")
-    if not cartella:
+    """Il thread del Lab: regole e diario ogni 15 secondi, se il bridge è configurato."""
+    if not configurata():
         return
+    br = Bridge()
     while not ferma.is_set():
+        ora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         try:
             with pool.connection() as c:
-                sincronizza(c, Path(cartella))
-        except Exception:                          # una cartella a metà sincronizzazione non ferma il Lab
-            log.exception("sentinella: sincronizzazione fallita")
+                _ULTIMO.update(ts=ora, esito=sincronizza(c, br), errore=None)
+        except Exception as e:                     # il bridge giù o la rete del Mac non fermano il Lab
+            if _ULTIMO.get("errore") is None:
+                log.warning("sentinella: bridge non raggiunto: %s", e)
+            _ULTIMO.update(ts=ora, errore=f"{type(e).__name__}: {e}")
         ferma.wait(ogni_s)
+
+
+def globex_aperto(t: dt.datetime) -> bool:
+    """Il Globex del CME: da domenica 17:00 a venerdì 16:00 di Chicago, con la pausa 16:00-17:00."""
+    c = t.astimezone(CT)
+    g, ora = c.weekday(), c.hour
+    if g == 5 or (g == 6 and ora < 17) or (g == 4 and ora >= 16):
+        return False
+    return not (ora == 16)
+
+
+def bridge_stato(adesso: dt.datetime | None = None) -> dict:
+    """Per la spia del desk: il bridge risponde? il VPS parla? le barre arrivano? il Lab prende il diario?"""
+    adesso = adesso or dt.datetime.now(dt.timezone.utc)
+    if not configurata():
+        return {"configurato": False, "problemi": [], "stato": None, "lab": None}
+    problemi, st = [], None
+    try:
+        st = Bridge(timeout=5).json("/stato")
+    except ErroreBridge as e:
+        problemi.append(f"il bridge non risponde: {e}")
+    if st:
+        ultima = st["diario"].get("ultima_arrivata")
+        if not ultima:
+            problemi.append("dal VPS non è ancora arrivato niente")
+        elif (adesso - dt.datetime.fromisoformat(ultima)).total_seconds() > SILENZIO_VPS_S:
+            problemi.append(f"il VPS non manda righe dal {ultima}: sentinella ferma o VPS giù")
+        if globex_aperto(adesso) and globex_aperto(adesso - dt.timedelta(hours=2)):
+            for b in st.get("barre", []):
+                eta = adesso - dt.datetime.fromisoformat(b["caricato_il"])
+                if b["nome"].endswith("_recent.csv") and eta > dt.timedelta(hours=BARRE_VECCHIE_H):
+                    problemi.append(f"{b['nome']}: ultimo arrivo {b['caricato_il']}, a mercato aperto")
+    if _ULTIMO.get("errore"):
+        problemi.append(f"il Lab non prende il diario: {_ULTIMO['errore']}")
+    return {"configurato": True, "problemi": problemi, "stato": st, "lab": dict(_ULTIMO) or None}
 
 
 def main(argv: list[str] | None = None) -> None:
     ap = argparse.ArgumentParser(prog="lab.sentinella", description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--cartella", type=Path, default=os.environ.get("LAB_SENTINELLA"))
-    a = ap.parse_args(argv)
-    if not a.cartella:
-        raise SystemExit("serve --cartella (o LAB_SENTINELLA)")
+    ap.parse_args(argv)
     with db.connetti() as c:
         db.migra(c)
-        print(sincronizza(c, a.cartella.expanduser()))
+        print(sincronizza(c, Bridge()))
 
 
 if __name__ == "__main__":

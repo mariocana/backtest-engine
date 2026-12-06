@@ -514,7 +514,7 @@ def _vivo(v):
 def c_sentinella(a):
     r = get(a, "/sentinella")
     b = r["battito"]
-    righe = ["sentinella: " + ("non collegata a questo Lab (LAB_SENTINELLA)" if not r["configurata"]
+    righe = ["sentinella: " + ("non collegata a questo Lab (LAB_BRIDGE_URL, LAB_BRIDGE_TOKEN)" if not r["configurata"]
                                else "nessun battito ricevuto" if not b
                                else f"ultimo battito {b['ts'][:19]}, mercato {'aperto' if b['mercato_aperto'] else 'chiuso'}"
                                + (f", regole del {b['regole'][:16]}" if b.get("regole") else ""))]

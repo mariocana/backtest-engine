@@ -1,17 +1,109 @@
 # Piano: il live e tutto quello che c'era nei video
 
-Scritto il 02/12/2026. **Si parte quando Mario compra la prop**: la fase 0 ha bisogno di un conto vero (o demo)
-Rithmic. Fonte delle funzioni da ricostruire: `~/Desktop/desk2.0/ANALISI-PROGRAMMI.md` (Lab Terminal, BSS Desk,
-FABLE, hub), con i fotogrammi in `riferimenti/`.
+Scritto il 02/12/2026. **Si parte quando Mario compra la prop**: la fase 0b ha bisogno di un conto vero (o demo)
+Rithmic. La fase 0a (lo scambio dei dati, aggiunta il 05/12/2026) no: le serve solo il VPS con MultiCharts. Fonte
+delle funzioni da ricostruire: `~/Desktop/desk2.0/ANALISI-PROGRAMMI.md` (Lab Terminal, BSS Desk, FABLE, hub), con i
+fotogrammi in `riferimenti/`.
 
 Già fatto (fino al punto 8, 02/12/2026): Lab con catena, versioni, verdetti s1/IS/OOS e storico; simulatore delle
 prop; book, prova d'ingresso e gate marginale; conti nel Lab; `live-sentinel` (connettore MultiCharts, sentinella,
 avvisi Telegram) con il dato dal vivo nei conti. Scelto di non farli: hub segnali, esecuzione, regole di sicurezza e
 kill switch del Desk (le strategie girano ed eseguono in MultiCharts, la sentinella guarda e basta).
 
-## Fase 0. La prova dal vivo (il vecchio punto 9)
+## Fase 0a. Lo scambio dei dati fra VPS e Mac (05/12/2026)
+Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) arrivano da qui.
+
+- **Oggi:**
+
+  | Dato | Da → a | Come | Stato |
+  |---|---|---|---|
+  | Regole dei conti (`regole.json`) | Mac → VPS | cartella `dal_lab/`, pensata per Syncthing | costruito, mai provato sul VPS |
+  | Conti: foto, avvisi, battiti (poi i trade, fase 2) | VPS → Mac | diario della sentinella, cartella `verso_mac/`, il Lab lo importa ogni 15 s | costruito, mai provato sul VPS |
+  | Barre a 1 minuto di MultiCharts | VPS → Mac | `ExportBars` scrive in `C:\Dati`, poi caricamento a mano nella scheda Raccolta | **manca** |
+
+  Dal Mac in poi le barre vanno già da sole: datalake (bronze, silver, gold) e il Lab che le chiede al datalake
+  (`lab/dati_lake.py`). Il datalake accetta solo `ES_1min`, `ES_recent`, `NQ_1min`, `NQ_recent`
+  (`symbols.MC_FILES`): **manca il GC**, che serve a `gold_asian_range_pct1`.
+- **Scelta (05/12/2026): un bridge piccolo su Railway.** Railway si paga già, e il bridge ci sta nel piano da $5.
+  Scartati:
+  - Syncthing: un programma in più su Mac e VPS e una porta aperta sul VPS;
+  - SSH dal Mac: la porta aperta sul VPS e il codice del prelievo, senza vantaggi in più;
+  - il datalake su Railway: sarebbero due datalake;
+  - tutto su Railway: più cresce, meno basta il piano da $5.
+
+  Il bridge è una cassetta postale, non un datalake: tiene solo quello che è in viaggio e non elabora niente. Il
+  datalake e il Lab restano uno solo, sul Mac.
+- **Il flusso:**
+
+  ```
+  VPS (sempre acceso)                    Railway: bridge (sempre acceso)     Mac (quando è acceso)
+  MultiCharts
+   ├─ ExportBars → C:\Dati\*.csv ─┐
+   └─ live_monitoring → ingresso ─┤
+  Sentinella (servizio Python)    │
+   ├─ avvisi → Telegram (diretto) │
+   ├─ diario su disco ────────────┼──► righe del diario ◄───────────── Lab: righe nuove ogni 15 s
+   ├─ CSV cambiati, compressi ────┼──► CSV grezzi ◄─────────────────── datalake locale: scarica se
+   │                              │                                     cambiano, poi bronze/silver/gold
+   └─ legge regole.json ◄─────────┴─── regole.json ◄─────────────────── Lab: lo carica quando cambia
+  ```
 - **Cosa:**
-  - Syncthing con le due cartelle: `dal_lab` dal Mac al VPS, `verso_mac` dal VPS al Mac;
+  1. **Il bridge** (servizio Railway nuovo, un file Python, un volume piccolo):
+     - CSV di MultiCharts: il VPS li carica compressi (`PUT`), il Mac li scarica con l'ETag (`GET`, `HEAD`); di
+       ogni file resta solo l'ultima versione;
+     - diario della sentinella: il VPS manda le righe numerate, il Mac prende quelle dopo l'ultima che ha; si
+       tengono 30 giorni (la copia vera è nel Lab);
+     - `regole.json`: lo carica il Mac, lo legge il VPS;
+     - lo stato: quando è arrivata l'ultima riga e l'ultimo file, per la spia del desk;
+     - due token: il VPS (scrive barre e diario, legge le regole) e il Mac (il contrario). La password del desk non
+       va sul VPS.
+  2. **La sentinella fa tutto il trasporto del VPS** (niente da installare oltre a Python, che le serve già):
+     - ogni pochi secondi le righe nuove del diario, con il segno dell'ultima arrivata: se il bridge non risponde
+       riprende da lì;
+     - ogni ora i CSV di `C:\Dati` cambiati (di solito il recente; lo storico dopo un rollover);
+     - ogni pochi minuti `regole.json`, se è cambiato; senza bridge continua con l'ultima copia.
+
+     Le cartelle su disco (`ingresso`, `uscita`) restano: sono l'appoggio se il bridge non risponde.
+  3. **Il Lab** (`lab/sentinella.py`): le stesse cose di oggi, dal bridge invece che da una cartella: carica
+     `regole.json` quando cambia, importa in `sentinella_riga` le righe dopo l'ultima.
+  4. **Il datalake locale** scarica dal bridge i CSV cambiati in `DATA_ROOT/multicharts` e fa partire il lavoro
+     "multicharts". Parte all'arrivo dei dati, non dal pianificatore a orari, che in locale resta spento.
+  5. **GC (e CL se serve) nei file di MultiCharts del datalake**, con il loro workspace di export sul VPS (sessione,
+     fuso e controlli di `datalake/applications/MULTICHARTS_EXPORT.md`).
+  6. **Quando qualcosa è spento:**
+     - **il Mac spento:** non si perde niente, barre e diario aspettano sul bridge;
+     - **il bridge giù:** gli avvisi Telegram vanno lo stesso, e la sentinella tiene il diario su disco e lo manda
+       dopo;
+     - **il VPS giù:** la spia lo dice, e a mercato aperto i conti risultano fermi;
+     - **il file recente** si tiene con Data Range "From date", non "5 days back".
+  7. **Il controllo nel desk:** per ogni simbolo l'ultima barra arrivata e per la sentinella l'ultimo battito, con
+     una spia rossa se sono vecchi (accanto a GEX e RACCOLTA in alto).
+  8. **`ExportBars` e `MULTICHARTS_EXPORT.md`:** via la cartella condivisa SMB dal Mac; il percorso è `C:\Dati` e il
+     trasporto è il bridge.
+- **Dove:** il bridge (codice in `live-sentinel/bridge/`, accanto alla sentinella con cui ha il contratto; il repo
+  `live-sentinel` deve andare su GitHub perché Railway lo pubblichi), la sentinella, il Lab, il datalake locale,
+  il desk, il compose del locale.
+- **Chi:** Mario sul VPS con una guida passo per passo (Python, la sentinella come servizio, i workspace di export,
+  il token) e su Railway (il servizio e il volume); il resto dal Mac.
+- **Si può fare subito**, senza la prop: sblocca la fase 1.
+- **Stato (05/12/2026): il codice è fatto e provato sul Mac**, manca la messa in opera.
+  - bridge: `live-sentinel/bridge/` (FastAPI + SQLite su un volume, Dockerfile e `railway.json`, README con i passi
+    per Railway), 8 prove; l'immagine Docker parte;
+  - sentinella: `sentinella/trasporto.py` (diario, regole, barre in un thread suo; `dati`, `barre_ogni_s`,
+    `storico_fermo_s` in config; `BRIDGE_URL`, `BRIDGE_TOKEN` nel `.env`), 5 prove nuove;
+  - Lab: `lab/sentinella.py` sul bridge (`LAB_BRIDGE_URL`, `LAB_BRIDGE_TOKEN`), migrazioni 015 (`seq`) e 016 (il
+    cursore per archivio: un bridge rifatto si riprende da capo), `GET /api/bridge` per la spia; la prova di fondo
+    fa il giro intero con il bridge vero e la sentinella vera;
+  - datalake: `datalake/bridge.py` (ogni 10 minuti, sha controllato, «Barre MultiCharts» da solo per il recente,
+    «sostituisci» segnalato per uno storico riesportato), GC_1min e GC_recent in `MC_FILES`;
+  - desk: la spia BRIDGE, l'avviso «sostituisci» nella scheda Raccolta; compose senza la cartella Syncthing;
+  - ExportBars e `MULTICHARTS_EXPORT.md`: `C:\Dati` e il bridge, GC in ora di Chicago (Local), recente "From date".
+  - **Da fare (Mario):** il repo `live-sentinel` su GitHub, il servizio su Railway, il VPS (guida a parte), i due
+    token nel `.env` del Mac e del VPS.
+
+## Fase 0b. La prova dal vivo (il vecchio punto 9)
+- **Cosa:**
+  - il bridge della fase 0a, provato con i conti;
   - la sentinella come servizio sul VPS (`C:\live-sentinel\app`, `config.toml`, `.env` con il token Telegram);
   - l'indicatore `live_monitoring` in MultiCharts con `Prova=true`: controllare i conti, l'equity contro la
     dashboard della prop, il segno delle posizioni short, il conto a 0 senza automazione
@@ -25,8 +117,7 @@ kill switch del Desk (le strategie girano ed eseguono in MultiCharts, la sentine
 ## Fase 1. Il modello in avanti
 - **Cosa:** ogni giorno il motore fa girare ogni versione del book (e poi del portafoglio live) sui dati nuovi, dal
   giorno in cui è entrata. I suoi trade si salvano: sono "il modello" contro cui si confronta tutto.
-- **Dove:** Lab (una tabella nuova e un lavoro giornaliero); datalake (la raccolta giornaliera deve essere
-  automatica).
+- **Dove:** Lab (una tabella nuova e un lavoro giornaliero); le barre di ogni giorno arrivano dalla fase 0a.
 - **Da verificare:** quali versioni hanno il Python nel motore. DPB e OBO sì; Gold pct1 e VaultBreak v8 da
   controllare. Senza Python il modello non c'è.
 
@@ -111,12 +202,13 @@ kill switch del Desk (le strategie girano ed eseguono in MultiCharts, la sentine
 - **Dipende da:** fase 1.
 
 ## Ordine
-1. Fasi 0 e 2 insieme (una sola uscita sul VPS).
-2. Fasi 1 e 3: il cuore del live.
-3. Fase 4.
-4. Fase 5 (si può anticipare).
-5. Fase 6, poi 7: il tab Live è completo.
-6. Fase 8.
+1. Fase 0a, anche prima della prop: lo scambio dei dati.
+2. Fasi 0b e 2 insieme (una sola uscita sul VPS, con la prop).
+3. Fasi 1 e 3: il cuore del live (la 1 può partire appena finita la 0a).
+4. Fase 4.
+5. Fase 5 (si può anticipare).
+6. Fase 6, poi 7: il tab Live è completo.
+7. Fase 8.
 
 Ogni fase si chiude con test, suite completa, ricostruzione del locale e commit.
 

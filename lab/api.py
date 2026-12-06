@@ -30,6 +30,7 @@ Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, 
     GET  /api/sentinella                                     solo mario: l'ultimo battito, gli avvisi, il dal vivo
     GET  /api/sentinella/regole                              solo mario: le regole che il Lab manda alla sentinella
     GET  /api/conti/{id}/sentinella                          solo mario: le foto e gli avvisi di un conto
+    GET  /api/bridge                                         solo mario: il bridge VPS-Mac (per la spia del desk)
 
 Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIVE, verifiche, messa in live): la
 costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
@@ -136,7 +137,7 @@ async def ciclo(app: FastAPI):
         lavoratore = threading.Thread(target=run.ciclo, args=(app.state.pool, ferma), name="lab-run", daemon=True)
         lavoratore.start()
     sent = None
-    if os.environ.get("LAB_SENTINELLA"):        # regole.json verso il VPS e il diario della sentinella (lab/sentinella.py)
+    if sentinella.configurata():                # regole.json e diario della sentinella, dal bridge (lab/sentinella.py)
         sent = threading.Thread(target=sentinella.ciclo, args=(app.state.pool, ferma), name="lab-sentinella", daemon=True)
         sent.start()
     yield
@@ -483,6 +484,11 @@ def conti_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn, destinazione: 
 @app.get("/api/sentinella")
 def sentinella_stato(r: Annotated[str, Depends(solo_mario)], c: Conn):
     return sentinella.stato(c)
+
+
+@app.get("/api/bridge")
+def bridge_stato(r: Annotated[str, Depends(solo_mario)]):
+    return sentinella.bridge_stato()
 
 
 @app.get("/api/sentinella/regole")
