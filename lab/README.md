@@ -20,6 +20,7 @@ scritto *superato*. Oggi il Lab è così:
   i conti mostrano il dato dal vivo.
 - **Le regole** in vigore le dice il Lab (`GET /api/regole`, `cliente.py regole`); le soglie sono impostazioni
   versionate. Lo storico di lab.py è nella catena `storico`, in sola lettura.
+- **L'export del database** (05/12/2026): a mano, dal bottone in Settings del desk; un `.dump` da `pg_restore`.
 
 ## Fase 1 (29/11/2026): la catena degli eventi
 
@@ -585,6 +586,34 @@ Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/l
 `python -m lab.sentinella --cartella ~/live-sentinel-sync`. Il test di fondo fa girare la sentinella vera di
 `../live-sentinel` su un file finto di MultiCharts, fra le regole del Lab e il diario importato.
 
+## L'export del database (05/12/2026)
+
+Una copia di tutto Postgres, a mano: il bottone ESPORTA in **Settings** del desk (l'ingranaggio in alto a destra), o
+`python -m lab.esporta_db --cartella DIR` (`lab/esporta_db.py`, solo Mario):
+- `pg_dump --format=custom` (compresso); il file si tiene solo se `pg_restore --list` lo legge e ha dei dati, prima è
+  un `.tmp` che sparisce se qualcosa va storto; uno alla volta;
+- in locale va in `LAB_BACKUP_DIR` (nel compose la cartella del Mac `~/Documents/trading-lab-backup`, o
+  `LAB_BACKUP_HOST_DIR`), con nome `lab_AAAA-MM-GG_HHMMSSZ.dump` (ora UTC); senza cartella (Railway) si scarica;
+- la password passa a pg_dump nell'ambiente, non sulla riga di comando (che l'utente `strategia` potrebbe leggere);
+- fuori resta solo la cache delle barre (`LAB_DATI`), che il Lab riscarica dal datalake.
+
+API: `GET /api/db/export` (cartella, montata, gli export fatti), `POST /api/db/export`, `GET /api/db/export.dump`
+(senza cartella), `GET /api/db/export/{nome}` (un export della cartella, da scaricare). L'immagine del Lab ha il
+client di Postgres (Debian trixie: 17): un pg_dump più vecchio del server non esporta.
+
+**Ripristino**, in un database nuovo (prima di toccare `lab`, si prova su un altro nome):
+
+```bash
+docker cp ~/Documents/trading-lab-backup/lab_<data>.dump trading-lab-postgres-1:/tmp/r.dump
+docker exec trading-lab-postgres-1 sh -c 'createdb -U lab lab_ripristino && \
+  pg_restore -U lab -d lab_ripristino --no-owner --exit-on-error /tmp/r.dump'
+```
+
+Il formato custom crea i trigger append-only dopo aver caricato i dati, quindi non bloccano il ripristino. Per
+rimetterlo al posto di `lab`: fermare il Lab (`docker compose stop lab`), `dropdb -U lab lab`, `createdb -U lab
+lab`, lo stesso `pg_restore` su `lab`, poi `docker compose start lab`. Provato il 05/12/2026 sul primo export (391
+MB, 36 secondi): le 24 tabelle con gli stessi conteggi e le quattro catene valide, con lo stesso ultimo hash.
+
 ## Variabili
 
 | Variabile | Cosa |
@@ -599,6 +628,8 @@ Le due cartelle Syncthing stanno sotto `LAB_SENTINELLA` (nel compose locale `~/l
 | `LAB_WORKER` | `0` spegne il lavoratore delle run |
 | `LAB_RUN_TIMEOUT`, `LAB_RUN_MEMORIA_MB` | limiti del processo di una run (1800 s, 6144 MB) |
 | `LAB_SENTINELLA` | la cartella con `dal_lab/` e `verso_mac/` (Syncthing) della sentinella; senza, niente sincronizzazione |
+| `LAB_BACKUP_DIR` | la cartella degli export del database; senza, l'export si scarica |
+| `LAB_PG_CLIENT` | la cartella di `pg_dump` e `pg_restore`, se non sono nel PATH (i test la usano per quelli finti) |
 
 Per generare un token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
 

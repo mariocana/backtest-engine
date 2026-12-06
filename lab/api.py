@@ -47,6 +47,12 @@ L'export nel repo git (solo mario; lab/esporta.py): SPEC, codice, checklist e st
     GET  /api/export                                          dove scrive (LAB_EXPORT_DIR, o null: solo zip)
     POST /api/export                                          scrive nella cartella montata: nuovi, cambiati, estranei
     GET  /api/export.zip                                      lo stesso export, da scaricare
+
+L'export del database (solo mario; lab/esporta_db.py): pg_dump di tutto Postgres, dal bottone in Settings del desk.
+    GET  /api/db/export                                       la cartella (LAB_BACKUP_DIR), se è montata, gli export fatti
+    POST /api/db/export                                       un export nella cartella montata
+    GET  /api/db/export.dump                                  senza cartella: un export da scaricare
+    GET  /api/db/export/{nome}                                un export della cartella, da scaricare
     POST /api/strategie                                       un'idea nasce, dentro il perimetro
     GET  /api/strategie/{slug}                                nascita, stato, versioni, cronologia
     POST /api/strategie/{slug}/uccidi                         {passo, motivo}; l'agente solo al passo critic
@@ -91,17 +97,19 @@ from __future__ import annotations
 
 import json
 import os
+import shutil
 import threading
 from contextlib import asynccontextmanager
 from typing import Annotated
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Path, Query, Request
 from fastapi.concurrency import run_in_threadpool
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import FileResponse, JSONResponse, Response
+from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, db, sentinella, esporta, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, db, sentinella, esporta, esporta_db, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -546,6 +554,44 @@ def export_scrivi(r: Annotated[str, Depends(solo_mario)], c: Conn):
 def export_zip(r: Annotated[str, Depends(solo_mario)], c: Conn):
     return Response(esporta.zip_(c), media_type="application/zip",
                     headers={"Content-Disposition": 'attachment; filename="lab-strategie.zip"'})
+
+
+def _export_db(f, *a):
+    try:
+        return f(*a)
+    except esporta_db.Occupato as e:
+        raise HTTPException(409, {"errore": "Occupato", "dettagli": str(e)}) from None
+    except esporta_db.ErroreExport as e:
+        raise HTTPException(500, {"errore": "ErroreExport", "dettagli": str(e)}) from None
+
+
+@app.get("/api/db/export")
+def db_export_stato(r: Annotated[str, Depends(solo_mario)]):
+    return esporta_db.stato()
+
+
+@app.post("/api/db/export")
+def db_export_scrivi(r: Annotated[str, Depends(solo_mario)]):
+    d = esporta_db.cartella()
+    if not (d and d.is_dir()):
+        raise HTTPException(409, {"errore": "SenzaCartella", "dettagli": "nessuna cartella montata (LAB_BACKUP_DIR): "
+                                  "usa GET /api/db/export.dump"})
+    return _export_db(esporta_db.scrivi, d)
+
+
+@app.get("/api/db/export.dump")
+def db_export_scarica(r: Annotated[str, Depends(solo_mario)]):
+    f, _ = _export_db(esporta_db.in_temporanea)
+    return FileResponse(f, media_type="application/octet-stream", filename=f.name,
+                        background=BackgroundTask(shutil.rmtree, f.parent, True))
+
+
+@app.get("/api/db/export/{nome}")
+def db_export_file(r: Annotated[str, Depends(solo_mario)], nome: str):
+    d = esporta_db.cartella()
+    if not (d and d.is_dir()) or nome not in {x["nome"] for x in esporta_db.elenco(d, limite=10_000)}:
+        raise HTTPException(404, "export non trovato")
+    return FileResponse(d / nome, media_type="application/octet-stream", filename=nome)
 
 
 @app.post("/api/simulazioni", status_code=201)
