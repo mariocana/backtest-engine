@@ -98,8 +98,12 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
     «sostituisci» segnalato per uno storico riesportato), GC_1min e GC_recent in `MC_FILES`;
   - desk: la spia BRIDGE, l'avviso «sostituisci» nella scheda Raccolta; compose senza la cartella Syncthing;
   - ExportBars e `MULTICHARTS_EXPORT.md`: `C:\Dati` e il bridge, GC in ora di Chicago (Local), recente "From date".
-  - **Da fare (Mario):** il repo `live-sentinel` su GitHub, il servizio su Railway, il VPS (guida a parte), i due
-    token nel `.env` del Mac e del VPS.
+- **Stato (07/12/2026): in opera.** Bridge su Railway, sentinella sul VPS (Python 3.15 e `tzdata`), export di
+  MultiCharts in `C:\Dati` per ES, NQ, GC e **CL** (aggiunto il 07/12), recente giornaliero in un workspace sempre
+  aperto. Storici dal 2016 e recenti arrivati al datalake del Mac, controllati (sessione, fuso, venerdì alle 16:00);
+  il battito arriva al Lab ogni minuto, spia BRIDGE verde. Restano: la sentinella come attività di Windows e una
+  prova di riavvio del VPS (MultiCharts riapre "Export" e si collega da solo?); il primo rollover con «sostituisci»;
+  i prezzi negativi di CL aggiustato (2016-2021), che la regola silver del datalake svuota.
 
 ## Fase 0b. La prova dal vivo (il vecchio punto 9)
 - **Cosa:**
