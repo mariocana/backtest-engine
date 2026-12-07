@@ -2,12 +2,13 @@
 import pytest
 from fastapi.testclient import TestClient
 
+from lab import archivio
 from lab import catena, conti, storico
 from lab.semina import TRADING_LAB, semina
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 pytestmark = pytest.mark.skipif(not (conti.LIVE / "conti.csv").exists() or
-                                not (TRADING_LAB / "multicharts" / "strategies").exists(),
+                                not archivio.disponibile(),
                                 reason="servono multicharts/live e i report di multicharts/strategies")
 M, A = "m" * 32, "a" * 32
 DPB = "2026-10-26_lucidflex50k_dpb"

@@ -332,6 +332,13 @@ Railway, `LAB_URL` è il suo dominio pubblico.
 
 ## Fase 8 (30/11/2026): lo storico di lab.py, e i numeri
 
+**Dal 07/12/2026 i report .xlsx non sono più in `multicharts/strategies/`** (pesavano 800 MB tra cartella e storia git):
+stanno nel Lab (`report.xlsx`). Resta `multicharts/strategies/report_nel_lab.tsv` (percorso, sha256, nel Lab sì/no), e
+chi li leggeva (questo import, i test d'oro dei verdetti, prova d'ingresso e simulatore nei test) passa da
+`lab/archivio.py`: il file sul disco se c'è, se no il database del Lab per sha256, in sola lettura (`LAB_ARCHIVIO_URL`, o
+il Postgres del compose locale con `PG_PASSWORD` di `mario-desk/locale/.env`). Sei file dell'elenco (run non validi) non
+sono nel Lab: si elencano, non si leggono. La storia completa con gli .xlsx è in `~/Documents/trading-lab-backup/`.
+
 ```bash
 DATABASE_URL=... uv run python -m lab.storico --prova     # il piano: cosa entra, file per file, e da dove vengono i numeri
 DATABASE_URL=... uv run python -m lab.storico             # l'import (rilanciabile: salta le strategie già dentro)

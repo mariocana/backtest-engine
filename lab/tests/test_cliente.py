@@ -160,12 +160,14 @@ def test_il_ruolo_e_obbligatorio():
     assert e.value.code != 0
 
 
-def test_il_giudice_dal_client(lab_url):
+def test_il_giudice_dal_client(lab_url, tmp_path):
     """Quello che lanciano lab-judge e il desk di /lab: report, giudica s1 con le opzioni, verbale, giudizi."""
+    from lab import archivio
     from lab.tests.test_verdetti import OBO, ridata
     s1, x10 = OBO / "reports" / "OBO_S1_100gg.xlsx", OBO / "reports" / "OBO_S1_100gg_x10.xlsx"
-    if not s1.exists():
-        pytest.skip("servono i report di multicharts")
+    if not archivio.disponibile() or not archivio.esiste(s1):
+        pytest.skip("servono i report di multicharts (sul disco o nel Lab)")
+    s1, x10 = archivio.su_disco(s1, tmp_path), archivio.su_disco(x10, tmp_path)
     lab("idea", "obo_g", "--titolo", "OBO", "--porta", "user", "--orizzonte", "intraday", "--mercato", "NQ")
     lab("documento", "obo_g", "spec", str(OBO / "SPEC.md"), ruolo="agente")
     lab("blocca", "obo_g", ruolo="agente")

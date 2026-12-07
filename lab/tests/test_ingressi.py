@@ -3,12 +3,13 @@ book in vigore, le esclusioni, il contatore delle simulazioni e il blocco morbid
 import pytest
 from fastapi.testclient import TestClient
 
+from lab import archivio
 from lab import catena, impostazioni, ingressi, simulatore, storico
 from lab.semina import TRADING_LAB, semina
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
-pytestmark = pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
-                                reason="servono i report di multicharts/strategies")
+pytestmark = pytest.mark.skipif(not archivio.disponibile(),
+                                reason="servono i report di multicharts/strategies (sul disco o nel Lab)")
 M, A = "m" * 32, "a" * 32
 SLUG = ("vaultbreak", "vaultbreak_v8", "gold_asian_range", "gold_asian_range_pct1", "drift_pullback",
         "overnight_bias_orb")

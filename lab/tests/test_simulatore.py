@@ -7,13 +7,14 @@ import sys
 
 import pytest
 
+from lab import archivio
 from lab import simulatore, storico
 from lab import strategie as st
 from lab.semina import SEMI, TRADING_LAB, semina
 from lab.strategie import Rifiutata
 
-pytestmark = pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
-                                reason="servono i report di multicharts/strategies")
+pytestmark = pytest.mark.skipif(not archivio.disponibile(),
+                                reason="servono i report di multicharts/strategies (sul disco o nel Lab)")
 BOOK = ("drift_pullback", "gold_asian_range_pct1", "overnight_bias_orb")
 
 
@@ -52,7 +53,8 @@ def test_come_book_sim_a_mano(lab, tmp_path):
     cart = {"drift_pullback": "DriftPullback", "gold_asian_range_pct1": "GoldAsianRange", "overnight_bias_orb": "OvernightBiasORB"}
     arg = []
     for slug, extra in (("drift_pullback", ""), ("gold_asian_range_pct1", ":25:MGC"), ("overnight_bias_orb", "")):
-        arg += ["--strat", f"{slug}=strategies/{cart[slug]}/reports/{rep[slug]}{extra}"]
+        f = archivio.su_disco(TRADING_LAB / "multicharts" / "strategies" / cart[slug] / "reports" / rep[slug], tmp_path / "mc")
+        arg += ["--strat", f"{slug}={f}{extra}"]
     out = subprocess.run([sys.executable, str(tmp_path / "book_sim.py"), *arg, "--micro", "2/0/0,1/1/1,2/1/1",
                           "--dal", "2025-01-01", "--al", "2026-10-15", "--sim", "2000"],
                          cwd=TRADING_LAB / "multicharts", capture_output=True, text=True, check=True).stdout

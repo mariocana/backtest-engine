@@ -12,12 +12,13 @@ import pytest
 
 from lab import giudice as g
 from lab.schemi import PipelineProp
+from lab import archivio
 from lab.semina import SEMI, SOGLIE_PROP, TRADING_LAB
 
 MC = TRADING_LAB / "multicharts"
 PIPE = PipelineProp.model_validate(SOGLIE_PROP | {"stage": []})
 
-richiede_mc = pytest.mark.skipif(not (MC / "strategies").exists(), reason="servono i report di multicharts/strategies")
+richiede_mc = pytest.mark.skipif(not archivio.disponibile(), reason="servono i report di multicharts/strategies (sul disco o nel Lab)")
 
 
 def test_leggi_spec_e_soglia_k_come_lab_py():
@@ -53,8 +54,8 @@ def test_d_oro_stesso_verdetto_di_lab_py(vfile, stem, fase):
     fm = {k.strip(): v.strip() for k, v in fm.items()}
     report = MC / fm["report"]
     spec = vfile.parent.parent / f"{stem}.md"
-    if not report.exists() or not spec.exists():
-        pytest.skip(f"manca {report.name if not report.exists() else spec.name}")
+    if not archivio.esiste(report) or not spec.exists():
+        pytest.skip(f"manca {report.name if not archivio.esiste(report) else spec.name}")
     opz = {}
     if fase == "s1":
         e = re.search(r"ingressi dentro (\d{4})-(\d{4})", testo)
@@ -63,12 +64,12 @@ def test_d_oro_stesso_verdetto_di_lab_py(vfile, stem, fase):
         opz = {"entrata": f"{e.group(1)}-{e.group(2)}" if e else None,
                "max_giorno": int(mg.group(1)) if mg else None,
                "flat": "flat la sera:" in testo,
-               "x10": (MC / x.group(1)).read_bytes() if x and (MC / x.group(1)).exists() else None}
+               "x10": archivio.leggi(MC / x.group(1)) if x and archivio.esiste(MC / x.group(1)) else None}
     k = re.search(r"edge zero con k = (\d+)", testo)
     is_v = vfile.with_name(f"{stem}_is.md")
     is_fm = {kk.strip(): vv.strip() for kk, vv in _fm(is_v)[0].items()} if is_v.exists() else {}
     dd_is = float(is_fm["dd"]) if fase == "oos" and is_fm.get("dd") else None
-    r = g.giudica_report(fase, report.read_bytes(), spec.read_text(encoding="utf8"), PIPE,
+    r = g.giudica_report(fase, archivio.leggi(report), spec.read_text(encoding="utf8"), PIPE,
                          k_famiglia=int(k.group(1)) if k else 1, dd_is=dd_is, via_is=is_fm.get("via"),
                          nome=report.name, **opz)
     assert r["esito_script"] == fm["esito_script"], r["output"][-1500:]
@@ -80,12 +81,13 @@ def test_d_oro_stesso_verdetto_di_lab_py(vfile, stem, fase):
 
 
 @richiede_mc
-def test_controlli_s1_come_lab_py():
+def test_controlli_s1_come_lab_py(tmp_path):
     """lab.controlli_s1 sullo S1 di OBO dava passa, 33 trade, peggiore −$3.720: fissato."""
     rep = MC / "strategies/OvernightBiasORB/reports/OBO_S1_100gg.xlsx"
     x10 = MC / "strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx"
-    if not rep.exists():
+    if not archivio.esiste(rep):
         pytest.skip("report S1 di OBO non presente")
+    rep, x10 = archivio.su_disco(rep, tmp_path), archivio.su_disco(x10, tmp_path)
     testo, esito, metr = g.controlli_s1(str(rep), str(x10), "0900-1215", 4, True,
                                         nome_x10="strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx")
     assert (esito, metr) == ("passa", {"n": 33, "peggiore": -3720.0})
@@ -152,12 +154,12 @@ def test_d_oro_book_come_lab_py(vfile):
         v = next(it)
         if k in ("--book", "--cand"):
             p, m, *c = v.split(":")
-            if not (MC / p).exists():
+            if not archivio.esiste(MC / p):
                 pytest.skip(f"manca {p}")
         if k == "--book":
-            book.append((p, (MC / p).read_bytes(), float(m), float(c[0]) if c else None, float(c[1]) if c else None))
+            book.append((p, archivio.leggi(MC / p), float(m), float(c[0]) if c else None, float(c[1]) if c else None))
         elif k == "--cand":
-            cand = (p, (MC / p).read_bytes(), float(m))
+            cand = (p, archivio.leggi(MC / p), float(m))
         elif k == "--dal":
             dal = v
     r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(SEMI / "prop_firms.ini"), dal=dal)

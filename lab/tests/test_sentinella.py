@@ -13,12 +13,13 @@ import urllib.request
 
 import pytest
 
+from lab import archivio
 from lab import conti, sentinella, storico
 from lab.semina import TRADING_LAB, semina
 
 SENT = TRADING_LAB / "live-sentinel"
-pytestmark = [pytest.mark.skipif(not (TRADING_LAB / "multicharts" / "strategies").exists(),
-                                 reason="servono i report di multicharts/strategies"),
+pytestmark = [pytest.mark.skipif(not archivio.disponibile(),
+                                 reason="servono i report di multicharts/strategies (sul disco o nel Lab)"),
               pytest.mark.skipif(not (SENT / "bridge" / "bridge.py").exists(), reason="serve ../live-sentinel/bridge")]
 EVAL = {"prop": "lucidflex_50k", "prop_eval_versione": 1, "account_id": "LTX123", "inizio": "2026-12-01",
         "strategie": [{"slug": "drift_pullback", "micro": 1}], "costo_usd": 80.5}

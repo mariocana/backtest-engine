@@ -5,11 +5,13 @@ from lab import catena, impostazioni, ingressi, run, storico
 from lab import strategie as st
 from lab import verdetti as vd
 from lab.importa import leggi
+from lab import archivio
 from lab.semina import TRADING_LAB, semina
 from lab.tests.conftest import RESEARCH
 from lab.tests.test_verdetti import OBO, ridata
 
-pytestmark = pytest.mark.skipif(not storico.PIPELINE.exists() or not (RESEARCH / "trials.jsonl").exists(),
+pytestmark = pytest.mark.skipif(not storico.PIPELINE.exists() or not (RESEARCH / "trials.jsonl").exists()
+                                or not archivio.disponibile(),
                                 reason="servono multicharts e research-engine accanto a backtest-engine")
 
 

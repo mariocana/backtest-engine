@@ -214,10 +214,12 @@ def test_report_invalidi(con_spec):
         st.carica_report(con_spec, "fine_mese", "is", 2, "x.xlsx", xlsx(DUE, export=ORA), "mario")
 
 
-def test_report_vero_di_multicharts():
+def test_report_vero_di_multicharts(tmp_path):
+    from lab import archivio
     f = TRADING_LAB / "multicharts/strategies/OvernightBiasORB/reports/OBO_S5_OOS_2025-2026.xlsx"
-    if not f.exists():
-        pytest.skip("report di multicharts non presente")
+    if not archivio.disponibile() or not archivio.esiste(f):
+        pytest.skip("report di multicharts non presente (né sul disco né nel Lab)")
+    f = archivio.su_disco(f, tmp_path)
     import mc_report
     r = report_mc.leggi(f.read_bytes())
     assert len(r.trade) == len(mc_report.trade(str(f))) > 100

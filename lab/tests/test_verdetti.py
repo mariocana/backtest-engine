@@ -7,17 +7,18 @@ import re
 import openpyxl
 import pytest
 
+from lab import archivio
 from lab import catena, impostazioni, ingressi, strategie as st, verdetti as vd
 from lab.semina import TRADING_LAB, semina
 
 MC = TRADING_LAB / "multicharts" / "strategies"
 OBO = MC / "OvernightBiasORB"
-pytestmark = pytest.mark.skipif(not (OBO / "reports" / "OBO_S2_IS_2020-2024.xlsx").exists(),
+pytestmark = pytest.mark.skipif(not archivio.disponibile() or not archivio.esiste(OBO / "reports" / "OBO_S2_IS_2020-2024.xlsx"),
                                 reason="servono i report di multicharts")
 
 
 def ridata(path) -> bytes:
-    wb = openpyxl.load_workbook(path)
+    wb = openpyxl.load_workbook(io.BytesIO(archivio.leggi(path)))
     for r in wb["Settings"].iter_rows():
         if r[0].value == "Export Time":
             r[1].value = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
@@ -130,7 +131,7 @@ def test_l_esito_e_quello_dello_script(obo):
 def test_senza_edge_la_costruzione_va_avanti(conn):
     """VWAP ADX, t 0,58 nell'IS: con lab.py era cimitero; ora l'IS è valido e decidono le verifiche."""
     vw = MC / "VWAP_Pullback"
-    if not (vw / "reports" / "VWAPADX_S2_IS_2020-2024.xlsx").exists():
+    if not archivio.esiste(vw / "reports" / "VWAPADX_S2_IS_2020-2024.xlsx"):
         pytest.skip("report VWAP ADX non presente")
     semina(conn, TRADING_LAB)
     st.crea(conn, "vwap_adx", "VWAP Pullback + ADX", "user", "intraday", "NQ")
@@ -192,7 +193,7 @@ def test_obo_entra_nel_book_di_dpb(obo):
     """La prova d'ingresso passa con il book: gli stessi numeri del gate marginale di lab.py (il golden)."""
     conn, ids = obo
     dpb_oos = MC / "DriftPullback" / "reports" / "DPB_S5_OOS_2025-2026.xlsx"
-    if not dpb_oos.exists():
+    if not archivio.esiste(dpb_oos):
         pytest.skip("manca l'OOS di DriftPullback")
     st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "dpb", "spec", "regole", "agente")

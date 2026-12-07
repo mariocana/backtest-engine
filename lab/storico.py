@@ -32,7 +32,7 @@ from pathlib import Path
 
 import psycopg
 
-from lab import catena, db, impostazioni, report_mc, strategie
+from lab import archivio, catena, db, impostazioni, report_mc, strategie
 from lab.semina import SEMI, TRADING_LAB
 
 MC = TRADING_LAB / "multicharts"
@@ -191,7 +191,7 @@ def _proprietario(nome: str, voci: list[Voce]) -> Voce:
 def _controlla_date(f: Path, fase: str, p: dict):
     """La fase dal nome deve tornare con le date dei trade: un "IS" con i trade nell'OOS è uno S1 di 100 giorni
     (o non è un IS), un OOS che comincia ben prima del 2025 non è un OOS."""
-    r = report_mc.leggi(f.read_bytes())
+    r = report_mc.leggi(archivio.leggi(f))
     d = [t.t_in.date() for t in r.trade]
     if not d:
         p["fuori"].append((f, "report senza trade"))
@@ -240,8 +240,8 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
                 raise SystemExit(f"{v.slug}: manca {e}")
         # reports/ e verdicts/
         for sotto in ("reports", "verdicts"):
-            for f in sorted((base / sotto).glob("*")) if (base / sotto).is_dir() else []:
-                if f.name.startswith(".") or not f.is_file() or _proprietario(f.name, voci_cart) is not v:
+            for f in archivio.elenca(base / sotto):     # i report .xlsx non sono più sul disco: dall'elenco
+                if f.name.startswith(".") or _proprietario(f.name, voci_cart) is not v:
                     continue
                 if len(voci_cart) > 1 and not any(f.name.startswith(x) for x in v.prefissi):
                     p["avvisi"].append(f"{f.name}: nessun prefisso lo attribuisce, va alla madre della cartella")
@@ -259,13 +259,13 @@ def piano(manifesto: list[Voce] = MANIFESTO) -> dict:
         # il resto della cartella, alla prima voce della cartella
         if prima:
             presi = {x for w in voci_cart for x in (w.spec, w.checklist, *w.el) if x}
-            for f in sorted(base.iterdir()):
-                if f.is_file() and not f.name.startswith(".") and f.name not in presi:
+            for f in archivio.elenca(base):
+                if not f.name.startswith(".") and f.name not in presi:
                     p["fuori"].append((f, "file della cartella"))
         p["report"] = [x for x in (_controlla_date(f, fase, p) for f, fase in p["report"]) if x]
         visti: dict[str, str] = {}
         for f, fase in list(p["report"]):                # lo stesso file due volte: il secondo resta fuori
-            h = strategie.sha(f.read_bytes())
+            h = strategie.sha(archivio.leggi(f))
             if h in visti:
                 p["report"].remove((f, fase))
                 p["fuori"].append((f, f"copia identica di {visti[h]}"))
@@ -339,7 +339,7 @@ def _codice(conn, slug: str, cat: str, linguaggio: str, path: Path, motore: dict
 
 
 def _report(conn, slug: str, cat: str, path: Path, fase: str, pipe_v: int) -> int | None:
-    dati = path.read_bytes()
+    dati = archivio.leggi(path)
     h = strategie.sha(dati)
     if conn.execute("SELECT 1 FROM report WHERE slug = %s AND sha256 = %s", (slug, h)).fetchone():
         raise SystemExit(f"{slug}: {path.name} è già un report: il piano doveva lasciarlo fuori")
