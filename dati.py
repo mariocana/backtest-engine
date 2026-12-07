@@ -3,8 +3,11 @@
 Il file e' l'export di MultiCharts a 1 minuto (`<SIMBOLO>_1min.csv`, piu' `<SIMBOLO>_recent.csv`): ora di Chicago, `time` = ora di
 CHIUSURA della barra (HHMM), sessione 17:00-16:00 senza pause, continuous back-adjusted di
 TradeStation. Le barre piu' lunghe si costruiscono come le costruisce MultiCharts: etichetta = ora
-di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Ogni barra tiene le
-sue barre da 1 minuto per il Bar Magnifier.
+di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Con `sessione=True` i
+confini partono invece dall'apertura della sessione presa dai dati (la prima barra dopo una pausa di
+piu' di 30 minuti), come MultiCharts costruisce le barre dalla sessione: a 4 ore 17-21, 21-01, ...,
+13-16, con l'ultima barra tagliata alla chiusura. Ogni barra tiene le sue barre da 1 minuto per il Bar
+Magnifier.
 
 Percorso dei dati: variabile DATALAKE_DATA, default `datalake/data` di questo stesso repository.
 Cache delle barre lette in backtest-engine/.cache (ignorata da git): si rifa' quando il CSV cambia.
@@ -88,15 +91,35 @@ def minuti(simbolo, dal, al):
     return prima + rec
 
 
-def aggrega(mins, tf):
-    """Barre da tf minuti con etichetta all'ora di chiusura e le barre da 1 minuto dentro."""
+PAUSA = dt.timedelta(minutes=30)             # come la pausa di sessione del motore
+
+
+def aggrega(mins, tf, sessione=False):
+    """Barre da tf minuti con etichetta all'ora di chiusura e le barre da 1 minuto dentro.
+
+    sessione=False: confini allineati all'orologio. sessione=True: confini contati dall'apertura della
+    sessione, cioe' dalla prima barra dopo una pausa di piu' di PAUSA (indipendente da `ore` e dagli
+    orari della borsa); l'ultima barra di una sessione chiusa prende l'etichetta del suo ultimo minuto. La prima
+    sessione dei dati, se comincia a meta' (dal = mezzanotte), si conta dal primo minuto letto: cade nel
+    riscaldamento."""
     out, cur, chiave = [], None, None
+    apertura = prec = None
+    passo = dt.timedelta(minutes=tf)
     for t, o, h, l, c, v in mins:
-        m = t.hour * 60 + t.minute
-        r = m % tf
-        k = t + dt.timedelta(minutes=tf - r) if r else t
-        if k != chiave:
+        nuova = sessione and (prec is None or t - prec > PAUSA)
+        if sessione:
+            if nuova:
+                apertura = t - dt.timedelta(minutes=1)       # t e' la chiusura del primo minuto
+            n = (int((t - apertura).total_seconds()) // 60 - 1) // tf
+            k = apertura + (n + 1) * passo
+        else:
+            m = t.hour * 60 + t.minute
+            r = m % tf
+            k = t + dt.timedelta(minutes=tf - r) if r else t
+        if k != chiave or nuova:
             if cur:
+                if nuova and cur.t > prec:              # ultima barra della sessione, tagliata
+                    cur.t = prec
                 out.append(cur)
             cur = Barra(k, o, h, l, c, v, [(o, h, l, c)])
             chiave = k
@@ -106,20 +129,23 @@ def aggrega(mins, tf):
             cur.c = c
             cur.v += v
             cur.sub.append((o, h, l, c))
-    if cur:
+        prec = t
+    if cur:                                      # l'ultima dei dati puo' essere a meta': resta all'ora piena
         out.append(cur)
     return out
 
 
-def barre(simbolo, tf, dal, al, ore=0):
+def barre(simbolo, tf, dal, al, ore=0, sessione=False):
     """Barre da tf minuti, con cache. dal/al: date. ore: sposta l'orologio dei dati (es. 1 =
-    Chicago -> New York, per i report MC fatti con Time Zone Exchange su COMEX)."""
+    Chicago -> New York, per i report MC fatti con Time Zone Exchange su COMEX). sessione: confini
+    dall'apertura della sessione invece che dall'orologio (vedi aggrega)."""
     firma = []
     for p in (file_1min(simbolo), file_recente(simbolo)):
         if os.path.exists(p):
             st = os.stat(p)
             firma.append('%d_%d' % (int(st.st_mtime), st.st_size))
-    nome = '%s_%d_%s_%s_%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '')
+    nome = '%s_%d_%s_%s_%s%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '',
+                                       '_s' if sessione else '')
     cp = os.path.join(CACHE, nome)
     if os.path.exists(cp):
         with open(cp, 'rb') as f:
@@ -128,7 +154,7 @@ def barre(simbolo, tf, dal, al, ore=0):
     if ore:
         d = dt.timedelta(hours=ore)
         mins = [(r[0] + d,) + r[1:] for r in mins]
-    b = aggrega(mins, tf)
+    b = aggrega(mins, tf, sessione)
     os.makedirs(CACHE, exist_ok=True)
     with open(cp, 'wb') as f:
         pickle.dump(b, f, protocol=pickle.HIGHEST_PROTOCOL)

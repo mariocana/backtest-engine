@@ -102,6 +102,7 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         strategie._lock(conn, slug)
         s, _ = strategie._aperta(conn, slug, "una run")
         k = strategie.codice(conn, slug, "python", codice_versione)
+        _notte_come_orizzonte(conn, s, k)
         if tipo == "oos":
             _oos_permesso(conn, slug)
         if tipo in ("s1", "is", "oos") and k["doc_tipo"] != "spec":
@@ -128,6 +129,21 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
             "idea": slug, "run_id": rid, "tipo": tipo, "codice_versione": k["versione"], "codice_sha256": k["sha256"],
             "parametri": parametri, f"{imp_tipo}_versione": imp_v})
     return leggi(conn, rid)
+
+
+def _notte_come_orizzonte(conn: psycopg.Connection, s: dict, k: dict) -> None:
+    """Un'idea daily o swing misurata da un motore che chiude a fine sessione (o il contrario) darebbe numeri
+    di un'altra strategia, senza errori: il motore deve tenere la notte se e solo se l'orizzonte la tiene."""
+    o = impostazioni.modello(conn, "perimetro", impostazioni.ultima(conn, "perimetro")["versione"]) \
+        .orizzonti.get(s["orizzonte"] or "")
+    if o is None:
+        return
+    notte = bool((k["motore"] or {}).get("notte", False))
+    if notte == o.flat_a_fine_giornata:
+        cosa = ("terrebbe le posizioni oltre la sessione, ma l'orizzonte è flat a fine giornata (togli notte=True)"
+                if notte else "chiuderebbe le posizioni a fine sessione, ma l'orizzonte le tiene la notte "
+                              "(serve notte=True nei dati del motore)")
+        raise Rifiutata(f"orizzonte {s['orizzonte']!r}: il codice python v{k['versione']} {cosa}")
 
 
 def _oos_permesso(conn: psycopg.Connection, slug: str) -> None:

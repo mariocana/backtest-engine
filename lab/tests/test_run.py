@@ -332,3 +332,66 @@ def test_un_oos_di_multicharts_blocca_il_motore(lab, monkeypatch):
     st.carica_report(lab, "prova_run", "oos", k["doc_versione"], "oos_mc.xlsx", xlsx(tr, export=ora), "mario")
     with pytest.raises(st.Doppione, match="c'è già un report OOS di prova_run \\(mc\\)"):
         run._oos_permesso(lab, "prova_run")
+
+
+def test_orizzonte_e_notte_del_motore_devono_andare_insieme(lab):
+    """Un'idea daily misurata da un motore che chiude a fine sessione darebbe i numeri di un'altra strategia."""
+    per = impostazioni.ultima(lab, "perimetro")
+    orizzonti = per["corpo"]["orizzonti"] | {"daily": per["corpo"]["orizzonti"]["daily"] | {"attivo": True,
+                                                                                               "misura": "motore"}}
+    impostazioni.salva(lab, "perimetro", per["corpo"] | {"orizzonti": orizzonti}, "daily acceso", "mario", 1)
+    st.crea(lab, "di_notte", "Tiene la notte", "user", "daily", "NQ")
+    st.scrivi_documento(lab, "di_notte", "ipotesi", "regola", "agente")
+    st.carica_codice(lab, "di_notte", "python", STRATEGIA, "p.py", None, "agente", MOTORE, ipotesi_versione=1)
+    with pytest.raises(st.Rifiutata, match="chiuderebbe le posizioni a fine sessione"):
+        run.chiedi(lab, "di_notte", "misura", "agente")
+    st.carica_codice(lab, "di_notte", "python", STRATEGIA, "p.py", None, "agente", MOTORE | {"notte": True},
+                     ipotesi_versione=1)
+    assert run.chiedi(lab, "di_notte", "misura", "agente")["stato"] == "in coda"
+    st.carica_codice(lab, "prova_run", "python", STRATEGIA, "p.py", None, "agente", MOTORE | {"notte": True},
+                     ipotesi_versione=1)
+    with pytest.raises(st.Rifiutata, match="terrebbe le posizioni oltre la sessione"):
+        run.chiedi(lab, "prova_run", "meccanica", "agente")         # intraday: flat a fine giornata
+
+
+def test_motore_che_tiene_la_notte():
+    import motore
+    from dati import aggrega
+    mins, t = [], dt.datetime(2024, 1, 2, 8, 31)
+    for fine in (dt.datetime(2024, 1, 2, 15, 0), dt.datetime(2024, 1, 3, 15, 0)):
+        while t <= fine:
+            mins.append((t, 100.0, 100.5, 99.5, 100.0, 1))
+            t += dt.timedelta(minutes=1)
+        t = dt.datetime(2024, 1, 3, 8, 31)
+
+    class Compra:
+        def __init__(self):
+            self.p = {}
+
+        def su_barra(self, ctx):
+            if ctx.market_position == 0 and not ctx.chiusi and ctx.b().ora == 1400:
+                ctx.buy("L", 1)
+
+    for notte, uscita in ((False, "EOD"), (True, "FINE")):
+        tr = motore.Motore(aggrega(mins, 5), Compra(), esci_a_chiusura=not notte).gira()
+        assert [x.nome_out for x in tr] == [uscita]
+
+
+def test_barre_dall_apertura_della_sessione():
+    from dati import aggrega
+    mins, t = [], dt.datetime(2024, 1, 7, 17, 1)
+    for fine, dopo in ((dt.datetime(2024, 1, 8, 16, 0), dt.datetime(2024, 1, 8, 17, 1)),
+                       (dt.datetime(2024, 1, 9, 0, 30), None)):
+        while t <= fine:
+            mins.append((t, 1.0, 2.0, 0.5, 1.5, 1))
+            t += dt.timedelta(minutes=1)
+        t = dopo
+    b = aggrega(mins, 240, sessione=True)
+    assert [x.t.strftime("%d %H:%M") for x in b] == ["07 21:00", "08 01:00", "08 05:00", "08 09:00", "08 13:00",
+                                                     "08 16:00", "08 21:00", "09 01:00"]
+    assert [len(x.sub) for x in b] == [240] * 5 + [180, 240, 210]
+    assert aggrega(mins, 240)[0].t.strftime("%H:%M") == "20:00"     # senza sessione: l'orologio
+    spostati = [(r[0] + dt.timedelta(hours=1),) + r[1:] for r in mins]
+    assert [x.t - y.t for x, y in zip(aggrega(spostati, 240, sessione=True), b)] == [dt.timedelta(hours=1)] * len(b)
+    assert [(x.t, x.o, x.h, x.l, x.c) for x in aggrega(mins, 5, sessione=True)] == \
+        [(x.t, x.o, x.h, x.l, x.c) for x in aggrega(mins, 5)]          # 17:00 cade sull'orologio dei 5 minuti

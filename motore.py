@@ -11,7 +11,8 @@
   entra non c'e' ancora nessuno stop, esattamente come in MC.
 - Prezzi di stop e limite arrotondati al tick nel verso prudente: buy stop e sell limit in su,
   sell stop e buy limit in giu' (verificato sui report di Overnight Bias).
-- `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione.
+- `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione. Le strategie
+  daily e swing lo spengono con `notte=True` nella loro riga di strategie/__init__.py.
 - P&L in punti; i dollari li fa `Trade.dollari` con valore del punto e commissione per lato.
 """
 import datetime as dt, math

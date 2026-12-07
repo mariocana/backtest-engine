@@ -509,6 +509,8 @@ class Motore(BaseModel):
     riscaldamento: int = Field(ge=0)
     tick: float = Field(default=0.25, gt=0)
     ore: int = 0
+    notte: bool = False          # tiene le posizioni oltre la sessione (senza SetExitOnClose)
+    sessione: bool = False       # barre contate dall'apertura della sessione, non dall'orologio
 
 
 def controlla_python(testo: str, motore: dict) -> dict:
