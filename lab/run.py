@@ -368,7 +368,8 @@ def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: 
             mancati = {d: per.check_measure(ris["metriche"], d) for d in per.destinazioni}
             sopra = [d for d, m in mancati.items() if not m]
             catena.aggiungi(conn, s["catena"], "measure", {
-                "idea": r["slug"], "metrics": ris["metriche"], "run_id": run_id,
+                # la curva (un punto per trade) resta nella run: nella catena i numeri, non i trade
+                "idea": r["slug"], "metrics": {k: v for k, v in ris["metriche"].items() if k != "curva"}, "run_id": run_id,
                 "perimetro_versione": r["impostazione"]["versione"], "destination": None,
                 "sopra_per": sopra, "mancati_per_destinazione": mancati,
                 "sotto_soglia": [] if sopra else [f"{d}: {x}" for d, m in mancati.items() for x in m],

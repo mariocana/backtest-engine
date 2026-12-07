@@ -438,6 +438,8 @@ def test_misura_con_lo_slippage_del_perimetro(lab):
     ultima = run.elenco(lab, "prova_run")[-1]
     assert "curva" not in ultima["metriche"] and ultima["metriche"]["curva_punti"] == con["trade"]
     assert run.leggi(lab, ultima["id"])["metriche"]["curva"] == con["curva"]
+    misure = [e for e in st.eventi(lab, "prova_run") if e["kind"] == "measure"]
+    assert misure and all("curva" not in e["metrics"] for e in misure)
     # il mercato vince su costi: NQ a 2 tick per lato
     per = impostazioni.ultima(lab, "perimetro")
     mercati = per["corpo"]["mercati"] | {"NQ": per["corpo"]["mercati"]["NQ"] | {"slippage_tick_per_lato": 2}}
