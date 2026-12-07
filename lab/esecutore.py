@@ -95,6 +95,8 @@ def esegui(req: dict, cartella: Path) -> dict:
         met = misura.misura(dollari, len(giorni))
         met.update(strategia=req["nome"], simbolo=m["simbolo"], periodo=[dal.isoformat(), al.isoformat()],
                    commissione_per_lato=m["comm_lato"], parametri=usati)
+        from lab import numeri                     # gli stessi numeri dei report (tab Prop e Live), per l'idea nel desk
+        met["numeri"] = numeri.calcola([(t.t_in, t.t_out, d) for t, d in zip(trade, dollari)])
         out["metriche"] = met
         return out
 

@@ -84,7 +84,7 @@ dell'idea (`registro` o `prova`), nella stessa transazione.
 
 | Tabella | Cosa |
 |---|---|
-| `strategia` | la nascita: slug, titolo, porta, orizzonte, mercato, destinazione, madre, versione del perimetro |
+| `strategia` | la nascita: slug, titolo, porta, orizzonte, mercato, destinazione (vuota per le idee nate dal 07/12/2026), madre, versione del perimetro |
 | `documento` | ipotesi, critica, spec, dossier, nota; versionati |
 | `codice` | EasyLanguage e Python, versionati e legati a una SPEC bloccata; per il Python, i dati del motore |
 | `report` | il `.xlsx` di MultiCharts (o del motore), Settings, numero di trade, netto |
@@ -158,7 +158,8 @@ dell'ipotesi, prima che esista una SPEC. Il codice si carica con `ipotesi_versio
 voce `measure`, come nel registro, con:
 - le metriche di `misura.misura()`;
 - la versione del perimetro;
-- `sotto_soglia` (i minimi della destinazione mancati: si dice, non si uccide);
+- `sotto_soglia` (dal 07/12/2026 la misura si legge contro i minimi di ogni destinazione del perimetro: è sotto
+  soglia solo se le manca tutte; `sopra_per` e `mancati_per_destinazione` dicono il resto; si dice, non si uccide);
 - `da_guardare`.
 
 **Tetto mensile della misura:** conta le idee la cui prima misura cade nel mese, per catena. Rimisurare
@@ -380,7 +381,8 @@ d'ingresso contro il book in vigore («Le destinazioni»), e VALIDATED, LIVE e l
 («Niente stato di giudizio»).)*
 
 Decisione di Mario: una strategia si **costruisce** una volta sola, senza destinazione, e poi si **verifica**
-per ciascuna destinazione. Il campo destinazione resta solo alle idee di `/ricerca` (la misura usa i suoi minimi).
+per ciascuna destinazione. Dal 07/12/2026 neanche le idee di `/ricerca` hanno una destinazione: la ricerca si fa a
+prescindere dal conto, e la misura dice per quali destinazioni passa i minimi.
 
 **La costruzione** (impostazione `pipeline`: le finestre e i passi):
 - SPEC bloccata → **s1**, la meccanica (passa o bug, i controlli dello Stage 1) → **IS** → **OOS**, una volta sola;

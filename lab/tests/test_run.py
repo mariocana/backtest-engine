@@ -87,9 +87,14 @@ def test_misura_dall_ipotesi(lab):
     m = f["metriche"]
     assert m["trade"] == 22 and {"wr", "rr", "null", "errori_standard", "t", "dollari_al_giorno_per_micro"} <= m.keys()
     assert f["parametri_usati"] == {"EntryTime": 930, "ExitTime": 1400, "NumContracts": 1}
+    assert m["numeri"]["n"] == 22 and {"pf", "netto", "max_dd", "anni"} <= m["numeri"].keys()   # come i report, per il desk
     misura = [v for v in catena.voci(lab, "registro") if v["kind"] == "measure"][-1]
     assert misura["idea"] == "prova_run" and misura["metrics"]["trade"] == 22 and misura["perimetro_versione"] == 1
     assert isinstance(misura["sotto_soglia"], list)
+    # senza destinazione: la misura contro i minimi di tutte; sotto soglia solo se le manca tutte
+    assert misura["destination"] is None and set(misura["mancati_per_destinazione"]) == {"prop", "live"}
+    assert misura["sopra_per"] == [d for d, m in misura["mancati_per_destinazione"].items() if not m]
+    assert bool(misura["sotto_soglia"]) == (not misura["sopra_per"])
     assert st.stato(lab, "prova_run")["passo"] == "misurata"
     agente = run.per_ruolo(f, "agente")
     assert agente["metriche"] == {"trade": 22} and agente["dati"] is None

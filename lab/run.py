@@ -15,8 +15,9 @@ Le regole, da misura.py, cli.py e perimetro.yaml:
 - ogni run è uno sguardo ai dati e resta nella catena (voce `run`), anche se fallisce;
 - tetto mensile della misura (perimetro.misura.idee_al_mese_max): conta le idee la cui PRIMA misura
   cade nel mese, per catena; rimisurare un'idea non è uno sguardo nuovo;
-- la misura si legge con i minimi della destinazione dell'idea, nella versione del perimetro della
-  richiesta: la voce `measure` dice SOPRA o SOTTO soglia, non uccide (lo decide chi legge);
+- la misura si legge con i minimi di ogni destinazione del perimetro, nella versione della richiesta (dal
+  07/12/2026 un'idea non ha destinazione: la ricerca non sa a quale conto andrà): è SOTTO soglia solo se manca i
+  minimi di tutte; la voce `measure` dice quali passa e cosa manca a ciascuna, non uccide (lo decide chi legge);
 - un'idea uccisa non si rimisura e non si rigira.
 
 Il lavoratore prende una run alla volta (FOR UPDATE SKIP LOCKED), prepara i CSV da datalake e lancia
@@ -343,12 +344,14 @@ def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: 
         catena.aggiungi(conn, s["catena"], "run_esito", {"idea": r["slug"], "run_id": run_id, "esito": esito})
         if esito == "fatta" and r["tipo"] == "misura":
             per = impostazioni.modello(conn, "perimetro", r["impostazione"]["versione"])
-            dest = s["destinazione"] or "prop"
-            sotto = per.check_measure(ris["metriche"], dest)
+            mancati = {d: per.check_measure(ris["metriche"], d) for d in per.destinazioni}
+            sopra = [d for d, m in mancati.items() if not m]
             catena.aggiungi(conn, s["catena"], "measure", {
                 "idea": r["slug"], "metrics": ris["metriche"], "run_id": run_id,
-                "perimetro_versione": r["impostazione"]["versione"], "destination": dest,
-                "sotto_soglia": sotto, "da_guardare": per.to_watch(ris["metriche"], dest)})
+                "perimetro_versione": r["impostazione"]["versione"], "destination": None,
+                "sopra_per": sopra, "mancati_per_destinazione": mancati,
+                "sotto_soglia": [] if sopra else [f"{d}: {x}" for d, m in mancati.items() for x in m],
+                "da_guardare": [f"{d}: {x}" for d in per.destinazioni for x in per.to_watch(ris["metriche"], d)]})
     return leggi(conn, run_id)
 
 

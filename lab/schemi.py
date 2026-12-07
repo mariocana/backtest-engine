@@ -72,9 +72,9 @@ class Perimetro(Rigido):
             raise ValueError(f"manca la destinazione {DEFAULT_DESTINATION!r}: è quella delle idee nate prima delle destinazioni")
         return self
 
-    def check_idea(self, horizon: str, market: str, destination: str = DEFAULT_DESTINATION) -> list[str]:
+    def check_idea(self, horizon: str, market: str, destination: str | None = None) -> list[str]:
         out = []
-        if destination not in self.destinazioni:
+        if destination is not None and destination not in self.destinazioni:
             out.append(f"destinazione {destination!r} sconosciuta: {sorted(self.destinazioni)}")
         h = self.orizzonti.get(horizon)
         if h is None:

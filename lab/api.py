@@ -340,7 +340,6 @@ class NuovaStrategia(BaseModel):
     porta: str
     orizzonte: str
     mercato: str
-    destinazione: str = "prop"
     madre: str | None = None
     catena: str = "registro"
 
@@ -378,7 +377,7 @@ def _numeri(c, slug: str, ev: list[dict] | None = None) -> dict:
 @app.post("/api/strategie", status_code=201)
 def strategia_nuova(r: Scrive, c: Conn, body: NuovaStrategia):
     return _esegui(strategie.crea, c, body.slug, body.titolo, body.porta, body.orizzonte, body.mercato,
-                   body.destinazione, body.madre, body.catena)
+                   body.madre, body.catena)
 
 
 @app.get("/api/strategie/{slug}")

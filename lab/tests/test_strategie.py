@@ -74,7 +74,7 @@ def test_nascita_dentro_il_perimetro(db):
     idea = catena.voci(db, "registro")[-1]
     assert {k: idea[k] for k in ("kind", "idea", "door", "horizon", "market", "destination", "parent")} == {
         "kind": "idea", "idea": "fine_mese", "door": "user", "horizon": "intraday", "market": "NQ",
-        "destination": "prop", "parent": None}
+        "destination": None, "parent": None}
     assert st.stato(db, "fine_mese") == {"passo": "nata", "uccisa": None, "verdetti": {}, "cimitero": None,
                                           "repliche": {}, "ferma": [], "storico": None}
     with pytest.raises(st.Rifiutata, match="orizzonte 'daily' spento"):

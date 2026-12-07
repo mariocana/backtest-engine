@@ -31,7 +31,6 @@ import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
 from lab import catena, impostazioni, report_mc
-from lab.schemi import DEFAULT_DESTINATION
 
 FUSO_ORE = 14                       # lab.py: margine sull'Export Time
 S1_MASSIMO_X = 2                    # lo S1 copre s1_giorni, ma il grafico parte prima per il riscaldamento:
@@ -387,8 +386,9 @@ SLUG = re.compile(r"^[a-z][a-z0-9_]*$")
 
 
 def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte: str, mercato: str,
-         destinazione: str = DEFAULT_DESTINATION, madre: str | None = None, catena_: str = "registro") -> dict:
-    """Un'idea nasce: dentro il perimetro in vigore, una volta sola."""
+         madre: str | None = None, catena_: str = "registro") -> dict:
+    """Un'idea nasce: dentro il perimetro in vigore, una volta sola. Senza destinazione (dal 07/12/2026): la ricerca
+    non sa a quale conto andrà; la misura si legge contro i minimi di tutte le destinazioni (lab/run.py)."""
     if not SLUG.match(slug):
         raise Rifiutata(f"slug {slug!r} non valido: minuscole, cifre e _, comincia con una lettera")
     if catena_ not in catena.CATENE:
@@ -404,7 +404,7 @@ def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte
     per = impostazioni.ultima(conn, "perimetro")
     if per is None:
         raise Rifiutata("nessun perimetro: lancia prima lab.semina")
-    fuori = impostazioni.modello(conn, "perimetro", per["versione"]).check_idea(orizzonte, mercato, destinazione)
+    fuori = impostazioni.modello(conn, "perimetro", per["versione"]).check_idea(orizzonte, mercato)
     if fuori:
         raise Rifiutata("fuori dal perimetro v%d: %s" % (per["versione"], "; ".join(fuori)))
     with conn.transaction():
@@ -415,10 +415,10 @@ def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte
             raise Rifiutata(f"la madre {madre!r} non è un'idea del Lab")
         v = catena.aggiungi(conn, catena_, "idea", {
             "idea": slug, "title": titolo.strip(), "door": porta, "parent": madre, "horizon": orizzonte,
-            "market": mercato, "destination": destinazione, "perimetro_versione": per["versione"]})
+            "market": mercato, "destination": None, "perimetro_versione": per["versione"]})
         conn.execute("INSERT INTO strategia (slug, catena, titolo, porta, orizzonte, mercato, destinazione, madre, "
                      "perimetro_versione, nata_il, evento_seq) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
-                     (slug, catena_, titolo.strip(), porta, orizzonte, mercato, destinazione, madre, per["versione"],
+                     (slug, catena_, titolo.strip(), porta, orizzonte, mercato, None, madre, per["versione"],
                       dt.datetime.fromisoformat(v["ts"]), v["seq"]))
     return strategia(conn, slug)
 

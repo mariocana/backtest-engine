@@ -14,7 +14,7 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
                                                     le idee, mai arrivate a una SPEC (ricerca status, lab.py stato);
                                                     lavoro (default) = registro + storico di lab.py
   cerca <parole...>                                 cosa c'è già nel Lab (lab.py cerca)
-  idea <slug> --titolo T --porta user|researcher --orizzonte O --mercato M [--destinazione prop|live]
+  idea <slug> --titolo T --porta user|researcher --orizzonte O --mercato M
        [--madre SLUG] [--catena registro|prova]     un'idea nasce, dentro il perimetro (ricerca idea)
   mostra <slug>                                     stato, versioni, cronologia di una strategia
   documento <slug> <tipo> <file|->                  carica ipotesi, critica, spec, dossier o nota (- = stdin)
@@ -163,8 +163,7 @@ def c_stato(a):
         num = s.get("numeri") or {}
         if num and not a.idee:
             v = f"{_num(num.get('is'), True):31} {_num(num.get('oos'))}  {v}"
-        dest = f"{s.get('destinazione') or '':5} " if a.idee else ""     # la destinazione è delle idee di /ricerca
-        righe.append(f"{s['slug']:32} {s['passo']:14} {s.get('mercato') or '':4} {dest}{v}{extra}")
+        righe.append(f"{s['slug']:32} {s['passo']:14} {s.get('mercato') or '':4} {v}{extra}")
     cosa = "idea" if a.idee else "strategia"
     _stampa(a, el, "\n".join(righe) or f"nessuna {cosa} (--tutti mostra anche le uccise"
             + (", --idee le idee mai arrivate a una SPEC)" if not a.idee else ")"))
@@ -179,8 +178,8 @@ def c_cerca(a):
 
 def c_idea(a):
     r = post(a, "/strategie", {"slug": a.slug, "titolo": a.titolo, "porta": a.porta, "orizzonte": a.orizzonte,
-                               "mercato": a.mercato, "destinazione": a.destinazione, "madre": a.madre, "catena": a.catena})
-    _stampa(a, r, f"idea {r['slug']} registrata ({r['porta']}, {r['orizzonte']}, {r['mercato']}, {r['destinazione']}, "
+                               "mercato": a.mercato, "madre": a.madre, "catena": a.catena})
+    _stampa(a, r, f"idea {r['slug']} registrata ({r['porta']}, {r['orizzonte']}, {r['mercato']}, "
                   f"catena {r['catena']}, perimetro v{r['perimetro_versione']})")
 
 
@@ -590,7 +589,7 @@ def parser() -> argparse.ArgumentParser:
         A("--idee", action="store_true", help="le idee (mai arrivate a una SPEC) invece delle strategie"))
     cmd("cerca", c_cerca, A("parole", nargs="+"))
     cmd("idea", c_idea, A("slug"), A("--titolo", required=True), A("--porta", required=True, choices=["user", "researcher"]),
-        A("--orizzonte", required=True), A("--mercato", required=True), A("--destinazione", default="prop"),
+        A("--orizzonte", required=True), A("--mercato", required=True),
         A("--madre"), A("--catena", default="registro", choices=["registro", "prova"]))
     cmd("mostra", c_mostra, A("slug"))
     cmd("documento", c_documento, A("slug"), A("tipo", choices=["ipotesi", "critica", "spec", "dossier", "nota"]), A("file"))
