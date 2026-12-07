@@ -528,8 +528,9 @@ book cambia si riprova. Accanto, `simulazioni_prima`: quante simulazioni avevano
 contatore; le simulazioni restano libere). Il live ha lo stesso schema, ma finché `verifica_live` è una bozza la
 prova non si fa.
 
-**Slippage e soglia OOS (07/12/2026), nel perimetro.** `costi.slippage_tick_per_lato` (0 = niente, come prima):
-N tick per lato su ogni trade, uguale per ogni tipo di ordine (i trade dei report non dicono l'ordine; è lo Slippage
+**Slippage e soglia OOS (07/12/2026), nel perimetro.** `mercati.<SIMBOLO>.slippage_tick_per_lato` per ogni mercato
+(0 = spento per quel mercato), se no `costi.slippage_tick_per_lato` (0 = niente, come prima; vale anche per i simboli
+fuori dal perimetro, come YM o EC dello storico): N tick per lato su ogni trade, uguale per ogni tipo di ordine (i trade dei report non dicono l'ordine; è lo Slippage
 di MultiCharts). Si toglie in dollari quando il Lab valuta, i report restano come sono (`lab/slippage.py`): nella
 misura della ricerca (`slippage_tick_per_lato` fra le metriche), nella soglia OOS e nel costo del micro della prova
 d'ingresso e del simulatore (un decimo di quello del contratto intero), meno quello che il report ha già nel foglio

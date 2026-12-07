@@ -39,6 +39,16 @@ def test_le_versioni_di_prima_restano_valide_e_senza_soglie():
     assert p.check_oos({"errori_standard": -3, "eccesso_pp": -5}, {"eccesso_pp": 4}, "prop") == []
 
 
+def test_lo_slippage_di_ogni_mercato():
+    p = _per()
+    corpo = p.model_dump(mode="json")
+    corpo["costi"] = {"slippage_tick_per_lato": 1}
+    corpo["mercati"] = {"NQ": {"dati": True}, "ES": {"dati": True, "slippage_tick_per_lato": 0.5},
+                        "CL": {"dati": True, "slippage_tick_per_lato": 2}, "GC": {"dati": True, "slippage_tick_per_lato": 0}}
+    p = schemi.Perimetro.model_validate(corpo)
+    assert [p.slippage(s) for s in ("NQ", "ES", "CL", "GC", "YM", "@es")] == [1, 0.5, 2, 0, 1, 0.5]
+
+
 def test_la_soglia_oos():
     p = _per(oos_errori_standard_min=1.5, oos_quota_eccesso_is_min=0.5)
     IS = {"eccesso_pp": 4.0}

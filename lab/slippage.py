@@ -1,4 +1,5 @@
-"""Lo slippage del perimetro (07/12/2026): N tick per lato su ogni trade, uguale per stop, mercato e limite.
+"""Lo slippage del perimetro (07/12/2026): N tick per lato su ogni trade, uguale per stop, mercato e limite. N è
+del simbolo (`mercati.<SIMBOLO>.slippage_tick_per_lato`, se no `costi.slippage_tick_per_lato`: Perimetro.slippage).
 
 Si toglie quando il Lab valuta (la misura della ricerca, la soglia OOS e i costi della prova d'ingresso e del
 simulatore), in dollari: i report restano come sono (append-only) e la replica in MultiCharts confronta i punti.
@@ -14,6 +15,11 @@ import re
 
 # la dimensione del tick del contratto intero; il valore del punto viene dal report ("Point Value") o dal motore
 TICK = {"NQ": 0.25, "ES": 0.25, "YM": 1.0, "RTY": 0.1, "GC": 0.1, "CL": 0.01, "EC": 0.00005, "BTC": 5.0}
+
+
+def simbolo(settings: dict) -> str:
+    """Il simbolo del report ("@NQ" -> "NQ")."""
+    return str(settings.get("Symbol Name") or "").lstrip("@").upper()
 
 
 def per_trade(ticks: float, tick: float, punto: float, qta: float = 1) -> float:
@@ -37,11 +43,11 @@ def da_aggiungere(settings: dict, ticks: float) -> tuple[float, str | None]:
     """(dollari di slippage da togliere a ogni trade di 1 contratto intero del report, avviso)."""
     if not ticks:
         return 0.0, None
-    simbolo = str(settings.get("Symbol Name") or "").lstrip("@").upper()
-    tick = TICK.get(simbolo)
+    sim = simbolo(settings)
+    tick = TICK.get(sim)
     m = re.search(r"[\d.]+", str(settings.get("Point Value") or "").replace(",", ""))
     if tick is None or m is None:
-        return 0.0, f"{simbolo or '?'}: tick o valore del punto sconosciuti, slippage non contato"
+        return 0.0, f"{sim or '?'}: tick o valore del punto sconosciuti, slippage non contato"
     tick_usd = tick * float(m.group(0))
     gia, avviso = _nel_report(settings, tick_usd)
     return per_trade(max(0.0, ticks - gia), tick, float(m.group(0))), avviso

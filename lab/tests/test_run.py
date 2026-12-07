@@ -432,3 +432,10 @@ def test_misura_con_lo_slippage_del_perimetro(lab):
     assert senza["slippage_tick_per_lato"] == 0 and con["slippage_tick_per_lato"] == 1
     assert con["media_per_trade"] == pytest.approx(senza["media_per_trade"] - 10)
     assert con["numeri"]["netto"] == pytest.approx(senza["numeri"]["netto"] - 10 * con["trade"])
+    # il mercato vince su costi: NQ a 2 tick per lato
+    per = impostazioni.ultima(lab, "perimetro")
+    mercati = per["corpo"]["mercati"] | {"NQ": per["corpo"]["mercati"]["NQ"] | {"slippage_tick_per_lato": 2}}
+    impostazioni.salva(lab, "perimetro", per["corpo"] | {"mercati": mercati}, "NQ a 2", "mario", per["versione"])
+    run.chiedi(lab, "prova_run", "misura", "agente")
+    nq2 = run.esegui_prossima(lab, "test")["metriche"]
+    assert nq2["slippage_tick_per_lato"] == 2 and nq2["media_per_trade"] == pytest.approx(senza["media_per_trade"] - 20)

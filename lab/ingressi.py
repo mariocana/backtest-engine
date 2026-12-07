@@ -94,18 +94,19 @@ def _oos_e_is(conn: psycopg.Connection, slug: str) -> tuple[int | None, int | No
     return giudicato("oos"), giudicato("is")
 
 
-def _misura_report(conn: psycopg.Connection, rid: int, tick_lato: float) -> dict:
-    """misura.misura sui trade del report, per 1 contratto, con lo slippage del perimetro che il report non ha."""
+def _misura_report(conn: psycopg.Connection, rid: int, tick_di) -> dict:
+    """misura.misura sui trade del report, per 1 contratto, con lo slippage del perimetro che il report non ha.
+    tick_di: simbolo -> tick per lato (Perimetro.slippage)."""
     import misura
     rep = strategie.report(conn, rid)
-    slip, _ = slippage.da_aggiungere(rep["settings"], tick_lato)
+    slip, _ = slippage.da_aggiungere(rep["settings"], tick_di(slippage.simbolo(rep["settings"])))
     tr = [t for t in rep["trade"] if t["t_out"]]
     dollari = [t["profitto"] / (t["qta"] or 1) - slip for t in tr]
     giorni = len({t["t_out"][:10] for t in tr}) or 1    # solo per i $ al giorno, che qui non contano
     return misura.misura(dollari, giorni)
 
 
-def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int, tick_lato: float,
+def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int, tick_di,
                 destinazione: str) -> dict:
     """La soglia sull'OOS del perimetro (errori standard e quota dell'eccesso dell'IS), con lo slippage."""
     out = {"perimetro_versione": per_v, "mancano": [], "oos": None, "is": None}
@@ -118,7 +119,7 @@ def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int,
     met = {}
     for fase, rid in (("oos", oos), ("is", is_)):
         try:
-            met[fase] = _misura_report(conn, rid, tick_lato)
+            met[fase] = _misura_report(conn, rid, tick_di)
         except ValueError as e:                           # meno di due trade, o nessuno perso
             out["mancano"].append(f"{fase.upper()} non misurabile: {e}")
             return out
@@ -191,8 +192,8 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
         if prop is None:
             raise Rifiutata(f"la prop del book {corpo['prop']!r} non è in prop_eval")
         # la soglia sull'OOS e lo slippage, dal perimetro in vigore
-        per_v, tick_lato = simulatore.tick_perimetro(conn)
-        soglia_oos = _soglia_oos(conn, per_v, oos, is_, tick_lato, destinazione)
+        per_v, tick_di = simulatore.tick_perimetro(conn)
+        soglia_oos = _soglia_oos(conn, per_v, oos, is_, tick_di, destinazione)
         if soglia_oos["mancano"]:
             raise Rifiutata(f"{slug}: l'OOS non supera le soglie del perimetro v{per_v} per la {destinazione}: "
                             + "; ".join(soglia_oos["mancano"]))
@@ -202,14 +203,15 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
             update={"prop": corpo["prop"]})})
         avvisi: list[str] = []
 
-        slip_micro: dict[int, float] = {}
+        slip_micro: dict[int, tuple[float, float]] = {}       # report -> (slippage del micro, tick per lato)
 
         def parte(rid: int, m: float) -> tuple:
             rep = strategie.report(conn, rid, con_trade=False)
-            c_rep, c_mic, avv, slip = simulatore._costi(rep["settings"], prop, tick_lato)
+            tick = tick_di(slippage.simbolo(rep["settings"]))
+            c_rep, c_mic, avv, slip = simulatore._costi(rep["settings"], prop, tick)
             if avv and avv not in avvisi:
                 avvisi.append(avv)
-            slip_micro[rid] = slip
+            slip_micro[rid] = slip, tick
             return rep["nome_file"], strategie.xlsx(conn, rid)[1], float(m), c_rep, c_mic
 
         libro, usati = [], []
@@ -235,8 +237,8 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
         sims = simulazioni_con(conn, slug)
         opzioni = {"micro": micro, "dal": dal, "al": al, "prop": corpo["prop"], "oos_report_id": oos,
                    "is_report_id": is_, "book": usati,
-                   "costi": {"report_rt": cand[3], "micro_rt": cand[4], "slippage_micro_rt": slip_micro[oos],
-                             "slippage_tick_per_lato": tick_lato, "perimetro_versione": per_v},
+                   "costi": {"report_rt": cand[3], "micro_rt": cand[4], "slippage_micro_rt": slip_micro[oos][0],
+                             "slippage_tick_per_lato": slip_micro[oos][1], "perimetro_versione": per_v},
                    "soglia_oos": soglia_oos}
         (iid,) = conn.execute(
             "INSERT INTO ingresso (destinazione, slug, book_versione, esito, via, micro, opzioni, metriche, avvisi, "

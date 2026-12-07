@@ -46,6 +46,8 @@ class Horizon(Rigido):
 
 class Market(Rigido):
     dati: bool
+    # lo slippage di questo mercato (07/12/2026); null = quello di costi, 0 = spento per questo mercato
+    slippage_tick_per_lato: float | None = Field(default=None, ge=0, le=10)
 
 
 class Destination(Rigido):
@@ -61,7 +63,8 @@ class Destination(Rigido):
 
 
 class Costs(Rigido):
-    """I costi che il Lab aggiunge quando valuta (lab/slippage.py). 0: niente, come prima del 07/12/2026."""
+    """I costi che il Lab aggiunge quando valuta (lab/slippage.py). 0: niente, come prima del 07/12/2026. È il
+    valore per i mercati che non ne hanno uno loro (anche i simboli fuori dal perimetro, come YM o EC dello storico)."""
     slippage_tick_per_lato: float = Field(default=0, ge=0, le=10)
 
 
@@ -121,6 +124,13 @@ class Perimetro(Rigido):
         if r.dollari_al_giorno_per_micro_da_guardare is not None and d is not None:
             out.append(f"$ al giorno per micro {d:.2f}, da confrontare con {r.dollari_al_giorno_per_micro_da_guardare:.2f}")
         return out
+
+    def slippage(self, simbolo: str) -> float:
+        """I tick per lato di slippage del simbolo: quelli del suo mercato, se no quelli di costi."""
+        m = self.mercati.get(simbolo.lstrip("@").upper())
+        if m is not None and m.slippage_tick_per_lato is not None:
+            return m.slippage_tick_per_lato
+        return self.costi.slippage_tick_per_lato
 
     def check_oos(self, oos: dict, is_: dict, destination: str) -> list[str]:
         """Cosa manca all'OOS per la destinazione (vuoto: passa). oos e is_: le metriche di misura.misura."""

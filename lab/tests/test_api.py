@@ -107,7 +107,7 @@ def test_impostazioni_elenco_e_lettura(seminato):
         "book": None}                                   # il book non si semina: lo scrive lab.storico
     assert {i["tipo"] for i in el if i["superata_da"]} == {"pipeline_prop", "pipeline_live"}
     per = seminato.get("/api/impostazioni/perimetro", headers=h(AGENTE)).json()
-    assert per["corpo"]["mercati"]["NQ"] == {"dati": True} and "origine_testo" not in per
+    assert per["corpo"]["mercati"]["NQ"] == {"dati": True, "slippage_tick_per_lato": None} and "origine_testo" not in per
     con = seminato.get("/api/impostazioni/perimetro", params={"testo": 1}, headers=h(MARIO)).json()
     assert con["origine_testo"].startswith("# Il perimetro")
     assert seminato.get("/api/impostazioni/inventato", headers=h(MARIO)).status_code == 404

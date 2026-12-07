@@ -163,3 +163,12 @@ def test_soglia_oos_e_slippage_nella_prova(lab):
     assert c["slippage_tick_per_lato"] == 1 and c["perimetro_versione"] == v["versione"] + 1
     assert c["slippage_micro_rt"] == pytest.approx(1.0)                        # NQ: 2 x 0,25 x 20 / 10
     assert so["mancano"] == [] and so["oos"]["errori_standard"] > 0.01 and so["is"]["trade"] > 0
+    # lo slippage del mercato della candidata (NQ), non quello di costi
+    v = impostazioni.ultima(lab, "perimetro")
+    mercati = mite["mercati"] | {"NQ": mite["mercati"]["NQ"] | {"slippage_tick_per_lato": 0}}
+    impostazioni.salva(lab, "perimetro", mite | {"mercati": mercati}, "NQ senza slippage", "mario", v["versione"])
+    b = impostazioni.ultima(lab, "book")
+    nuovo = b["corpo"] | {"strategie": b["corpo"]["strategie"] + [{"slug": "vaultbreak", "micro": 1, "deroga": "x"}]}
+    impostazioni.salva(lab, "book", nuovo, "un book nuovo per riprovare", "mario", b["versione"])
+    p2 = ingressi.prova_ingresso(lab, "prop", "vaultbreak_v8", "mario")
+    assert p2["opzioni"]["costi"]["slippage_tick_per_lato"] == 0 and p2["opzioni"]["costi"]["slippage_micro_rt"] == 0
