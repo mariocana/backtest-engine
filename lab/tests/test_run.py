@@ -354,27 +354,39 @@ def test_orizzonte_e_notte_del_motore_devono_andare_insieme(lab):
         run.chiedi(lab, "prova_run", "meccanica", "agente")         # intraday: flat a fine giornata
 
 
-def test_motore_che_tiene_la_notte():
+def _minuti(*tratti):
+    """Barre da 1 minuto finte, dalla chiusura del primo minuto alla chiusura dell'ultimo di ogni tratto."""
+    out = []
+    for da, a in tratti:
+        t = da
+        while t <= a:
+            out.append((t, 100.0, 100.5, 99.5, 100.0, 1))
+            t += dt.timedelta(minutes=1)
+    return out
+
+
+class _CompraSubito:
+    def __init__(self):
+        self.p = {}
+
+    def su_barra(self, ctx):
+        if ctx.market_position == 0 and not ctx.chiusi:
+            ctx.buy("L", 1)
+
+
+@pytest.mark.parametrize("tf, sessione", [(5, False), (60, False), (240, False), (240, True)])
+def test_motore_chiude_a_fine_sessione_se_non_tiene_la_notte(tf, sessione):
+    """Con barre da 60 o 240 minuti il trade non chiude sulla barra in cui entra: chiude alle 16:00."""
     import motore
     from dati import aggrega
-    mins, t = [], dt.datetime(2024, 1, 2, 8, 31)
-    for fine in (dt.datetime(2024, 1, 2, 15, 0), dt.datetime(2024, 1, 3, 15, 0)):
-        while t <= fine:
-            mins.append((t, 100.0, 100.5, 99.5, 100.0, 1))
-            t += dt.timedelta(minutes=1)
-        t = dt.datetime(2024, 1, 3, 8, 31)
-
-    class Compra:
-        def __init__(self):
-            self.p = {}
-
-        def su_barra(self, ctx):
-            if ctx.market_position == 0 and not ctx.chiusi and ctx.b().ora == 1400:
-                ctx.buy("L", 1)
-
-    for notte, uscita in ((False, "EOD"), (True, "FINE")):
-        tr = motore.Motore(aggrega(mins, 5), Compra(), esci_a_chiusura=not notte).gira()
+    mins = _minuti((dt.datetime(2024, 1, 7, 17, 1), dt.datetime(2024, 1, 8, 16, 0)),
+                   (dt.datetime(2024, 1, 8, 17, 1), dt.datetime(2024, 1, 9, 9, 0)))
+    for notte, uscita, ora in ((False, "EOD", dt.datetime(2024, 1, 8, 16, 0)), (True, "FINE", None)):
+        tr = motore.Motore(aggrega(mins, tf, sessione), _CompraSubito(), esci_a_chiusura=not notte).gira()
         assert [x.nome_out for x in tr] == [uscita]
+        assert tr[0].t_in <= dt.datetime(2024, 1, 8, 1, 0)       # entra di notte, non sulla barra delle 16
+        if ora:
+            assert tr[0].t_out == ora
 
 
 def test_barre_dall_apertura_della_sessione():
@@ -395,3 +407,14 @@ def test_barre_dall_apertura_della_sessione():
     assert [x.t - y.t for x, y in zip(aggrega(spostati, 240, sessione=True), b)] == [dt.timedelta(hours=1)] * len(b)
     assert [(x.t, x.o, x.h, x.l, x.c) for x in aggrega(mins, 5, sessione=True)] == \
         [(x.t, x.o, x.h, x.l, x.c) for x in aggrega(mins, 5)]          # 17:00 cade sull'orologio dei 5 minuti
+
+
+def test_sessione_che_apre_in_ritardo_conta_dall_ora_intera():
+    """Un primo minuto alle 17:03 non sposta le barre a 4 ore: partono comunque dalle 17:00."""
+    from dati import aggrega
+    mins = _minuti((dt.datetime(2024, 1, 7, 17, 3), dt.datetime(2024, 1, 8, 16, 0)),
+                   (dt.datetime(2024, 1, 8, 17, 31), dt.datetime(2024, 1, 9, 2, 0)))
+    b = aggrega(mins, 240, sessione=True)
+    assert [x.t.strftime("%d %H:%M") for x in b] == ["07 21:00", "08 01:00", "08 05:00", "08 09:00", "08 13:00",
+                                                     "08 16:00", "08 21:00", "09 01:00", "09 05:00"]
+    assert len(b[0].sub) == 238 and len(b[6].sub) == 210 and b[0].ini == dt.datetime(2024, 1, 7, 17, 3)

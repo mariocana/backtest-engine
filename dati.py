@@ -5,7 +5,7 @@ CHIUSURA della barra (HHMM), sessione 17:00-16:00 senza pause, continuous back-a
 TradeStation. Le barre piu' lunghe si costruiscono come le costruisce MultiCharts: etichetta = ora
 di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Con `sessione=True` i
 confini partono invece dall'apertura della sessione presa dai dati (la prima barra dopo una pausa di
-piu' di 30 minuti), come MultiCharts costruisce le barre dalla sessione: a 4 ore 17-21, 21-01, ...,
+piu' di 30 minuti, arrotondata all'ora intera), come MultiCharts costruisce le barre dalla sessione: a 4 ore 17-21, 21-01, ...,
 13-16, con l'ultima barra tagliata alla chiusura. Ogni barra tiene le sue barre da 1 minuto per il Bar
 Magnifier.
 
@@ -20,10 +20,11 @@ CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
 
 
 class Barra:
-    __slots__ = ('t', 'o', 'h', 'l', 'c', 'v', 'sub')
+    __slots__ = ('t', 'o', 'h', 'l', 'c', 'v', 'sub', 'ini')
 
-    def __init__(self, t, o, h, l, c, v, sub):
+    def __init__(self, t, o, h, l, c, v, sub, ini=None):
         self.t, self.o, self.h, self.l, self.c, self.v, self.sub = t, o, h, l, c, v, sub
+        self.ini = t if ini is None else ini       # chiusura del primo minuto: la pausa prima della barra
 
     @property
     def data(self):
@@ -98,8 +99,8 @@ def aggrega(mins, tf, sessione=False):
     """Barre da tf minuti con etichetta all'ora di chiusura e le barre da 1 minuto dentro.
 
     sessione=False: confini allineati all'orologio. sessione=True: confini contati dall'apertura della
-    sessione, cioe' dalla prima barra dopo una pausa di piu' di PAUSA (indipendente da `ore` e dagli
-    orari della borsa); l'ultima barra di una sessione chiusa prende l'etichetta del suo ultimo minuto. La prima
+    sessione, cioe' dalla prima barra dopo una pausa di piu' di PAUSA arrotondata all'ora intera
+    (indipendente da `ore` e dagli orari della borsa); l'ultima barra di una sessione chiusa prende l'etichetta del suo ultimo minuto. La prima
     sessione dei dati, se comincia a meta' (dal = mezzanotte), si conta dal primo minuto letto: cade nel
     riscaldamento."""
     out, cur, chiave = [], None, None
@@ -108,8 +109,8 @@ def aggrega(mins, tf, sessione=False):
     for t, o, h, l, c, v in mins:
         nuova = sessione and (prec is None or t - prec > PAUSA)
         if sessione:
-            if nuova:
-                apertura = t - dt.timedelta(minutes=1)       # t e' la chiusura del primo minuto
+            if nuova:                                # dall'ora intera: un primo minuto alle 17:03 conta dalle 17:00
+                apertura = (t - dt.timedelta(minutes=1)).replace(minute=0, second=0, microsecond=0)
             n = (int((t - apertura).total_seconds()) // 60 - 1) // tf
             k = apertura + (n + 1) * passo
         else:
@@ -121,7 +122,7 @@ def aggrega(mins, tf, sessione=False):
                 if nuova and cur.t > prec:              # ultima barra della sessione, tagliata
                     cur.t = prec
                 out.append(cur)
-            cur = Barra(k, o, h, l, c, v, [(o, h, l, c)])
+            cur = Barra(k, o, h, l, c, v, [(o, h, l, c)], t)
             chiave = k
         else:
             cur.h = max(cur.h, h)
@@ -144,7 +145,7 @@ def barre(simbolo, tf, dal, al, ore=0, sessione=False):
         if os.path.exists(p):
             st = os.stat(p)
             firma.append('%d_%d' % (int(st.st_mtime), st.st_size))
-    nome = '%s_%d_%s_%s_%s%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '',
+    nome = 'b2_%s_%d_%s_%s_%s%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '',
                                        '_s' if sessione else '')
     cp = os.path.join(CACHE, nome)
     if os.path.exists(cp):

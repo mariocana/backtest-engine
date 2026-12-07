@@ -11,7 +11,9 @@
   entra non c'e' ancora nessuno stop, esattamente come in MC.
 - Prezzi di stop e limite arrotondati al tick nel verso prudente: buy stop e sell limit in su,
   sell stop e buy limit in giu' (verificato sui report di Overnight Bias).
-- `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione. Le strategie
+- `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione. La sessione
+  finisce quando dalla chiusura di una barra al primo minuto della successiva passano piu' di 30
+  minuti: vale per ogni lunghezza di barra, anche 60 e 240 minuti all'orologio. Le strategie
   daily e swing lo spengono con `notte=True` nella loro riga di strategie/__init__.py.
 - P&L in punti; i dollari li fa `Trade.dollari` con valore del punto e commissione per lato.
 """
@@ -215,7 +217,7 @@ class Motore:
             self.s.su_barra(ctx)
             if dal is not None and bar.t < dal:
                 ctx.ordini = []
-            ultima = i == n - 1 or self.barre[i + 1].t - bar.t > self.pausa
+            ultima = i == n - 1 or self.barre[i + 1].ini - bar.t > self.pausa   # pausa dopo la barra, non fra le etichette
             if self.esci_a_chiusura and ultima and ctx.trade:
                 self._chiudi(bar.t, bar.c, 'EOD')
                 ctx.ordini = []
