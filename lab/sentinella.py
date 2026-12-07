@@ -103,6 +103,12 @@ class ErroreBridge(Exception):
     pass
 
 
+def url_bridge(u: str) -> str:
+    """L'indirizzo del bridge; senza schema (`xxx.up.railway.app`, come lo copia Railway) vale https."""
+    u = u.strip().rstrip("/")
+    return u if "://" in u or not u else "https://" + u
+
+
 def configurata() -> bool:
     return bool(os.environ.get("LAB_BRIDGE_URL") and os.environ.get("LAB_BRIDGE_TOKEN"))
 
@@ -111,7 +117,7 @@ class Bridge:
     """Il client del bridge con il token del Mac (urllib: nessuna dipendenza in più)."""
 
     def __init__(self, url: str | None = None, token: str | None = None, timeout: float = 20):
-        self.url = (url or os.environ.get("LAB_BRIDGE_URL") or "").rstrip("/")
+        self.url = url_bridge(url or os.environ.get("LAB_BRIDGE_URL") or "")
         self.token = token or os.environ.get("LAB_BRIDGE_TOKEN") or ""
         if not (self.url and self.token):
             raise ErroreBridge("bridge non configurato: LAB_BRIDGE_URL e LAB_BRIDGE_TOKEN")
