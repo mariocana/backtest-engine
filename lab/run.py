@@ -287,6 +287,7 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
     imp = impostazioni.modello(conn, r["impostazione"]["tipo"], r["impostazione"]["versione"])
     if r["tipo"] in ("misura", "meccanica"):
         req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
+        req["slippage_tick_per_lato"] = imp.costi.slippage_tick_per_lato     # la meccanica non lo usa
         req["giorno"] = req["parametri"].pop("__giorno__", None) if isinstance(req["parametri"], dict) else None
     elif r["tipo"] == "is":
         req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()

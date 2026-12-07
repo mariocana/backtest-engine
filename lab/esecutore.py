@@ -93,9 +93,13 @@ def esegui(req: dict, cartella: Path) -> dict:
 
     if req["tipo"] == "misura":                     # come misura.misura_strategia()
         giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}
+        from lab import slippage                   # lo slippage del perimetro, in dollari: i trade restano quelli
+        tick_lato = req.get("slippage_tick_per_lato") or 0
+        dollari = [d - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
+                   for t, d in zip(trade, dollari)]
         met = misura.misura(dollari, len(giorni))
         met.update(strategia=req["nome"], simbolo=m["simbolo"], periodo=[dal.isoformat(), al.isoformat()],
-                   commissione_per_lato=m["comm_lato"], parametri=usati)
+                   commissione_per_lato=m["comm_lato"], slippage_tick_per_lato=tick_lato, parametri=usati)
         from lab import numeri                     # gli stessi numeri dei report (tab Prop e Live), per l'idea nel desk
         met["numeri"] = numeri.calcola([(t.t_in, t.t_out, d) for t, d in zip(trade, dollari)])
         out["metriche"] = met

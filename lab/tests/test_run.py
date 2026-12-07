@@ -418,3 +418,17 @@ def test_sessione_che_apre_in_ritardo_conta_dall_ora_intera():
     assert [x.t.strftime("%d %H:%M") for x in b] == ["07 21:00", "08 01:00", "08 05:00", "08 09:00", "08 13:00",
                                                      "08 16:00", "08 21:00", "09 01:00", "09 05:00"]
     assert len(b[0].sub) == 238 and len(b[6].sub) == 210 and b[0].ini == dt.datetime(2024, 1, 7, 17, 3)
+
+
+def test_misura_con_lo_slippage_del_perimetro(lab):
+    """Lo slippage del perimetro si toglie in dollari da ogni trade della misura: 1 tick per lato su NQ = 10 $."""
+    run.chiedi(lab, "prova_run", "misura", "agente")
+    senza = run.esegui_prossima(lab, "test")["metriche"]
+    per = impostazioni.ultima(lab, "perimetro")
+    impostazioni.salva(lab, "perimetro", per["corpo"] | {"costi": {"slippage_tick_per_lato": 1}}, "slippage",
+                       "mario", per["versione"])
+    run.chiedi(lab, "prova_run", "misura", "agente")
+    con = run.esegui_prossima(lab, "test")["metriche"]
+    assert senza["slippage_tick_per_lato"] == 0 and con["slippage_tick_per_lato"] == 1
+    assert con["media_per_trade"] == pytest.approx(senza["media_per_trade"] - 10)
+    assert con["numeri"]["netto"] == pytest.approx(senza["numeri"]["netto"] - 10 * con["trade"])

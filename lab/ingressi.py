@@ -13,7 +13,8 @@ il portafoglio) dà a ogni versione viva, con un OOS, uno stato suo, calcolato e
 La prova d'ingresso (prop) è il calcolo della verifica prop: passa da sola con la via A, oppure se aggiunta al book
 in vigore ne alza il pass rate fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per
 micro. Le soglie sono quelle di verifica_prop; la prop è quella del book; i costi di ogni versione vengono dal suo
-report e dalla prop (come nel simulatore). Una prova per versione e per versione del book: rifarla contro lo stesso
+report e dalla prop (come nel simulatore), più lo slippage del perimetro. Prima del calcolo, la soglia sull'OOS del
+perimetro (07/12/2026): l'OOS sotto i suoi minimi per la destinazione non entra. Una prova per versione e per versione del book: rifarla contro lo stesso
 book finché passa non si può. Accanto, il contatore: quante simulazioni avevano già incluso la versione.
 
 Le simulazioni restano libere e non decidono niente. Il book si cambia in Impostazioni: una versione nuova che entra
@@ -26,7 +27,7 @@ import json
 
 import psycopg
 
-from lab import catena, giudice, impostazioni, simulatore, strategie, verdetti
+from lab import catena, giudice, impostazioni, simulatore, slippage, strategie, verdetti
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 DESTINAZIONI = ("prop", "live")
@@ -93,6 +94,39 @@ def _oos_e_is(conn: psycopg.Connection, slug: str) -> tuple[int | None, int | No
     return giudicato("oos"), giudicato("is")
 
 
+def _misura_report(conn: psycopg.Connection, rid: int, tick_lato: float) -> dict:
+    """misura.misura sui trade del report, per 1 contratto, con lo slippage del perimetro che il report non ha."""
+    import misura
+    rep = strategie.report(conn, rid)
+    slip, _ = slippage.da_aggiungere(rep["settings"], tick_lato)
+    tr = [t for t in rep["trade"] if t["t_out"]]
+    dollari = [t["profitto"] / (t["qta"] or 1) - slip for t in tr]
+    giorni = len({t["t_out"][:10] for t in tr}) or 1    # solo per i $ al giorno, che qui non contano
+    return misura.misura(dollari, giorni)
+
+
+def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int, tick_lato: float,
+                destinazione: str) -> dict:
+    """La soglia sull'OOS del perimetro (errori standard e quota dell'eccesso dell'IS), con lo slippage."""
+    out = {"perimetro_versione": per_v, "mancano": [], "oos": None, "is": None}
+    if per_v is None:
+        return out
+    per = impostazioni.modello(conn, "perimetro", per_v)
+    d = per.destinazioni.get(destinazione)
+    if d is None or (d.oos_errori_standard_min is None and d.oos_quota_eccesso_is_min is None):
+        return out
+    met = {}
+    for fase, rid in (("oos", oos), ("is", is_)):
+        try:
+            met[fase] = _misura_report(conn, rid, tick_lato)
+        except ValueError as e:                           # meno di due trade, o nessuno perso
+            out["mancano"].append(f"{fase.upper()} non misurabile: {e}")
+            return out
+        out[fase] = {k: round(met[fase][k], 4) for k in ("trade", "wr", "null", "eccesso_pp", "errori_standard")}
+    out["mancano"] = per.check_oos(met["oos"], met["is"], destinazione)
+    return out
+
+
 # ---------------------------------------------------------------- scrittura
 
 def escludi(conn: psycopg.Connection, destinazione: str, slug: str, attiva: bool, nota: str, autore: str) -> dict:
@@ -156,17 +190,26 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
         prop = pe["corpo"]["programmi"].get(corpo["prop"])
         if prop is None:
             raise Rifiutata(f"la prop del book {corpo['prop']!r} non è in prop_eval")
+        # la soglia sull'OOS e lo slippage, dal perimetro in vigore
+        per_v, tick_lato = simulatore.tick_perimetro(conn)
+        soglia_oos = _soglia_oos(conn, per_v, oos, is_, tick_lato, destinazione)
+        if soglia_oos["mancano"]:
+            raise Rifiutata(f"{slug}: l'OOS non supera le soglie del perimetro v{per_v} per la {destinazione}: "
+                            + "; ".join(soglia_oos["mancano"]))
         # le soglie di verifica_prop, sulla prop del book
         modello = impostazioni.modello(conn, "verifica_prop", vp["versione"])
         modello = modello.model_copy(update={"gate_marginale": modello.gate_marginale.model_copy(
             update={"prop": corpo["prop"]})})
         avvisi: list[str] = []
 
+        slip_micro: dict[int, float] = {}
+
         def parte(rid: int, m: float) -> tuple:
             rep = strategie.report(conn, rid, con_trade=False)
-            c_rep, c_mic, avv = simulatore._costi(rep["settings"], prop)
+            c_rep, c_mic, avv, slip = simulatore._costi(rep["settings"], prop, tick_lato)
             if avv and avv not in avvisi:
                 avvisi.append(avv)
+            slip_micro[rid] = slip
             return rep["nome_file"], strategie.xlsx(conn, rid)[1], float(m), c_rep, c_mic
 
         libro, usati = [], []
@@ -191,7 +234,10 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
                           f"v{vp['versione']} sono diverse da quelle del codice")
         sims = simulazioni_con(conn, slug)
         opzioni = {"micro": micro, "dal": dal, "al": al, "prop": corpo["prop"], "oos_report_id": oos,
-                   "is_report_id": is_, "book": usati, "costi": {"report_rt": cand[3], "micro_rt": cand[4]}}
+                   "is_report_id": is_, "book": usati,
+                   "costi": {"report_rt": cand[3], "micro_rt": cand[4], "slippage_micro_rt": slip_micro[oos],
+                             "slippage_tick_per_lato": tick_lato, "perimetro_versione": per_v},
+                   "soglia_oos": soglia_oos}
         (iid,) = conn.execute(
             "INSERT INTO ingresso (destinazione, slug, book_versione, esito, via, micro, opzioni, metriche, avvisi, "
             "output, verifica_versione, prop_eval_versione, giudici, simulazioni_prima, autore) "

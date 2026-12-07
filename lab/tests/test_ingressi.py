@@ -142,3 +142,24 @@ def test_i_costi_della_candidata_arrivano_al_gate(monkeypatch):
     argv = visto["argv"]
     assert argv[argv.index("--cand") + 1].endswith("cand_GAR_OOS.xlsx:1:25:2.6")
     assert argv[argv.index("--book") + 1].endswith("0_DPB.xlsx:1")
+
+
+def test_soglia_oos_e_slippage_nella_prova(lab):
+    """La prova d'ingresso prop: l'OOS sotto le soglie del perimetro non entra; lo slippage va nel costo del micro."""
+    per = impostazioni.ultima(lab, "perimetro")
+    dest = per["corpo"]["destinazioni"]
+    severo = per["corpo"] | {"destinazioni": dest | {"prop": dest["prop"] | {"oos_errori_standard_min": 50}}}
+    impostazioni.salva(lab, "perimetro", severo, "OOS severissimo", "mario", per["versione"])
+    with pytest.raises(Rifiutata, match="l'OOS non supera le soglie del perimetro .* errori standard dell'OOS"):
+        ingressi.prova_ingresso(lab, "prop", "vaultbreak_v8", "mario")
+    assert ingressi.prove(lab, "prop", "vaultbreak_v8")[-1]["storico"]          # nessuna prova scritta
+
+    v = impostazioni.ultima(lab, "perimetro")
+    mite = severo | {"destinazioni": dest | {"prop": dest["prop"] | {"oos_errori_standard_min": 0.01}},
+                     "costi": {"slippage_tick_per_lato": 1}}
+    impostazioni.salva(lab, "perimetro", mite, "OOS mite, 1 tick", "mario", v["versione"])
+    p = ingressi.prova_ingresso(lab, "prop", "vaultbreak_v8", "mario")
+    c, so = p["opzioni"]["costi"], p["opzioni"]["soglia_oos"]
+    assert c["slippage_tick_per_lato"] == 1 and c["perimetro_versione"] == v["versione"] + 1
+    assert c["slippage_micro_rt"] == pytest.approx(1.0)                        # NQ: 2 x 0,25 x 20 / 10
+    assert so["mancano"] == [] and so["oos"]["errori_standard"] > 0.01 and so["is"]["trade"] > 0

@@ -45,7 +45,7 @@ Sono cinque tipi, ognuno validato dal suo schema in `lab/schemi.py`:
 
 | Tipo | Cosa | Prima versione da |
 |---|---|---|
-| `perimetro` | orizzonti, mercati, destinazioni, misura (con `check_idea` e `check_measure`) | `research-engine/perimetro.yaml` |
+| `perimetro` | orizzonti, mercati, destinazioni, misura, costi (con `check_idea`, `check_measure` e `check_oos`) | `research-engine/perimetro.yaml` |
 | `pipeline_prop` | finestre, gate IS e OOS, via B, gate marginale, descrizione degli stage | il codice dei giudici e `pipeline_status.json` |
 | `pipeline_live` | la bozza: rischio, edge, fragilità, riserva, forward, scalini, spegnimento; `da_confermare` = i `?` | `lab/semi/pipeline_live.md` (era in multicharts/docs) |
 | `prop_eval` | le regole delle eval, una voce per programma | `lab/semi/prop_firms.ini` (era in multicharts/docs) |
@@ -527,6 +527,19 @@ candidata) dal suo report e dalla prop, come nel simulatore. **Una per versione 
 book cambia si riprova. Accanto, `simulazioni_prima`: quante simulazioni avevano già incluso la versione (il
 contatore; le simulazioni restano libere). Il live ha lo stesso schema, ma finché `verifica_live` è una bozza la
 prova non si fa.
+
+**Slippage e soglia OOS (07/12/2026), nel perimetro.** `costi.slippage_tick_per_lato` (0 = niente, come prima):
+N tick per lato su ogni trade, uguale per ogni tipo di ordine (i trade dei report non dicono l'ordine; è lo Slippage
+di MultiCharts). Si toglie in dollari quando il Lab valuta, i report restano come sono (`lab/slippage.py`): nella
+misura della ricerca (`slippage_tick_per_lato` fra le metriche), nella soglia OOS e nel costo del micro della prova
+d'ingresso e del simulatore (un decimo di quello del contratto intero), meno quello che il report ha già nel foglio
+Settings. Per destinazione, `oos_errori_standard_min` e `oos_quota_eccesso_is_min` (null = nessuna soglia): la prova
+d'ingresso misura l'OOS e l'IS della versione con lo slippage e rifiuta se l'OOS ha meno errori standard del minimo
+o un eccesso sotto quella quota dell'eccesso dell'IS. La costruzione resta senza soglie (l'OOS è `valido`); la
+soglia sta all'ingresso, e vale anche per le versioni dello storico. Per il live la soglia si scrive ma non si
+applica finché non c'è la prova d'ingresso live. In `opzioni`: `costi` (con lo slippage e la versione del
+perimetro) e `soglia_oos`. La via A di `verifica_prop` legge i report com'erano (senza lo slippage): lo slippage
+pesa sul book e sul costo del micro.
 
 **Blocco morbido sul book**: salvando un book, una versione che non c'era nella versione precedente vuole una prova
 d'ingresso passata contro quella versione, oppure una `deroga` scritta sulla voce (`{slug, micro, deroga}`), che

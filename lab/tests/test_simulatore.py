@@ -32,7 +32,8 @@ def test_come_book_sim_a_mano(lab, tmp_path):
     assert s["stato"] == "in coda" and s["richiesta"]["prop"] == ["lucidflex_50k"]
     gar = next(p for p in s["richiesta"]["strategie"] if p["slug"] == "gold_asian_range_pct1")
     assert gar["nome_file"] == "GAR_S5_OOS_A_pct1_2025-2026.xlsx"                  # il rappresentativo: l'OOS di pct1
-    assert gar["costi"]["lucidflex_50k"] == {"report_rt": 25.0, "micro_rt": 2.6}   # GC: 12,50 per lato, MGC
+    assert gar["costi"]["lucidflex_50k"] == {"report_rt": 25.0, "micro_rt": 2.6,     # GC: 12,50 per lato, MGC
+                                             "slippage_micro_rt": 0.0}               # perimetro senza slippage
     f = simulatore.esegui_prossima(lab, "test")
     assert f["stato"] == "fatta", f["errore"]
     assert simulatore.esegui_prossima(lab, "test") is None

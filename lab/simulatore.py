@@ -7,6 +7,8 @@ come andrebbe il book (book_sim di multicharts) e, se lo chiede, quanto rende il
   prop_firms.ini e prop_funded.ini si generano dalla versione in vigore, quindi la fonte è una sola.
 - I costi: il report ha dentro la commissione del contratto intero (dal foglio Settings); il simulatore la
   toglie e mette quella del micro della prop (comm_rt, o comm_micro_rt se il micro non c'è, con un avviso).
+  Al costo del micro si aggiunge lo slippage del perimetro in vigore (lab/slippage.py), un decimo di quello del
+  contratto intero, tolto quello che il report ha già.
 
 Gira in background (lo stesso lavoratore delle run, lab/run.py), con le copie identiche dei simulatori in
 lab/giudici/, in un processo a parte. Il risultato resta salvato con la richiesta: si riapre e si confronta.
@@ -29,7 +31,7 @@ from pathlib import Path
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from lab import giudice, impostazioni, strategie
+from lab import giudice, impostazioni, slippage, strategie
 from lab.strategie import NonTrovata, Rifiutata
 
 SIMULATORI = ("book_sim.py", "audit_stress.py", "funded_sim.py")
@@ -91,7 +93,24 @@ def _commissione(settings: dict) -> float | None:
     return float(m.group(1)) if m else None
 
 
-def _costi(sett: dict, prop: dict) -> tuple[float, float, str | None]:
+def _costi(sett: dict, prop: dict, tick_lato: float = 0) -> tuple[float, float, str | None, float]:
+    """(costo andata e ritorno del contratto intero nel report, costo del micro nella prop con lo slippage, avviso,
+    lo slippage andata e ritorno del micro che è dentro il costo)."""
+    slip, avv_slip = slippage.da_aggiungere(sett, tick_lato)
+    slip_micro = round(slip / 10, 4)                    # il micro è un decimo, come in prop_sim.per_giorno
+    c_rep, c_mic, avv = _costi_comm(sett, prop)
+    return c_rep, round(c_mic + slip_micro, 4), "; ".join(x for x in (avv, avv_slip) if x) or None, slip_micro
+
+
+def tick_perimetro(conn: psycopg.Connection) -> tuple[int | None, float]:
+    """(versione del perimetro in vigore, tick di slippage per lato)."""
+    per = impostazioni.ultima(conn, "perimetro")
+    if per is None:
+        return None, 0.0
+    return per["versione"], impostazioni.modello(conn, "perimetro", per["versione"]).costi.slippage_tick_per_lato
+
+
+def _costi_comm(sett: dict, prop: dict) -> tuple[float, float, str | None]:
     """(costo andata e ritorno del contratto intero nel report, costo del micro nella prop, avviso)."""
     simbolo = str(sett.get("Symbol Name") or "").lstrip("@").upper()
     comm = _commissione(sett)
@@ -125,6 +144,7 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
     if fuori := [p for p in props if p not in programmi]:
         raise Rifiutata(f"prop sconosciute {fuori}: sono {sorted(programmi)}")
     parti, avvisi, nomi = [], [], set()
+    per_v, tick_lato = tick_perimetro(conn)
     for p in r.strategie:
         s = strategie.strategia(conn, p.slug)
         if p.report_id is None:
@@ -143,8 +163,8 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
         nomi.add(nome)
         costi = {}
         for k in props:
-            full, micro, avv = _costi(rep["settings"], programmi[k])
-            costi[k] = {"report_rt": full, "micro_rt": micro}
+            full, micro, avv, slip = _costi(rep["settings"], programmi[k], tick_lato)
+            costi[k] = {"report_rt": full, "micro_rt": micro, "slippage_micro_rt": slip}
             if avv and avv not in avvisi:
                 avvisi.append(avv)
         parti.append({"nome": nome, "slug": p.slug, "titolo": s["titolo"], "report_id": rid, "fase": rep["fase"],
@@ -168,7 +188,8 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
             raise Rifiutata(f"funded: la prop dell'eval {prop_f!r} deve essere fra quelle simulate")
         funded = r.funded.model_dump() | {"sezione": sez, "prop": prop_f}
     richiesta = {"strategie": parti, "micro": combo, "prop": props, "dal": r.dal, "al": r.al, "n_sim": r.n_sim,
-                 "funded": funded, "avvisi": avvisi}
+                 "funded": funded, "avvisi": avvisi,
+                 "slippage": {"perimetro_versione": per_v, "tick_per_lato": tick_lato}}
     titolo = r.titolo.strip() or f"{' / '.join(p['nome'] for p in parti)} · {', '.join(props)}"
     (sid,) = conn.execute(
         "INSERT INTO simulazione (titolo, richiesta, prop_eval_versione, prop_funded_versione, autore) "

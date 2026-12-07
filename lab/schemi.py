@@ -1,6 +1,7 @@
 """Lo schema di ogni tipo di impostazione. Una versione che non lo rispetta non entra.
 
-- `Perimetro` è research-engine/src/ricerca/perimetro.py portato così com'è, controlli compresi.
+- `Perimetro` è nato da research-engine/src/ricerca/perimetro.py, controlli compresi; dal 07/12/2026 ha in più
+  i costi (slippage) e la soglia sull'OOS per destinazione (`check_oos`), che research-engine non ha.
 - `PropEval` e `PropFunded` hanno i campi che leggono prop_sim.leggi_prop() e funded_sim.regole():
   null dove il file dice "none" ("un valore che non si conosce si lascia none, non si stima").
 - `PipelineProp` ha le soglie che i giudici applicano oggi nel codice (check_report.FASI,
@@ -53,6 +54,15 @@ class Destination(Rigido):
     dollari_al_giorno_per_micro_min: float | None = Field(default=None, ge=0)
     media_per_trade_per_micro_da_guardare: float | None = Field(default=None, ge=0)
     dollari_al_giorno_per_micro_da_guardare: float | None = Field(default=None, ge=0)
+    # la soglia sull'OOS (07/12/2026), per la prova d'ingresso: errori standard dell'OOS e il suo eccesso rispetto a
+    # quello dell'IS (0,5 = almeno la metà, nello stesso verso). Senza (null) l'OOS non ha soglie, come prima
+    oos_errori_standard_min: float | None = Field(default=None, gt=0)
+    oos_quota_eccesso_is_min: float | None = Field(default=None, ge=0, le=1)
+
+
+class Costs(Rigido):
+    """I costi che il Lab aggiunge quando valuta (lab/slippage.py). 0: niente, come prima del 07/12/2026."""
+    slippage_tick_per_lato: float = Field(default=0, ge=0, le=10)
 
 
 class MeasureRules(Rigido):
@@ -65,6 +75,7 @@ class Perimetro(Rigido):
     mercati: dict[str, Market]
     destinazioni: dict[str, Destination]
     misura: MeasureRules
+    costi: Costs = Field(default_factory=Costs)
 
     @model_validator(mode="after")
     def _default_esiste(self):
@@ -109,6 +120,19 @@ class Perimetro(Rigido):
         d = metrics.get("dollari_al_giorno_per_micro")
         if r.dollari_al_giorno_per_micro_da_guardare is not None and d is not None:
             out.append(f"$ al giorno per micro {d:.2f}, da confrontare con {r.dollari_al_giorno_per_micro_da_guardare:.2f}")
+        return out
+
+    def check_oos(self, oos: dict, is_: dict, destination: str) -> list[str]:
+        """Cosa manca all'OOS per la destinazione (vuoto: passa). oos e is_: le metriche di misura.misura."""
+        r, out = self.destinazioni[destination], []
+        if r.oos_errori_standard_min is not None and oos["errori_standard"] < r.oos_errori_standard_min:
+            out.append(f"errori standard dell'OOS {oos['errori_standard']:.2f} < {r.oos_errori_standard_min}")
+        if r.oos_quota_eccesso_is_min is not None:
+            if is_["eccesso_pp"] <= 0:
+                out.append(f"l'IS non ha eccesso ({is_['eccesso_pp']:.2f} pp): non c'è niente da confermare")
+            elif oos["eccesso_pp"] < r.oos_quota_eccesso_is_min * is_["eccesso_pp"]:
+                out.append(f"eccesso dell'OOS {oos['eccesso_pp']:.2f} pp < {r.oos_quota_eccesso_is_min:g} x quello "
+                           f"dell'IS ({is_['eccesso_pp']:.2f} pp)")
         return out
 
 
