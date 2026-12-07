@@ -102,6 +102,9 @@ def esegui(req: dict, cartella: Path) -> dict:
                    commissione_per_lato=m["comm_lato"], slippage_tick_per_lato=tick_lato, parametri=usati)
         from lab import numeri                     # gli stessi numeri dei report (tab Prop e Live), per l'idea nel desk
         met["numeri"] = numeri.calcola([(t.t_in, t.t_out, d) for t, d in zip(trade, dollari)])
+        # la curva equity nel desk: [uscita, dollari] per trade in ordine di uscita, netti di costi e slippage
+        met["curva"] = [[(t.t_out or t.t_in).isoformat(timespec="minutes"), round(d, 2)]
+                        for t, d in sorted(zip(trade, dollari), key=lambda x: x[0].t_out or x[0].t_in)]
         out["metriche"] = met
         return out
 

@@ -205,7 +205,11 @@ def leggi(conn: psycopg.Connection, run_id: int) -> dict:
 
 def elenco(conn: psycopg.Connection, slug: str) -> list[dict]:
     strategie.strategia(conn, slug)
-    return [_riga(t) for t in conn.execute(f"SELECT {_COLS} {_DA} WHERE r.slug = %s ORDER BY r.id", (slug,))]
+    out = [_riga(t) for t in conn.execute(f"SELECT {_COLS} {_DA} WHERE r.slug = %s ORDER BY r.id", (slug,))]
+    for r in out:                         # la curva della misura (un punto per trade) solo leggendo la run
+        if isinstance(r["metriche"], dict) and "curva" in r["metriche"]:
+            r["metriche"] = {k: v for k, v in r["metriche"].items() if k != "curva"} | {"curva_punti": len(r["metriche"]["curva"])}
+    return out
 
 
 def per_ruolo(r: dict, ruolo: str) -> dict:

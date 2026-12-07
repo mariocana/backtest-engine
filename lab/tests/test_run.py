@@ -432,6 +432,12 @@ def test_misura_con_lo_slippage_del_perimetro(lab):
     assert senza["slippage_tick_per_lato"] == 0 and con["slippage_tick_per_lato"] == 1
     assert con["media_per_trade"] == pytest.approx(senza["media_per_trade"] - 10)
     assert con["numeri"]["netto"] == pytest.approx(senza["numeri"]["netto"] - 10 * con["trade"])
+    # la curva: un punto per trade, netta di slippage; nell'elenco solo quanti punti, intera leggendo la run
+    assert len(con["curva"]) == con["trade"]
+    assert sum(d for _, d in con["curva"]) == pytest.approx(con["numeri"]["netto"], abs=0.05 * con["trade"])
+    ultima = run.elenco(lab, "prova_run")[-1]
+    assert "curva" not in ultima["metriche"] and ultima["metriche"]["curva_punti"] == con["trade"]
+    assert run.leggi(lab, ultima["id"])["metriche"]["curva"] == con["curva"]
     # il mercato vince su costi: NQ a 2 tick per lato
     per = impostazioni.ultima(lab, "perimetro")
     mercati = per["corpo"]["mercati"] | {"NQ": per["corpo"]["mercati"]["NQ"] | {"slippage_tick_per_lato": 2}}
