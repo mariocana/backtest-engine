@@ -8,9 +8,10 @@ strategia: stesso rumore, nessun vantaggio), giorni al pass e costo atteso per o
 (prezzo dell'eval / pass rate + attivazione). Regole e costi vengono da prop_firms.ini.
 
 La distanza fra pass rate e edge zero e' la parte che viene dall'edge e non dalla fortuna. Solo
-regole dell'EVAL: quanto si incassa dal funded qui non c'e'. Una prop senza scadenza ha un tentativo
-aperto dopo 60 giorni contato come non passato. Dentro il giorno i trade seguono l'ordine delle
---strat: l'ordine vero intraday non e' nei report. Le size scelte guardando questa tabella sono
+regole dell'EVAL: quanto si incassa dal funded qui non c'e'. I giorni sono feriali, anche senza
+trade: la scadenza di una prop e' di calendario (prop_sim.feriali). Una prop senza scadenza ha un
+tentativo aperto dopo 60 feriali contato come non passato. Dentro il giorno i trade seguono
+l'ordine delle --strat: l'ordine vero intraday non e' nei report. Le size scelte guardando questa tabella sono
 scelte sugli stessi dati: il pass rate vero sara' piu' basso.
 
 Uso:
@@ -95,7 +96,7 @@ def carica(strat, prop):
 
 
 def misura(P, nomi, c, n, gmax):
-    cal = sorted(set().union(*[set(g) for g in P.values()]))
+    cal = ps.feriali(set().union(*[set(g) for g in P.values()]))
     m = dict(zip(nomi, c))
     media = {k: st.mean([t for d in P[k] for t, _ in P[k][d]] or [0]) for k in nomi}
     giorni = [[ps.Trade(x[0] * m[k], x[1] * m[k], x.su * m[k]) for k in nomi for x in P[k].get(d, [])]
@@ -141,7 +142,7 @@ def tabella(strat, micro, dal, n, props):
     gm.DAL = dal
     nomi = [s[0] for s in strat]
     P = carica(strat, props[0])
-    cal = sorted(set().union(*[set(g) for g in P.values()]))
+    cal = ps.feriali(set().union(*[set(g) for g in P.values()]))
     serie = {k: [sum(t for t, _ in P[k].get(d, [])) for d in cal] for k in nomi}
     corr = ' · '.join('%s/%s %.2f' % (a, b, st.correlation(serie[a], serie[b]))
                       for a, b in itertools.combinations(nomi, 2)) if len(nomi) > 1 else '-'

@@ -265,7 +265,7 @@ for chiave in a["prop"]:
              for s in a["strategie"]]
     P = bs.carica(strat, prop)
     cache[chiave] = P
-    cal = sorted(set().union(*[set(g) for g in P.values()]))
+    cal = ps.feriali(set().union(*[set(g) for g in P.values()]))
     if not cal:
         raise SystemExit("nessun giorno di trading nella finestra scelta")
     if out["correlazioni"] is None and len(nomi) > 1:
@@ -284,7 +284,7 @@ for chiave in a["prop"]:
         righe.append(r)
     out["prop"][chiave] = {"nome": prop["nome"], "automazione": prop["automazione"], "max_micro": prop["max_micro"],
                            "dll": ps.DLL, "costo_tentativo": ps.COSTO_TENT, "attivazione": ps.ATTIVAZIONE,
-                           "giorni": len(cal), "dal": str(cal[0]), "al": str(cal[-1]),
+                           "giorni": len(cal), "calendario": "feriali", "dal": str(cal[0]), "al": str(cal[-1]),
                            "giorni_max": bs.gmax(prop), "righe": righe}
 f = a.get("funded")
 if f:
@@ -304,7 +304,7 @@ if f:
         funded.append({"micro": re_["micro"], "pass_iid": re_["iid"], "soglie": soglie, "migliore": meglio,
                        "ev_tentativo": re_["iid"] / 100.0 * meglio["ev"] - (ps.COSTO_TENT or 0.0)})
     out["funded"] = {"sezione": f["sezione"], "nome": R["nome"], "split": R["split"], "righe": funded,
-                     "orizzonte_giorni": fs.ORIZZONTE, "blocco_giorni": fs.BLOCCO}
+                     "orizzonte_giorni": fs.ORIZZONTE, "blocco_giorni": fs.BLOCCO, "calendario": "feriali"}
 print("@@RISULTATO@@" + json.dumps(out))
 '''
 

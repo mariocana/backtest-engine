@@ -7,8 +7,9 @@ MultiCharts OOS a 1 contratto; ognuno con i suoi micro. Regole: LucidFlex 50k da
 
 Il confronto e' a **numeri casuali comuni**: ogni simulazione pesca gli stessi giorni del
 calendario per il book da solo e per il book con la candidata, cosi la differenza e'
-l'effetto della candidata e non del campionamento. I giorni sono l'unione dei giorni di
-trading; dentro il giorno i trade del book vengono prima di quelli della candidata.
+l'effetto della candidata e non del campionamento. I giorni sono i feriali fra il primo e
+l'ultimo giorno di trading, anche quelli senza trade (prop_sim.feriali); dentro il giorno i
+trade del book vengono prima di quelli della candidata.
 
 Uso:
     python3 docs/gate_marginale.py --book DPB_S5_OOS.xlsx:2 --cand ORB_S5_OOS.xlsx:1
@@ -20,6 +21,9 @@ micro. Es. GC a 12.5$/lato e MGC: --cand GAR_S5_OOS.xlsx:1:25:2.60
 
 --dal / --al AAAA-MM-GG tengono solo i giorni dentro la finestra (il chart parte qualche giorno
 prima dell'OOS; i report possono finire in date diverse).
+
+--solo-giorni-con-trade rifa' i conti di prima dell'8/12/2026, quando il calendario aveva solo i giorni
+con trade: serve a rifare i verdetti vecchi, non a darne di nuovi.
 
 --intervallo aggiunge, dopo il verdetto, l'intervallo al 90% del Δ iid ricampionando il calendario
 (vedi intervallo()). Non cambia il verdetto ne' le righe che lab.py legge.
@@ -120,6 +124,8 @@ def main():
             AL = arg.pop(0)
         elif k == '--intervallo':
             con_intervallo = True
+        elif k == '--solo-giorni-con-trade':
+            ps.CALENDARIO = 'trade'                 # i conti di prima dell'8/12/2026, per i verdetti vecchi
     # si carica dopo aver letto tutti gli argomenti: --dal vale in qualunque posizione
     book = [carica(x) for x in spec_book]
     cand = carica(spec_cand) if spec_cand else None
@@ -127,7 +133,7 @@ def main():
         raise SystemExit(__doc__)
     gmax = ps.PROP['giorni_max'] or ps.GUARDIA_GG
 
-    cal = sorted(set().union(*[set(gg) for _, gg, _ in book + [cand]]))
+    cal = ps.feriali(set().union(*[set(gg) for _, gg, _ in book + [cand]]))
     solo = giorni_book(book, cal)
     con = giorni_book(book + [cand], cal)
 

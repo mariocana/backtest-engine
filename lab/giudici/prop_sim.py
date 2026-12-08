@@ -39,7 +39,8 @@ from check_report import leggi, _data   # riuso del parser, niente duplicazione
 PROP_FILE    = os.path.join(os.path.dirname(os.path.abspath(__file__)), 'prop_firms.ini')
 PROP_DEFAULT = 'lucidflex_50k'
 COMM_FULL    = 15.00   # $/round-turn gia' dentro il P&L del report (NQ: 7,50 per lato)
-GUARDIA_GG   = 60      # senza scadenza, un tentativo ancora aperto dopo 60 giorni conta come non passato
+GUARDIA_GG   = 60      # senza scadenza, un tentativo ancora aperto dopo 60 feriali (~3 mesi) conta come non passato
+CALENDARIO   = 'feriali'   # 'trade': solo i giorni con trade, come prima dell'8/12/2026 (per rifare i verdetti vecchi)
 
 # regole del conto in uso: le imposta usa_prop()
 CONTO = TARGET = MLL = LOCK = COMM_MICRO = DLL = CONSISTENCY = TARGET2 = 0.0
@@ -166,7 +167,29 @@ def per_giorno(path, comm_micro):
             giorni[d] = []
             ordine.append(d)
         giorni[d].append(Trade(micro, giu, su))
-    return cfg, [(d, giorni[d]) for d in ordine]
+    return cfg, [(d, giorni.get(d, [])) for d in feriali(ordine)]
+
+
+def feriali(date):
+    """Le date date, piu' ogni giorno feriale (lun-ven) fra la prima e l'ultima, in ordine.
+
+    I simulatori contano i giorni su questo calendario: un feriale senza trade e' un giorno che passa,
+    vuoto. Le scadenze delle prop sono di calendario, non di giorni in cui si opera (Apex: 30 giorni
+    consecutivi dall'acquisto, weekend e festivita' compresi, circa 21 feriali; help center Apex,
+    8/12/2026). Contando solo i giorni con trade, una strategia che opera un giorno su tre avrebbe
+    tre volte il tempo vero. Le festivita' sono feriali senza trade e restano, vuote: anche loro
+    consumano la scadenza. Un giorno di weekend con trade (la sessione della domenica sera) resta.
+    Con CALENDARIO = 'trade' torna solo le date date: i conti di prima, per rifare i verdetti vecchi.
+    """
+    date = set(date)
+    if not date or CALENDARIO == 'trade':
+        return sorted(date)
+    d, ultimo = min(date), max(date)
+    while d <= ultimo:
+        if d.weekday() < 5:
+            date.add(d)
+        d += datetime.timedelta(days=1)
+    return sorted(date)
 
 
 def stato_attuale(giorni):
@@ -627,7 +650,7 @@ def confronto(path, props, griglia, n_sim, comm_opt, giorni_opt):
         print('   %-24s %-10s' % (p['nome'][:24], scad) + ''.join(celle) + '%14s' % costo)
     print('\nNon verificate: ' + (', '.join(p['nome'] for p in props.values()
                                             if p['verificato'] in ('none', '')) or 'nessuna'))
-    print('Una prop con scadenza conta i giorni CON trade, non i feriali: e\' un po\' ottimista.')
+    print('I giorni sono feriali, anche senza trade: la scadenza di una prop e\' di calendario.')
     print()
 
 

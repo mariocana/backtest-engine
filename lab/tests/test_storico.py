@@ -119,7 +119,7 @@ def test_import_stato_archivio_e_book(conn):
     assert gb["opzioni"]["book"][0]["report_id"] == oos_dpb["id"]
     m = gb["metriche"]["book"]
     assert (gb["esito"], gb["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
-        ("passa", "book", 2.9, 6.5, -1104.0)
+        ("passa", "book", 3.2, 6.7, -1104.0)   # feriali (8/12/2026); il verdetto storico, a soli giorni con trade: 2.9 e 6.5
     print(f"k trend_following = {k_tf}")
     es = [r["id"] for r in st.indice(conn, "orb_breakout_es")["report"] if r["fase"] == "is"]
     assert len(es) == 3 and vd.k_famiglia(conn, "orb_breakout_es", es[0]) >= 3

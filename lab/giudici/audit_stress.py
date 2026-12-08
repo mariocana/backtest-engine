@@ -37,7 +37,7 @@ def carica(files, dal, al, prop):
 
 def giorni(P, micro, shift=None):
     """Il book giorno per giorno. shift = {strategia: $ per micro aggiunti a ogni trade}."""
-    cal, out = sorted(set().union(*[set(g) for g in P.values()])), []
+    cal, out = ps.feriali(set().union(*[set(g) for g in P.values()])), []
     for d in cal:
         tr = []
         for k, n in micro.items():

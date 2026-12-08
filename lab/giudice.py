@@ -433,12 +433,15 @@ gm.main()
 
 def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, bytes, float, float | None, float | None]],
                  pipeline, prop_eval: dict, dal: str | None = None, al: str | None = None,
-                 timeout_s: int = 600, contesto: str = "pipeline_prop") -> dict:
+                 timeout_s: int = 600, contesto: str = "pipeline_prop",
+                 solo_giorni_con_trade: bool = False) -> dict:
     """Il gate marginale (fase 3b) come lab.py giudica book: la copia di gate_marginale.py in un processo a
     parte, con prop_firms.ini generato da prop_eval e soglie, simulazioni, seme e prop da pipeline_prop.
     candidata: (nome, xlsx, micro) o (nome, xlsx, micro, costo_report, costo_micro); book: [(nome, xlsx, micro,
     costo_report, costo_micro)]. Senza costi il giudice usa quelli di NQ/MNQ.
-    L'esito è dato dalle soglie di pipeline_prop sui numeri che stampa il giudice."""
+    L'esito è dato dalle soglie di pipeline_prop sui numeri che stampa il giudice.
+    solo_giorni_con_trade rifà i conti di prima dell'8/12/2026 (calendario senza i feriali vuoti): per i verdetti
+    vecchi, non per darne di nuovi."""
     import json as _json
     import subprocess
     import sys
@@ -474,6 +477,8 @@ def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, byte
             argv += ["--dal", dal]
         if al:
             argv += ["--al", al]
+        if solo_giorni_con_trade:
+            argv += ["--solo-giorni-con-trade"]
         Path(tmp, "args.json").write_text(_json.dumps({"soglia_iid": gm.delta_iid_min_pp, "n_sim": gm.n_sim,
                                                        "seed": gm.seed, "prop": gm.prop, "argv": argv}))
         try:

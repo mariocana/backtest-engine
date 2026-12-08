@@ -23,7 +23,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import prop_sim as ps
 import audit_stress as au
 
-N_SIM, SEED, BLOCCO, ORIZZONTE = 10000, 20261112, 5, 252
+N_SIM, SEED, BLOCCO, ORIZZONTE = 10000, 20261112, 5, 252   # feriali: blocchi di una settimana, orizzonte un anno
 SOGLIE = (1000, 2000, 3000, 4000, 5000, 6000)
 QUI = os.path.dirname(os.path.abspath(__file__))
 

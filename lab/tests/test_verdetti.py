@@ -207,7 +207,7 @@ def test_obo_entra_nel_book_di_dpb(obo):
     assert gp["opzioni"]["book"] == [{"slug": "dpb", "report_id": dpb, "micro": 2}] and gp["opzioni"]["oos_report_id"] == oos
     m = gp["metriche"]["book"]
     assert (gp["esito"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
-        ("passa", "book", 2.9, 6.5, -1104.0)
+        ("passa", "book", 3.2, 6.7, -1104.0)   # feriali (8/12/2026); il verdetto storico, a soli giorni con trade: 2.9 e 6.5
     assert gp["metriche"]["via_a"] is False and gp["metriche"]["trade_peggiore_ok"]
     assert gp["prop_eval_versione"] == 1 and gp["avvisi"] == []
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]

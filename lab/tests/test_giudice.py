@@ -162,7 +162,8 @@ def test_d_oro_book_come_lab_py(vfile):
             cand = (p, archivio.leggi(MC / p), float(m))
         elif k == "--dal":
             dal = v
-    r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(SEMI / "prop_firms.ini"), dal=dal)
+    # i verdetti *_book.md sono di prima dell'8/12/2026: calendario con i soli giorni di trading
+    r = g.giudica_book(cand, book, PIPE, leggi_prop_eval(SEMI / "prop_firms.ini"), dal=dal, solo_giorni_con_trade=True)
     d = re.search(r"differenza \(pp\)\s+([+-]?[\d.]+)\s+([+-]?[\d.]+)", testo)
     pegg = re.search(r"candidata: \$(-?[\d.]+)", testo)
     fm = dict(x.split(":", 1) for x in re.match(r"^---\n(.*?)\n---", testo, re.S).group(1).splitlines())
