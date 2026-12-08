@@ -549,6 +549,15 @@ applica finché non c'è la prova d'ingresso live. In `opzioni`: `costi` (con lo
 perimetro) e `soglia_oos`. La via A di `verifica_prop` legge i report com'erano (senza lo slippage): lo slippage
 pesa sul book e sul costo del micro.
 
+**Il t al posto degli errori standard (08/12/2026), nel perimetro.** Gli errori standard dell'eccesso tengono fissi
+vinto e perso medi: escono più alti del t della media per trade (in 75 report su 94, in mediana +17%; Gold Asian Range
+OOS 4,04 contro 2,57). Per destinazione, accanto a `errori_standard_min` (ora facoltativo; almeno uno dei due):
+`t_min` e `trade_min` (la misura, e l'IS nella prova d'ingresso: lo storico non passa dalla misura), `oos_t_min`,
+`oos_trade_min`, `oos_quota_media_is_min` (la media per trade dell'OOS almeno quella quota della media dell'IS) e
+`t_senza_migliori_min` (le code: il t senza il miglior 1% dei trade, almeno uno, deve stare sopra, in IS e OOS;
+`misura.senza_migliori`). Le soglie presenti valgono tutte; quelle null no, quindi il v5 resta com'era. I pannelli
+IS, OOS e MISURA mostrano il t senza i migliori e quanto del netto fanno.
+
 **Blocco morbido sul book**: salvando un book, una versione che non c'era nella versione precedente vuole una prova
 d'ingresso passata contro quella versione, oppure una `deroga` scritta sulla voce (`{slug, micro, deroga}`), che
 resta come segno di "entrata senza criterio". Il primo book non ha un book di partenza ed è libero. L'errore è

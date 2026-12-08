@@ -10,6 +10,8 @@ import math
 
 import psycopg
 
+import misura
+
 _CACHE: dict[int, dict] = {}
 
 
@@ -51,6 +53,7 @@ def calcola(trade: list[tuple]) -> dict:
         "trade_al_giorno": round(n / _giorni_lavorativi(dal, al), 3),
         "dal": dal.isoformat(), "al": al.isoformat(),
         "anni": {str(a): round(v, 2) for a, v in sorted(per_anno.items())},
+        **{k: (round(v, 3) if isinstance(v, float) else v) for k, v in misura.senza_migliori(p).items()},
     }
 
 

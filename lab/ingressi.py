@@ -108,13 +108,14 @@ def _misura_report(conn: psycopg.Connection, rid: int, tick_di) -> dict:
 
 def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int, tick_di,
                 destinazione: str) -> dict:
-    """La soglia sull'OOS del perimetro (errori standard e quota dell'eccesso dell'IS), con lo slippage."""
+    """Le soglie del perimetro su IS e OOS (check_oos: errori standard o t, quota dell'IS, trade, code), con lo
+    slippage."""
     out = {"perimetro_versione": per_v, "mancano": [], "oos": None, "is": None}
     if per_v is None:
         return out
     per = impostazioni.modello(conn, "perimetro", per_v)
     d = per.destinazioni.get(destinazione)
-    if d is None or (d.oos_errori_standard_min is None and d.oos_quota_eccesso_is_min is None):
+    if d is None or not d.soglie_ingresso():
         return out
     met = {}
     for fase, rid in (("oos", oos), ("is", is_)):
@@ -123,7 +124,9 @@ def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int,
         except ValueError as e:                           # meno di due trade, o nessuno perso
             out["mancano"].append(f"{fase.upper()} non misurabile: {e}")
             return out
-        out[fase] = {k: round(met[fase][k], 4) for k in ("trade", "wr", "null", "eccesso_pp", "errori_standard")}
+        out[fase] = {k: (round(met[fase][k], 4) if isinstance(met[fase][k], float) else met[fase][k])
+                     for k in ("trade", "wr", "null", "eccesso_pp", "errori_standard", "t", "media_per_trade",
+                               "migliori_tolti", "t_senza_migliori", "quota_netto_migliori")}
     out["mancano"] = per.check_oos(met["oos"], met["is"], destinazione)
     return out
 

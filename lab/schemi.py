@@ -52,7 +52,14 @@ class Market(Rigido):
 
 class Destination(Rigido):
     cosa: str
-    errori_standard_min: float = Field(gt=0)
+    # la statistica che decide (08/12/2026): errori standard dell'eccesso (fino al perimetro v5) o il t della media per
+    # trade. Gli errori standard tengono fissi vinto e perso medi e escono più alti del t (in mediana +17% sui report
+    # del Lab): dal v6 decide il t. Almeno una delle due; ci sono tutte e due, devono passare tutte e due
+    errori_standard_min: float | None = Field(default=None, gt=0)
+    t_min: float | None = Field(default=None, gt=0)
+    trade_min: int | None = Field(default=None, ge=2)            # i trade minimi dell'IS (e di una misura)
+    # le code: il t senza il miglior 1% dei trade deve stare SOPRA questo valore, nell'IS e nell'OOS
+    t_senza_migliori_min: float | None = None
     dollari_al_giorno_per_micro_min: float | None = Field(default=None, ge=0)
     media_per_trade_per_micro_da_guardare: float | None = Field(default=None, ge=0)
     dollari_al_giorno_per_micro_da_guardare: float | None = Field(default=None, ge=0)
@@ -60,6 +67,22 @@ class Destination(Rigido):
     # quello dell'IS (0,5 = almeno la metà, nello stesso verso). Senza (null) l'OOS non ha soglie, come prima
     oos_errori_standard_min: float | None = Field(default=None, gt=0)
     oos_quota_eccesso_is_min: float | None = Field(default=None, ge=0, le=1)
+    # con il t (08/12/2026): il t dell'OOS, il suo guadagno medio per trade rispetto a quello dell'IS, i trade minimi
+    oos_t_min: float | None = Field(default=None, gt=0)
+    oos_quota_media_is_min: float | None = Field(default=None, ge=0, le=1)
+    oos_trade_min: int | None = Field(default=None, ge=2)
+
+    @model_validator(mode="after")
+    def _una_statistica(self):
+        if self.errori_standard_min is None and self.t_min is None:
+            raise ValueError("serve una soglia della misura: errori_standard_min o t_min")
+        return self
+
+    def soglie_ingresso(self) -> bool:
+        """La prova d'ingresso ha qualcosa da controllare su IS e OOS."""
+        return any(x is not None for x in (self.oos_errori_standard_min, self.oos_quota_eccesso_is_min, self.oos_t_min,
+                                           self.oos_quota_media_is_min, self.oos_trade_min, self.t_min, self.trade_min,
+                                           self.t_senza_migliori_min))
 
 
 class Costs(Rigido):
@@ -104,11 +127,24 @@ class Perimetro(Rigido):
             out.append(f"mercato {market!r}: mancano i dati nel lake")
         return out
 
+    @staticmethod
+    def _statistica(m: dict, es_min, t_min, trade_min, senza_min, chi: str = "") -> list[str]:
+        """Le soglie di una serie di trade (una misura, un IS, un OOS): errori standard, t, trade, code."""
+        out, f = [], (lambda x: "n/d" if x is None else f"{x:.2f}")
+        if es_min is not None and (m.get("errori_standard") is None or m["errori_standard"] < es_min):
+            out.append(f"{chi}errori standard {f(m.get('errori_standard'))} < {es_min}")
+        if t_min is not None and (m.get("t") is None or m["t"] != m["t"] or m["t"] < t_min):
+            out.append(f"{chi}t {f(m.get('t'))} < {t_min}")
+        if trade_min is not None and (m.get("trade") or 0) < trade_min:
+            out.append(f"{chi}{m.get('trade') or 0} trade < {trade_min}")
+        if senza_min is not None and (m.get("t_senza_migliori") is None or m["t_senza_migliori"] <= senza_min):
+            out.append(f"{chi}t senza i {m.get('migliori_tolti', '?')} trade migliori {f(m.get('t_senza_migliori'))}, "
+                       f"non sopra {senza_min:g}")
+        return out
+
     def check_measure(self, metrics: dict, destination: str = DEFAULT_DESTINATION) -> list[str]:
-        r, out = self.destinazioni[destination], []
-        es = metrics.get("errori_standard")
-        if es is None or es < r.errori_standard_min:
-            out.append(f"errori standard {es if es is None else round(es, 2)} < {r.errori_standard_min}")
+        r = self.destinazioni[destination]
+        out = self._statistica(metrics, r.errori_standard_min, r.t_min, r.trade_min, r.t_senza_migliori_min)
         if r.dollari_al_giorno_per_micro_min is not None:
             d = metrics.get("dollari_al_giorno_per_micro")
             if d is None or d < r.dollari_al_giorno_per_micro_min:
@@ -133,8 +169,18 @@ class Perimetro(Rigido):
         return self.costi.slippage_tick_per_lato
 
     def check_oos(self, oos: dict, is_: dict, destination: str) -> list[str]:
-        """Cosa manca all'OOS per la destinazione (vuoto: passa). oos e is_: le metriche di misura.misura."""
-        r, out = self.destinazioni[destination], []
+        """Cosa manca a IS e OOS per la destinazione (vuoto: passa). oos e is_: le metriche di misura.misura.
+        Dell'IS le soglie della misura (t, trade, code: lo storico non è passato dalla misura del Lab), tranne
+        errori_standard_min, che fino al v5 non si chiedeva qui; dell'OOS le sue."""
+        r = self.destinazioni[destination]
+        out = self._statistica(is_, None, r.t_min, r.trade_min, r.t_senza_migliori_min, "IS: ")
+        out += self._statistica(oos, None, r.oos_t_min, r.oos_trade_min, r.t_senza_migliori_min, "OOS: ")
+        if r.oos_quota_media_is_min is not None:
+            if is_["media_per_trade"] <= 0:
+                out.append(f"l'IS non guadagna (media {is_['media_per_trade']:.2f} $ a trade): non c'è niente da confermare")
+            elif oos["media_per_trade"] < r.oos_quota_media_is_min * is_["media_per_trade"]:
+                out.append(f"media dell'OOS {oos['media_per_trade']:.2f} $ a trade < {r.oos_quota_media_is_min:g} x "
+                           f"quella dell'IS ({is_['media_per_trade']:.2f} $)")
         if r.oos_errori_standard_min is not None and oos["errori_standard"] < r.oos_errori_standard_min:
             out.append(f"errori standard dell'OOS {oos['errori_standard']:.2f} < {r.oos_errori_standard_min}")
         if r.oos_quota_eccesso_is_min is not None:

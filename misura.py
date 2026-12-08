@@ -26,6 +26,21 @@ import argparse, datetime as dt, json, math, statistics as st
 MICRO = 10          # un contratto pieno = 10 micro, per punto e per commissione
 
 
+def senza_migliori(dollari, quota=0.01):
+    """Le code (08/12/2026): il t senza i trade migliori (l'1%, almeno uno) e quanto del netto fanno quei trade.
+    Un t che regge solo grazie a pochi trade anomali non è un vantaggio. None dove non si può calcolare."""
+    n = len(dollari)
+    k = max(1, math.ceil(n * quota))
+    ordinati = sorted(dollari)
+    resto, migliori = ordinati[:-k], ordinati[-k:]
+    t = None
+    if len(resto) > 1 and st.stdev(resto) > 0:
+        t = st.mean(resto) / st.stdev(resto) * math.sqrt(len(resto))
+    netto = sum(dollari)
+    return {'migliori_tolti': k, 't_senza_migliori': t,
+            'quota_netto_migliori': sum(migliori) / netto if netto > 0 else None}
+
+
 def misura(dollari, giorni_di_mercato):
     """dollari: il P&L netto di ogni trade, per contratto. giorni_di_mercato: i giorni della
     finestra in cui il mercato era aperto (non solo quelli con un trade)."""
@@ -51,6 +66,7 @@ def misura(dollari, giorni_di_mercato):
         'media_per_trade': media,
         't': media / dev * math.sqrt(n) if dev > 0 else float('nan'),
         'dollari_al_giorno_per_micro': media * n / giorni_di_mercato / MICRO,
+        **senza_migliori(dollari),
     }
 
 
