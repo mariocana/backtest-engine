@@ -440,6 +440,17 @@ def test_misura_con_lo_slippage_del_perimetro(lab):
     assert run.leggi(lab, ultima["id"])["metriche"]["curva"] == con["curva"]
     misure = [e for e in st.eventi(lab, "prova_run") if e["kind"] == "measure"]
     assert misure and all("curva" not in e["metrics"] for e in misure)
+    assert {e["statistica"] for e in misure} == {"errori_standard"}         # il perimetro dei test non ha t_min
+    # con il t nel perimetro (v6) la misura lo dice, e i minimi mancati sono sul t
+    per = impostazioni.ultima(lab, "perimetro")
+    dest = {d: {k: v for k, v in x.items() if k != "errori_standard_min"} | {"t_min": 50.0}
+            for d, x in per["corpo"]["destinazioni"].items()}
+    impostazioni.salva(lab, "perimetro", per["corpo"] | {"destinazioni": dest}, "col t", "mario", per["versione"])
+    run.chiedi(lab, "prova_run", "misura", "agente")
+    run.esegui_prossima(lab, "test")
+    e = [e for e in st.eventi(lab, "prova_run") if e["kind"] == "measure"][-1]
+    assert e["statistica"] == "t" and e["sopra_per"] == [] and all(
+        m[0].startswith("t ") and m[0].endswith("< 50.0") for m in e["mancati_per_destinazione"].values())
     # il mercato vince su costi: NQ a 2 tick per lato
     per = impostazioni.ultima(lab, "perimetro")
     mercati = per["corpo"]["mercati"] | {"NQ": per["corpo"]["mercati"]["NQ"] | {"slippage_tick_per_lato": 2}}

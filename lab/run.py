@@ -371,6 +371,8 @@ def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: 
                 # la curva (un punto per trade) resta nella run: nella catena i numeri, non i trade
                 "idea": r["slug"], "metrics": {k: v for k, v in ris["metriche"].items() if k != "curva"}, "run_id": run_id,
                 "perimetro_versione": r["impostazione"]["versione"], "destination": None,
+                # quale statistica ha deciso (08/12/2026): il t dal perimetro v6, gli errori standard prima
+                "statistica": "t" if any(d.t_min is not None for d in per.destinazioni.values()) else "errori_standard",
                 "sopra_per": sopra, "mancati_per_destinazione": mancati,
                 "sotto_soglia": [] if sopra else [f"{d}: {x}" for d, m in mancati.items() for x in m],
                 "da_guardare": [f"{d}: {x}" for d in per.destinazioni for x in per.to_watch(ris["metriche"], d)]})
