@@ -579,7 +579,8 @@ passano dalla prova d'ingresso, con i costi dai report: stessi numeri.
 ## I conti (02/12/2026)
 
 `lab/conti.py`, migrazione 013: i conti prop e live stanno nel Lab e prendono il posto di
-`multicharts/live/conti.csv` e delle sue cartelle (che restano come archivio). Tabelle append-only:
+`multicharts/live/conti.csv` e delle sue cartelle (importate il 02/12, cartella eliminata l'08/12/2026: resta nella
+storia git di multicharts). Tabelle append-only:
 - `conto` (id come le cartelle di prima, `AAAA-MM-GG_prop_book`; destinazione prop o live);
 - `conto_versione`: il corpo versionato, l'ultima versione vale. Il corpo ha la prop (chiave di prop_eval,
   controllata) e la versione di prop_eval all'apertura, oppure il broker per il live; il numero del conto
@@ -592,8 +593,7 @@ Ogni scrittura è una voce della catena `conti` (quarta catena, verificata con l
 I totali: un conto conta come pass se l'eval è passata, anche se poi il funded è morto (pass rate sui conti
 decisi); il P&L di un'eval non sono soldi, quelli guadagnati sono **payout − costo − attivazione**.
 
-Import: `python -m lab.conti [--prova]` (rilanciabile; le sigle del book di `conti.csv` passano da
-`conti.SIGLE`, una sigla sconosciuta ferma l'import). API solo Mario: `GET /api/conti[?destinazione=]`,
+L'import da `multicharts/live` (`python -m lab.conti`) non c'è più: è servito una volta, il 02/12. API solo Mario: `GET /api/conti[?destinazione=]`,
 `GET /api/conti/{id}`, `GET /api/conti/{id}/file/{file_id}`, `POST /api/conti`, `POST /api/conti/{id}
 {corpo, nota, base_n}`, `POST /api/conti/{id}/file?nome=`. Client: `conti`, `conto`, `conto-file`. Desk: la
 sezione Conti dei tab Prop e Live. Il saldo dal vivo viene dalla sentinella (sotto).

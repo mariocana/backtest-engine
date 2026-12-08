@@ -13,12 +13,11 @@ Gli esiti (dal README di multicharts/live):
 Un conto conta come pass se l'eval è stata passata, anche se poi il funded è morto. Il P&L di un'eval non sono
 soldi: quelli guadagnati sono payout − costo − attivazione.
 
-    python -m lab.conti [--prova]     importa multicharts/live (conti.csv e le cartelle); si può rilanciare
+L'archivio di prima (multicharts/live) è stato importato il 02/12/2026 ed eliminato l'08/12/2026: l'import non c'è
+più. Il conto 2026-10-26_lucidflex50k_dpb e i suoi 6 file sono nel Lab; l'archivio resta nella storia git di multicharts.
 """
 from __future__ import annotations
 
-import argparse
-import csv
 import datetime as dt
 import hashlib
 import json
@@ -29,17 +28,13 @@ from typing import Literal
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lab import catena, db, impostazioni, sentinella
+from lab import catena, impostazioni, sentinella
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 ESITI = ("aperto", "pass", "fail", "fail da confermare", "funded", "funded chiuso")
 PASSATI = ("pass", "funded", "funded chiuso")
 DECISI = ("pass", "fail", "fail da confermare", "funded", "funded chiuso")
 CATENA = "conti"
-LIVE = Path(__file__).resolve().parents[2] / "multicharts" / "live"
-# le sigle del book nella colonna `book` di conti.csv: le versioni del Lab (una sigla sconosciuta ferma l'import)
-SIGLE = {"DPB": "drift_pullback", "OBO": "overnight_bias_orb", "GAR": "gold_asian_range_pct1", "VB8": "vaultbreak_v8"}
-AUTORE = "conti"
 
 
 class VoceConto(BaseModel):
@@ -229,70 +224,3 @@ def elenco(conn: psycopg.Connection, destinazione: str | None = None) -> dict:
         voci.append({k: x[k] for k in ("id", "destinazione", "autore", "creato_il", "versione")}
                     | {"file": len(x["file"]), "versioni": len(x["versioni"]), "dal_vivo": vivo.get(cid)})
     return {"conti": voci, "totali": totali(voci)}
-
-
-# ---------------------------------------------------------------- l'import di multicharts/live
-
-def _num(x: str) -> float | None:
-    x = (x or "").strip()
-    return float(x) if x else None
-
-
-def piano(cartella: Path = LIVE) -> list[dict]:
-    """Le righe di conti.csv come conti del Lab, con i file della loro cartella."""
-    righe = list(csv.DictReader((cartella / "conti.csv").open(encoding="utf8")))
-    out = []
-    for r in righe:
-        sigle = [s.strip() for s in r["book"].replace("+", ",").split(",") if s.strip()]
-        if fuori := [s for s in sigle if s not in SIGLE]:
-            raise SystemExit(f"{r['conto']}: sigle del book sconosciute {fuori}: aggiungile a lab.conti.SIGLE")
-        micro = float(r["micro"]) if r.get("micro") else 1.0
-        corpo = {"prop": r["sezione_ini"], "strategie": [{"slug": SIGLE[s], "micro": micro} for s in sigle],
-                 "acquisto": r["acquisto"] or None, "inizio": r["inizio"] or None, "fine": r["fine"] or None,
-                 "esito": r["esito"], "costo_usd": _num(r["costo_usd"]) or 0.0,
-                 "attivazione_usd": _num(r["attivazione_usd"]) or 0.0,
-                 "trade": int(r["trade"]) if r["trade"] else None, "vinti": int(r["vinti"]) if r["vinti"] else None,
-                 "pnl_lordo_usd": _num(r["pnl_lordo_usd"]), "pnl_netto_usd": _num(r["pnl_netto_usd"]),
-                 "payout_usd": _num(r["payout_usd"]) or 0.0, "nota": r["nota"]}
-        d = cartella / r["conto"]
-        files = sorted(f for f in d.iterdir() if f.is_file() and not f.name.startswith(".")) if d.is_dir() else []
-        out.append({"id": r["conto"], "corpo": corpo, "file": files, "nome_prop": r["prop"]})
-    return out
-
-
-def importa(conn: psycopg.Connection, pl: list[dict]) -> list[str]:
-    righe = []
-    pe = impostazioni.ultima(conn, "prop_eval")
-    for p in pl:
-        if conn.execute("SELECT 1 FROM conto WHERE id = %s", (p["id"],)).fetchone():
-            righe.append(f"{p['id']}: già nel Lab, saltato")
-            continue
-        corpo = p["corpo"] | {"prop_eval_versione": pe["versione"] if pe else None}
-        apri(conn, p["id"], "prop", corpo, f"importato da multicharts/live/conti.csv ({p['nome_prop']})", AUTORE)
-        for f in p["file"]:
-            carica_file(conn, p["id"], f.name, f.read_bytes(), AUTORE)
-        righe.append(f"{p['id']}: importato, {len(p['file'])} file")
-    return righe
-
-
-def main(argv: list[str] | None = None) -> None:
-    ap = argparse.ArgumentParser(prog="lab.conti", description=__doc__,
-                                 formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument("--prova", action="store_true", help="stampa il piano e non scrive niente")
-    ap.add_argument("--cartella", type=Path, default=LIVE)
-    a = ap.parse_args(argv)
-    pl = piano(a.cartella)
-    for p in pl:
-        print(f"{p['id']}: {p['corpo']['prop']} · {p['corpo']['esito']} · "
-              + ", ".join(f"{v['slug']} {v['micro']:g}" for v in p["corpo"]["strategie"])
-              + f" · {len(p['file'])} file")
-    if a.prova:
-        return
-    with db.connetti() as c:
-        db.migra(c)
-        for riga in importa(c, pl):
-            print(riga)
-
-
-if __name__ == "__main__":
-    main()

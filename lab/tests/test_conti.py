@@ -1,17 +1,34 @@
-"""I conti nel Lab (02/12/2026): l'import di multicharts/live, le versioni, i file, i totali e chi li vede."""
+"""I conti nel Lab (02/12/2026): le versioni, i file, i totali e chi li vede.
+
+Il conto DPB è quello vero dell'archivio multicharts/live (importato il 02/12, cartella eliminata l'08/12): qui si
+riapre con gli stessi numeri e sei file finti con gli stessi nomi."""
 import pytest
 from fastapi.testclient import TestClient
 
 from lab import archivio
-from lab import catena, conti, storico
+from lab import catena, conti, impostazioni, storico
 from lab.semina import TRADING_LAB, semina
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
-pytestmark = pytest.mark.skipif(not (conti.LIVE / "conti.csv").exists() or
-                                not archivio.disponibile(),
-                                reason="servono multicharts/live e i report di multicharts/strategies")
+pytestmark = pytest.mark.skipif(not archivio.disponibile(), reason="servono i report di MultiCharts nel Lab")
 M, A = "m" * 32, "a" * 32
 DPB = "2026-10-26_lucidflex50k_dpb"
+DPB_CORPO = {"prop": "lucidflex_50k", "strategie": [{"slug": "drift_pullback", "micro": 2.0}], "acquisto": "2026-10-26",
+             "inizio": "2026-10-27", "fine": "2026-11-02", "esito": "fail", "costo_usd": 80.5, "attivazione_usd": 0.0,
+             "trade": 15, "vinti": 6, "pnl_lordo_usd": -1841.5, "pnl_netto_usd": -1871.0, "payout_usd": 0.0,
+             "nota": "BREACHED sulla dashboard: MLL toccato il 02/11 alle 10:11:11 CT"}
+DPB_FILE = {"dashboard_breached.png": b"\x89PNG breached", "dashboard_dettaglio.png": b"\x89PNG dettaglio",
+            "logs.csv": b"log\n", "note.md": b"# note\n", "ordini.csv": b"ordini\n",
+            "report_grafico_2026-10-26_2026-11-03.xlsx": b"PK report"}
+
+
+def apri_dpb(conn):
+    """Il conto DPB come lo aveva importato lab.conti da multicharts/live."""
+    pe = impostazioni.ultima(conn, "prop_eval")
+    corpo = DPB_CORPO | {"book_versione": None, "prop_eval_versione": pe["versione"]}
+    conti.apri(conn, DPB, "prop", corpo, "il conto DPB dell'archivio", "mario")
+    for nome, dati in DPB_FILE.items():
+        conti.carica_file(conn, DPB, nome, dati, "mario")
 
 
 @pytest.fixture
@@ -21,11 +38,8 @@ def lab(conn):
     return conn
 
 
-def test_l_import_di_multicharts_live(lab):
-    pl = conti.piano()
-    assert [p["id"] for p in pl] == [DPB]
-    assert conti.importa(lab, pl) == [f"{DPB}: importato, 6 file"]
-    assert conti.importa(lab, conti.piano()) == [f"{DPB}: già nel Lab, saltato"]          # si può rilanciare
+def test_il_conto_dpb(lab):
+    apri_dpb(lab)
     c = conti.leggi(lab, DPB)
     corpo = c["versione"]["corpo"]
     assert c["destinazione"] == "prop" and corpo["prop"] == "lucidflex_50k" and corpo["esito"] == "fail"
@@ -35,7 +49,7 @@ def test_l_import_di_multicharts_live(lab):
     tipi = sorted(f["tipo"] for f in c["file"])
     assert tipi == ["dashboard", "dashboard", "log", "note", "ordini", "report"]
     nome, dati = conti.file(lab, DPB, c["file"][0]["id"])
-    assert dati == (conti.LIVE / DPB / nome).read_bytes()
+    assert dati == DPB_FILE[nome]
     t = conti.elenco(lab, "prop")["totali"]
     assert (t["conti"], t["decisi"], t["passati"], t["pass_rate"]) == (1, 1, 0, 0.0)
     assert (t["guadagno_usd"], t["pnl_netto_usd"], t["aperti"]) == (-80.5, -1871.0, 0)
@@ -90,7 +104,7 @@ def test_api(lab, db_url, monkeypatch):
         monkeypatch.setenv(k, v)
     from lab.api import app
     hm, ha = {"Authorization": f"Bearer {M}"}, {"Authorization": f"Bearer {A}"}
-    conti.importa(lab, conti.piano())
+    apri_dpb(lab)
     with TestClient(app) as c:
         assert c.get("/api/conti", headers=ha).status_code == 403
         assert c.get("/api/eventi?catena=conti", headers=ha).status_code == 403
