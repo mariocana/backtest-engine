@@ -658,6 +658,30 @@ rimetterlo al posto di `lab`: fermare il Lab (`docker compose stop lab`), `dropd
 lab`, lo stesso `pg_restore` su `lab`, poi `docker compose start lab`. Provato il 05/12/2026 sul primo export (391
 MB, 36 secondi): le 24 tabelle con gli stessi conteggi e le quattro catene valide, con lo stesso ultimo hash.
 
+## Il modello in avanti (09/12/2026, fase 1 del piano del live)
+
+`lab/modello.py`, tabelle in `migrazioni/017_modello.sql`. Ogni strategia del book rifatta dal motore sui dati
+nuovi, dal giorno in cui è entrata nel book: i suoi trade sono il modello contro cui le fasi 2 e 3 confrontano i
+conti.
+
+- **Le voci** vengono dalla storia del book: un modello per strategia, versione del python e ingresso nel book
+  (`attivo_dal`, o `deciso_il`, della prima versione che la contiene). Se una versione del book la toglie, il
+  modello si ferma il giorno prima. Il Lab legge il book, non lo scrive.
+- **Un giro** rifà tutto da `dal` all'ultimo giorno completo dei dati, nel processo separato delle run (tipo
+  `modello` dell'esecutore), con i parametri di default del codice. Il thread `lab-modello` controlla ogni 10
+  minuti l'impronta dei dati di ogni strategia e rifà il giro solo se è cambiata (o se è cambiato il book). A mano:
+  `python -m lab.modello [--forza]`.
+- **Il passato non cambia in silenzio:** un trade chiuso nel giro prima che ora manca, è nuovo o ha uscita, lato o
+  punti diversi fa l'esito `cambiato`, con la lista. Il confronto è sui punti: a ogni rollover i contratti continui
+  aggiustati spostano i prezzi, non i punti.
+- **Crudo:** prezzi e punti, senza costi né slippage (li mettono le fasi che confrontano, con il perimetro). La
+  posizione ancora aperta all'ultima barra sta nel giro (`aperti`), non tra i trade.
+- **La replica:** il modello dice se il python ha una replica di MultiCharts registrata nel Lab (VaultBreak v8 sì,
+  con `lab.python_storico`); DPB, OBO e Gold pct1 hanno il python dello storico, calibrato fuori dal Lab.
+- **VaultBreak v8:** nel Lab è intraday e il motore chiude a fine sessione; in MultiCharts tiene la posizione nei
+  festivi a sessione corta (circa 8 trade su 1.607 nel backtest). Nelle fasi 2 e 3 sono differenze note.
+- API: `GET /api/modello` (ogni modello con l'ultimo giro), `GET /api/modello/giro/{id}/trade`. Sola aggiunta.
+
 ## Variabili
 
 | Variabile | Cosa |

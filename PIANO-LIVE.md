@@ -123,8 +123,12 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 - **Cosa:** ogni giorno il motore fa girare ogni versione del book (e poi del portafoglio live) sui dati nuovi, dal
   giorno in cui è entrata. I suoi trade si salvano: sono "il modello" contro cui si confronta tutto.
 - **Dove:** Lab (una tabella nuova e un lavoro giornaliero); le barre di ogni giorno arrivano dalla fase 0a.
-- **Da verificare:** quali versioni hanno il Python nel motore. DPB e OBO sì; Gold pct1 e VaultBreak v8 da
-  controllare. Senza Python il modello non c'è.
+- **Stato (09/12/2026): fatta.** `lab/modello.py` e la migrazione 017: un modello per strategia, versione del python
+  e ingresso nel book; il giro si rifà quando cambiano i dati, il passato cambiato si segna ("cambiato"), la
+  posizione aperta resta a parte; `GET /api/modello`. Niente schermata: la mostra la fase 3.
+- **Il Python nel motore (09/12/2026):** ce l'hanno tutte e quattro le strategie del book. DPB, OBO e Gold pct1
+  dall'import dello storico; VaultBreak v8 attaccato il 09/12 con `lab.python_storico`, dopo la replica sui report
+  MultiCharts (IS 1.124/1.124 trade, netto +0,8%; OOS 482/482, +0,3%).
 
 ## Fase 2. I trade reali
 - **Cosa:** i trade veri per strategia e per conto, non solo l'equity a intervalli fissi.
@@ -139,7 +143,7 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   - per ogni versione attiva, 2.000 percorsi del backtest fatti con blocchi di 5 sessioni, presi dalla storia
     prima dell'ingresso e lunghi quanto le sessioni dal vivo;
   - il percentile del modello e quello dei conti (il conto mediano del giorno);
-  - lo stato: Holding, oppure Watch sotto il 25°, Review sotto il 10°, Bench sotto il 5°;
+  - lo stato: buona, avviso o critica, con le soglie della decisione f; "in rodaggio" fino ai primi 20 trade;
   - il grafico a ventaglio (banda del 90%, metà centrale, mediana, modello, conti), la tabella giorno per giorno
     (modello, conti, differenza) e il riepilogo di tutte le strategie.
   - dal video dell'08/12 (il "Live against the Monte Carlo" del Prop Desk), per trade oltre che per giorno:
@@ -157,7 +161,7 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
     P&L diviso per i micro;
   - **live:** di solito un conto che dura.
 
-  Bench vuol dire cose diverse: nel prop Mario può togliere la versione dal book; nel live si lega a scalini e
+  Critica vuol dire cose diverse: nel prop Mario può togliere la versione dal book; nel live si lega a scalini e
   spegnimento di `verifica_live` (decisione b). Il Paperlab (fase 8) è un'altra cosa: lì "paper" sono i genomi
   senza soldi, con stati propri, fuori da tutti e due i tab.
 - **Regola:** il Lab calcola lo stato e decide Mario. La sentinella manda su Telegram un avviso quando una strategia
@@ -166,9 +170,7 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   scrivono nel perimetro prima di partire, per prop e live, e non si cambiano guardando una strategia in difficoltà.
   Nel video la regola è: le strategie critiche e in avviso non girano, e rientrano quando tornano buone. Da noi
   resta a Mario (togliere o rimettere la versione nel book), con la proposta del Lab.
-- **Da decidere** (decisione f): percentili e finestre degli stati; se il ricampionamento è per trade (come il
-  video) o a blocchi di 5 sessioni (come sopra); da quando si contano i trade "dal vivo": dall'ingresso nel book
-  (consigliato) o dalla fine dell'OOS, come fa il video.
+- **Soglie, ricampionamento e da quando si conta:** decisione f (09/12).
 
 ## Fase 4. Il rendimento del book e lo scarto dal backtest (FABLE)
 - **Cosa:**
@@ -258,8 +260,8 @@ Decise il 09/12/2026:
   stringe le linee).
 - **VaultBreak v8 senza Python:** si scrive `strategie/vb8.py` dal suo EasyLanguage, con la replica sui report
   MultiCharts come prova (`calibra.py`: 90% dei trade, net entro il 10%). Serve per la fase 1. Il coder di `/lab` non
-  può: VaultBreak v8 è nello storico, che il Lab tiene in sola lettura. Attaccarlo alla strategia nel Lab è un passo
-  a parte, da decidere.
+  può: VaultBreak v8 è nello storico, che il Lab tiene in sola lettura. Fatto il 09/12: `lab.python_storico` attacca
+  il Python a una strategia dello storico solo se la replica passa su tutti i report MC IS e OOS.
 - **a. I trade reali:** un expert in MultiCharts dedicato solo al monitoraggio (si estende `live_monitoring`), così
   il codice delle strategie in produzione non si tocca. Scrive ogni cambio di posizione per conto e simbolo (ora,
   quantità, prezzo); il Lab attribuisce i fill alle strategie confrontandoli con i trade del modello in avanti

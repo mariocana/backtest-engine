@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica"|"modello", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -37,8 +37,9 @@ def _carica(testo: str, cartella: Path):
     return mod
 
 
-def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1):
-    """Come esegui.gira(), con `st` già pronto (classe compresa)."""
+def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False):
+    """Come esegui.gira(), con `st` già pronto (classe compresa). con_fine: anche il trade ancora aperto
+    all'ultima barra (nome_out "FINE"), per il modello in avanti."""
     import dati
     from motore import Motore
     caldo = dal - dt.timedelta(days=st["riscaldamento"])
@@ -47,7 +48,7 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1):
     m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
                esci_a_chiusura=not st.get("notte", False), molt=molt)
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
-    return [t for t in tr if t.nome_out != "FINE"], s.p
+    return [t for t in tr if con_fine or t.nome_out != "FINE"], s.p
 
 
 def esegui(req: dict, cartella: Path) -> dict:
@@ -62,6 +63,24 @@ def esegui(req: dict, cartella: Path) -> dict:
     ignoti = sorted(set(req["parametri"]) - set(default))
     if ignoti:
         raise ValueError(f"parametri che la strategia non ha: {ignoti}; i suoi sono {sorted(default)}")
+
+    if req["tipo"] == "modello":                    # il modello in avanti (lab/modello.py): dal giorno d'ingresso
+        ultimo = dati.ultimo_giorno(m["simbolo"])   # nel book all'ultimo giorno completo, o a quando ne è uscito
+        if ultimo is None:
+            raise ValueError(f"nessun dato per {m['simbolo']}")
+        dal, al = dt.date.fromisoformat(req["dal"]), ultimo - dt.timedelta(days=1)
+        if req.get("al"):
+            al = min(al, dt.date.fromisoformat(req["al"]))
+        if al < dal:
+            return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": {}, "report": [], "trade": [],
+                    "aperti": []}
+        tutti, usati = _gira(st, dal, al, req["parametri"], con_fine=True)
+        riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": t.qta, "p_in": t.p_in,
+                          "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out,
+                          "nome_out": t.nome_out}
+        return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": [],
+                "trade": [riga(t) for t in tutti if t.nome_out != "FINE"],
+                "aperti": [riga(t) for t in tutti if t.nome_out == "FINE"]}   # p_out: l'ultimo prezzo
 
     if req["tipo"] in ("s1", "oos"):                 # come esegui.finestra('s1') e ('oos')
         ultimo = dati.ultimo_giorno(m["simbolo"])

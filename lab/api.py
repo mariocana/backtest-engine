@@ -110,7 +110,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, db, sentinella, esporta, esporta_db, impostazioni, ingressi, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -136,13 +136,17 @@ async def ciclo(app: FastAPI):
     if os.environ.get("LAB_WORKER", "1") != "0":
         lavoratore = threading.Thread(target=run.ciclo, args=(app.state.pool, ferma), name="lab-run", daemon=True)
         lavoratore.start()
+    mod = None
+    if os.environ.get("LAB_WORKER", "1") != "0":   # il modello in avanti (lab/modello.py): quando cambiano i dati
+        mod = threading.Thread(target=modello.ciclo, args=(app.state.pool, ferma), name="lab-modello", daemon=True)
+        mod.start()
     sent = None
     if sentinella.configurata():                # regole.json e diario della sentinella, dal bridge (lab/sentinella.py)
         sent = threading.Thread(target=sentinella.ciclo, args=(app.state.pool, ferma), name="lab-sentinella", daemon=True)
         sent.start()
     yield
     ferma.set()
-    for t in (lavoratore, sent):
+    for t in (lavoratore, mod, sent):
         if t:
             t.join(timeout=10)
     app.state.pool.close()
@@ -483,6 +487,17 @@ def conti_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn, destinazione: 
 @app.get("/api/sentinella")
 def sentinella_stato(r: Annotated[str, Depends(solo_mario)], c: Conn):
     return sentinella.stato(c)
+
+
+@app.get("/api/modello")
+def modello_elenco(r: Numeri, c: Conn):
+    """Il modello in avanti: ogni strategia del book con il suo ultimo giro."""
+    return {"modelli": modello.elenco(c), "thread": modello._ULTIMO}
+
+
+@app.get("/api/modello/giro/{giro_id}/trade")
+def modello_trade(giro_id: int, r: Numeri, c: Conn):
+    return {"giro_id": giro_id, "trade": modello.trade(c, giro_id)}
 
 
 @app.get("/api/bridge")

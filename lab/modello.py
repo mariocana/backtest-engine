@@ -1,0 +1,228 @@
+"""Il modello in avanti (fase 1 del piano del live): ogni strategia del book rifatta dal motore sui dati nuovi,
+dal giorno in cui è entrata nel book. I suoi trade sono "il modello" contro cui le fasi 2 e 3 confrontano i conti.
+
+- Le voci vengono dalla storia del book: un modello per (strategia, versione del python, ingresso nel book).
+  L'ingresso è `attivo_dal` (o `deciso_il`) della prima versione del book che la contiene; se una versione
+  successiva la toglie, il modello si ferma il giorno prima di quella versione. Il Lab non salva il book: lo legge.
+- Un giro rifà tutto da `dal` (con il riscaldamento della strategia) all'ultimo giorno completo dei dati, nel
+  processo separato delle run (run.in_processo, tipo "modello"), con i parametri di default del codice.
+- Si rifà solo quando cambiano i dati della strategia (l'impronta del datalake) o il punto di arrivo: lo fa il
+  thread del Lab ogni OGNI_S secondi, `python -m lab.modello` a mano.
+- Il passato non cambia in silenzio: un trade chiuso nel giro prima che ora manca o ha uscita, lato o punti
+  diversi fa l'esito "cambiato", con la lista. Con i contratti continui aggiustati i prezzi si spostano a ogni
+  rollover, i punti no: per questo il confronto è sui punti.
+- `replica` dice se il python ha una replica di MultiCharts registrata nel Lab (lab/python_storico.py). Il python
+  di DPB, OBO e Gold pct1 è entrato con lo storico, calibrato fuori dal Lab: il modello lo dice invece di darlo
+  per verificato.
+
+Tabelle: lab/migrazioni/017_modello.sql.
+"""
+from __future__ import annotations
+
+import argparse
+import datetime as dt
+import json
+import logging
+import threading
+
+import psycopg
+
+from lab import impostazioni, run, strategie
+from lab.strategie import NonTrovata
+
+log = logging.getLogger("lab.modello")
+OGNI_S = 600.0
+BLOCCO = 0x6D6F64656C6C6F                       # pg_advisory_lock: un giro alla volta, anche con più processi
+_ULTIMO: dict = {}                                # l'ultimo giro del thread
+
+
+def voci(conn: psycopg.Connection) -> list[dict]:
+    """[{slug, dal, fino}] dalla storia del book, in ordine di versione. fino: la data della versione che l'ha
+    tolta (il modello si ferma il giorno prima), None se è nel book in vigore."""
+    aperte: dict[str, str] = {}
+    out = []
+    for r in impostazioni.storia(conn, "book"):
+        corpo = impostazioni.versione(conn, "book", r["versione"])["corpo"]
+        d = str(corpo.get("attivo_dal") or corpo["deciso_il"])
+        dentro = [v["slug"] for v in corpo["strategie"]]
+        for s in list(aperte):
+            if s not in dentro:
+                out.append({"slug": s, "dal": aperte.pop(s), "fino": d})
+        for s in dentro:
+            aperte.setdefault(s, d)
+    return out + [{"slug": s, "dal": d, "fino": None} for s, d in aperte.items()]
+
+
+def replica(conn: psycopg.Connection, slug: str, versione: int) -> dict:
+    for e in reversed(strategie.eventi(conn, slug)):
+        if e.get("kind") == "codice" and e.get("linguaggio") == "python" and e.get("versione") == versione \
+                and e.get("replica"):
+            return {"registrata": True, "report": [
+                {k: x.get(k) for k in ("nome_file", "fase", "quota", "scarto", "ok")} for x in e["replica"]]}
+    return {"registrata": False,
+            "nota": "nessuna replica di MultiCharts registrata nel Lab per questo python (entrato con lo storico)"}
+
+
+def _modello(conn: psycopg.Connection, slug: str, k: dict, dal: str) -> int:
+    r = conn.execute("SELECT id FROM modello WHERE slug = %s AND codice_versione = %s AND dal = %s",
+                     (slug, k["versione"], dal)).fetchone()
+    if r:
+        return r[0]
+    return conn.execute(
+        "INSERT INTO modello (slug, codice_versione, dal, motore, replica) VALUES (%s,%s,%s,%s,%s) RETURNING id",
+        (slug, k["versione"], dal, json.dumps(k["motore"]), json.dumps(replica(conn, slug, k["versione"])))
+    ).fetchone()[0]
+
+
+def _ultimo_giro(conn: psycopg.Connection, mid: int, solo_buoni: bool = False) -> dict | None:
+    r = conn.execute("SELECT id, fino, al, impronta, esito FROM modello_giro WHERE modello_id = %s"
+                     + (" AND esito <> 'errore'" if solo_buoni else "") + " ORDER BY id DESC LIMIT 1",
+                     (mid,)).fetchone()
+    return None if r is None else {"id": r[0], "fino": r[1] and r[1].isoformat(), "al": r[2] and r[2].isoformat(),
+                                    "impronta": r[3], "esito": r[4]}
+
+
+def _firma(impronta) -> list:
+    return sorted((x.get("nome"), x.get("sha256")) for x in (impronta or []))
+
+
+def _punti(t: dict) -> float:
+    return (t["p_out"] - t["p_in"]) * t["lato"] * t["qta"]
+
+
+def trade(conn: psycopg.Connection, giro_id: int) -> list[dict]:
+    return [{"t_in": a.isoformat(), "lato": b, "qta": c, "p_in": float(d), "t_out": e.isoformat(), "p_out": float(f),
+             "nome_out": g, "punti": float(h)}
+            for a, b, c, d, e, f, g, h in conn.execute(
+                "SELECT t_in, lato, qta, p_in, t_out, p_out, nome_out, punti FROM modello_trade WHERE giro_id = %s "
+                "ORDER BY n", (giro_id,))]
+
+
+def cambiati(prima: list[dict], ora: list[dict], al_prima: str) -> list[str]:
+    """I trade chiusi fino al giorno del giro prima che ora mancano, sono nuovi o hanno uscita, quantità o punti
+    diversi. Chiave: ora d'ingresso e lato."""
+    chiave = lambda t: (t["t_in"][:16], t["lato"])
+    firma = lambda t: (t["t_out"][:16], t["qta"], round(_punti(t), 6))
+    a = {chiave(t): t for t in prima}
+    b = {chiave(t): t for t in ora if t["t_out"][:10] <= al_prima}
+    out = []
+    for k in sorted(set(a) | set(b)):
+        if k not in b:
+            out.append(f"{k[0]} lato {k[1]:+d}: c'era, ora non c'è")
+        elif k not in a:
+            out.append(f"{k[0]} lato {k[1]:+d}: non c'era, ora c'è")
+        elif firma(a[k]) != firma(b[k]):
+            out.append(f"{k[0]} lato {k[1]:+d}: uscita {a[k]['t_out'][:16]} → {b[k]['t_out'][:16]}, "
+                       f"punti {_punti(a[k]):+.2f} → {_punti(b[k]):+.2f}")
+    return out
+
+
+def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
+    """Un giro di una voce. Ritorna {slug, giro_id|None, esito, motivo}."""
+    slug = voce["slug"]
+    try:
+        k = strategie.codice(conn, slug, "python")
+    except NonTrovata:
+        return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": "nessun python nel motore"}
+    mid = _modello(conn, slug, k, voce["dal"])
+    sim = k["motore"]["simbolo"]
+    fino = voce["fino"]
+    al_max = (dt.date.fromisoformat(fino) - dt.timedelta(days=1)).isoformat() if fino else None
+    prec = _ultimo_giro(conn, mid)
+    if not forza and prec is not None and fino and prec["fino"] == fino and prec["al"] == al_max:
+        return {"slug": slug, "giro_id": prec["id"], "esito": "uguale", "motivo": "uscita dal book: modello chiuso"}
+    if not forza and prec is not None:
+        from lab import dati_lake
+        try:
+            ora = dati_lake.prepara(sim)
+        except dati_lake.ErroreDati as e:
+            return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": f"dati: {e}"}
+        if prec["fino"] == fino and _firma(prec["impronta"]) == _firma(ora):
+            return {"slug": slug, "giro_id": prec["id"], "esito": "uguale", "motivo": "dati e book come prima"}
+
+    req = {"tipo": "modello", "codice": k["testo"], "motore": k["motore"], "parametri": {}, "nome": slug,
+           "dal": voce["dal"], "al": al_max, "s1_giorni": None, "memoria_max": run.MEMORIA_MAX}
+    ris, impronta, _ = run.in_processo(req, sim, f"modello_{slug}_")
+    commit = run._commit_motore()
+    with conn.transaction():
+        if not ris.get("ok"):
+            (gid,) = conn.execute(
+                "INSERT INTO modello_giro (modello_id, fino, impronta, commit_motore, esito, errore) "
+                "VALUES (%s,%s,%s,%s,'errore',%s) RETURNING id",
+                (mid, fino, json.dumps(impronta), commit, str(ris.get("errore"))[:4000])).fetchone()
+            return {"slug": slug, "giro_id": gid, "esito": "errore", "motivo": ris.get("errore")}
+        chiusi = [t for t in ris["trade"] if t["t_out"]]
+        buono = _ultimo_giro(conn, mid, solo_buoni=True)
+        diff = cambiati(trade(conn, buono["id"]), chiusi, buono["al"]) if buono and buono["al"] else []
+        (gid,) = conn.execute(
+            "INSERT INTO modello_giro (modello_id, fino, al, impronta, commit_motore, esito, trade, punti, aperti, "
+            "cambiati) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
+            (mid, fino, ris["al"], json.dumps(impronta), commit, "cambiato" if diff else "ok", len(chiusi),
+             round(sum(_punti(t) for t in chiusi), 6), json.dumps(ris.get("aperti", [])), json.dumps(diff))
+        ).fetchone()
+        with conn.cursor() as cur:
+            cur.executemany(
+                "INSERT INTO modello_trade (giro_id, n, lato, qta, t_in, p_in, t_out, p_out, nome_out, punti) "
+                "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
+                [(gid, i + 1, t["lato"], t["qta"], t["t_in"], t["p_in"], t["t_out"], t["p_out"], t.get("nome_out"),
+                  _punti(t)) for i, t in enumerate(chiusi)])
+    if diff:
+        log.warning("modello %s: %d trade del passato cambiati", slug, len(diff))
+    return {"slug": slug, "giro_id": gid, "esito": "cambiato" if diff else "ok", "motivo": None}
+
+
+def aggiorna(conn: psycopg.Connection, forza: bool = False) -> list[dict]:
+    """Tutte le voci del book. Un giro alla volta (advisory lock): se un altro processo sta girando, niente."""
+    (preso,) = conn.execute("SELECT pg_try_advisory_lock(%s)", (BLOCCO,)).fetchone()
+    if not preso:
+        return [{"slug": None, "giro_id": None, "esito": "saltato", "motivo": "un altro giro è in corso"}]
+    try:
+        return [gira(conn, v, forza) for v in voci(conn)]
+    finally:
+        conn.execute("SELECT pg_advisory_unlock(%s)", (BLOCCO,))
+
+
+def elenco(conn: psycopg.Connection) -> list[dict]:
+    """Per l'API: ogni modello con il suo ultimo giro (e l'ultimo buono, se l'ultimo è un errore)."""
+    out = []
+    for mid, slug, ver, dal, rep, creato in conn.execute(
+            "SELECT id, slug, codice_versione, dal, replica, creato_il FROM modello ORDER BY slug, id"):
+        ult = conn.execute(
+            "SELECT id, fino, al, esito, errore, trade, punti, aperti, cambiati, commit_motore, creato_il "
+            "FROM modello_giro WHERE modello_id = %s ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
+        g = None if ult is None else {
+            "id": ult[0], "fino": ult[1] and ult[1].isoformat(), "al": ult[2] and ult[2].isoformat(),
+            "esito": ult[3], "errore": ult[4], "trade": ult[5], "punti": float(ult[6]), "aperti": ult[7],
+            "cambiati": ult[8], "commit_motore": ult[9], "il": ult[10].isoformat()}
+        buono = _ultimo_giro(conn, mid, solo_buoni=True)
+        out.append({"id": mid, "slug": slug, "codice_versione": ver, "dal": dal.isoformat(), "replica": rep,
+                    "creato_il": creato.isoformat(), "ultimo_giro": g, "ultimo_buono": buono and buono["id"]})
+    return out
+
+
+def ciclo(pool, ferma: threading.Event, ogni_s: float = OGNI_S) -> None:
+    """Il thread del Lab: ogni OGNI_S secondi controlla se i dati delle strategie del book sono cambiati."""
+    while not ferma.is_set():
+        ora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
+        try:
+            with pool.connection() as c:
+                _ULTIMO.update(ts=ora, esito=aggiorna(c), errore=None)
+        except Exception as e:                       # un errore non ferma il Lab: si riprova al giro dopo
+            log.warning("modello: %s", e)
+            _ULTIMO.update(ts=ora, errore=f"{type(e).__name__}: {e}")
+        ferma.wait(ogni_s)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="lab.modello", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("--forza", action="store_true", help="rifà i giri anche se dati e book non sono cambiati")
+    a = ap.parse_args(argv)
+    from lab import db
+    with db.connetti() as c:
+        for r in aggiorna(c, a.forza):
+            print(json.dumps(r, ensure_ascii=False))
+
+
+if __name__ == "__main__":
+    main()
