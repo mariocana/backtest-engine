@@ -354,7 +354,10 @@ DATABASE_URL=... uv run python -m lab.storico             # l'import (rilanciabi
 
 **Entrano i numeri, non i log.**
 - La catena `storico`, in sola lettura: niente documenti, codice, report, run o giudizi nuovi, solo note e
-  uccisione; un nuovo tentativo è un'idea nuova con `madre=`. La voce `importata` porta stato, stadi e verdetti
+  uccisione; un nuovo tentativo è un'idea nuova con `madre=`. Un'eccezione sola (09/12/2026): il Python del
+  motore, che serve al modello in avanti, entra con `python -m lab.python_storico <slug> --da <chiave>` (`--prova`
+  per vedere la replica senza scrivere) solo se ritrova i trade di tutti i report MultiCharts IS e OOS, fino in
+  fondo: 90% dei trade e netto entro il 10%. La voce `codice` porta l'esito per report. La voce `importata` porta stato, stadi e verdetti
   di lab.py, i rappresentativi, il commit di `pipeline_status.json` e il primo commit della SPEC. Le ore delle
   voci sono quelle dell'import: non si retrodata.
 - I report `.xlsx` diventano report del Lab con i trade, segnati `importato`. La fase viene dal nome del file e

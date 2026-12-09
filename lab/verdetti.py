@@ -203,6 +203,29 @@ def giudica(conn: psycopg.Connection, slug: str, fase: str, report_id: int, auto
     return giudizio(conn, gid)
 
 
+def confronta(py: list[dict], mc: list[dict]) -> dict:
+    """I trade del motore contro quelli di MC (dict con t_in, lato, qta, p_in, t_out, p_out; t_in e t_out in ISO),
+    sui giorni coperti da tutti e due: in comune per ora d'ingresso e lato, netto in punti. Lo usano la replica
+    e il python attaccato a una strategia dello storico (lab/python_storico.py)."""
+    chiusi = lambda ts: [t for t in ts if t["t_out"]]
+    py, mc = chiusi(py), chiusi(mc)
+    if not mc:
+        raise Rifiutata("nessun trade nel report MC")
+    fine = min(py[-1]["t_out"], mc[-1]["t_out"])[:10] if py else mc[-1]["t_out"][:10]
+    mc = [t for t in mc if t["t_out"][:10] <= fine]
+    py = [t for t in py if t["t_out"][:10] <= fine]
+    chiave = lambda t: (t["t_in"], t["lato"])
+    ip, im = {chiave(t): t for t in py}, {chiave(t): t for t in mc}
+    comuni = [x for x in im if x in ip]
+    netto = lambda ts: sum((t["p_out"] - t["p_in"]) * t["lato"] * t["qta"] for t in ts)
+    n_mc, n_py = netto(mc), netto(py)
+    quota = len(comuni) / len(mc)
+    scarto = (n_py - n_mc) / abs(n_mc) if n_mc else None
+    ok = quota >= SOGLIA_REPLICA_TRADE and scarto is not None and abs(scarto) <= SOGLIA_REPLICA_NET
+    return {"mc": mc, "py": py, "comuni": comuni, "fine": fine, "netto_mc": n_mc, "netto_motore": n_py,
+            "quota": quota, "scarto": scarto, "ok": ok}
+
+
 def replica(conn: psycopg.Connection, giudizio_id: int, report_mc_id: int, autore: str) -> dict:
     """lab.py replica: il report MultiCharts che replica una fase giudicata sul report del motore. Stessi
     trade (almeno il 90% di quelli di MC, per ora d'ingresso e lato) e stesso netto (entro il 10%), sui
@@ -221,21 +244,9 @@ def replica(conn: psycopg.Connection, giudizio_id: int, report_mc_id: int, autor
             raise Rifiutata(f"il report {report_mc_id} non è un {rpy['fase']} di {g['slug']}")
         if rmc["fonte"] != "mc":
             raise Rifiutata(f"il report {report_mc_id} è del motore: la replica va fatta in MultiCharts")
-        chiusi = lambda r: [t for t in r["trade"] if t["t_out"]]
-        py, mc = chiusi(rpy), chiusi(rmc)
-        if not mc:
-            raise Rifiutata("nessun trade nel report MC")
-        fine = min(py[-1]["t_out"], mc[-1]["t_out"])[:10] if py else mc[-1]["t_out"][:10]
-        mc = [t for t in mc if t["t_out"][:10] <= fine]
-        py = [t for t in py if t["t_out"][:10] <= fine]
-        chiave = lambda t: (t["t_in"], t["lato"])
-        ip, im = {chiave(t): t for t in py}, {chiave(t): t for t in mc}
-        comuni = [x for x in im if x in ip]
-        netto = lambda ts: sum((t["p_out"] - t["p_in"]) * t["lato"] * t["qta"] for t in ts)
-        n_mc, n_py = netto(mc), netto(py)
-        quota = len(comuni) / len(mc)
-        scarto = (n_py - n_mc) / abs(n_mc) if n_mc else None
-        ok = quota >= SOGLIA_REPLICA_TRADE and scarto is not None and abs(scarto) <= SOGLIA_REPLICA_NET
+        c = confronta(rpy["trade"], rmc["trade"])
+        mc, py, comuni, fine, n_mc, n_py, quota, scarto, ok = (c[k] for k in (
+            "mc", "py", "comuni", "fine", "netto_mc", "netto_motore", "quota", "scarto", "ok"))
         testo = "\n".join([
             f"REPLICA {g['fase']} di {g['slug']} fino al {fine}",
             f"  motore: {rpy['nome_file']}", f"  MultiCharts: {rmc['nome_file']}",

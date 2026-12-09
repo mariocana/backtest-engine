@@ -1,0 +1,62 @@
+"""SetStopLoss / SetProfitTarget nel motore: attivi gia' sulla barra d'ingresso, come in MultiCharts, ma solo
+per gli ingressi a mercato (un ingresso a stop o limite dentro la barra li prende dalla barra dopo)."""
+import datetime as dt
+
+from dati import Barra
+from motore import Motore
+
+T0 = dt.datetime(2024, 1, 8, 9, 0)
+
+
+def _barra(k, *minuti):
+    """Una barra da 30 minuti fatta di minuti (o, h, l, c)."""
+    sub = list(minuti)
+    return Barra(T0 + dt.timedelta(minutes=30 * k), sub[0][0], max(m[1] for m in sub), min(m[2] for m in sub),
+                 sub[-1][3], 1, sub)
+
+
+class _Entra:
+    def __init__(self, tipo, prezzo=None, stop=3.0, target=None):
+        self.tipo, self.prezzo, self.stop, self.target = tipo, prezzo, stop, target
+        self.p = {}
+
+    def su_barra(self, ctx):
+        if ctx.market_position == 0 and not ctx.chiusi:
+            ctx.buy("L", 1, self.prezzo, self.tipo)
+        ctx.set_stop_loss(self.stop)
+        if self.target:
+            ctx.set_profit_target(self.target)
+
+
+def test_ingresso_a_mercato_stop_gia_sulla_barra_d_ingresso():
+    barre = [_barra(0, (100, 100.5, 99.5, 100)),
+             _barra(1, (100, 100.25, 98, 98.5), (98.5, 98.5, 96, 96.5)),      # entra a 100, lo stop a 97 scatta qui
+             _barra(2, (96.5, 97, 96, 96.75))]
+    tr = Motore(barre, _Entra("mercato"), esci_a_chiusura=False).gira()
+    assert [(x.p_in, x.nome_out, x.p_out, x.t_out) for x in tr] == [(100, "StopLoss", 97, barre[1].t)]
+
+
+def test_ingresso_a_mercato_target_gia_sulla_barra_d_ingresso():
+    barre = [_barra(0, (100, 100.5, 99.5, 100)),
+             _barra(1, (100, 104.5, 99.75, 104)),                            # entra a 100, il target a 104 scatta qui
+             _barra(2, (104, 104.25, 103, 103.5))]
+    tr = Motore(barre, _Entra("mercato", target=4.0), esci_a_chiusura=False).gira()
+    assert [(x.nome_out, x.p_out, x.t_out) for x in tr] == [("ProfitTarget", 104, barre[1].t)]
+
+
+def test_ingresso_a_stop_li_prende_dalla_barra_dopo():
+    barre = [_barra(0, (100, 100.5, 99.5, 100)),
+             _barra(1, (100, 102, 100, 101.5), (101.5, 101.5, 97, 97.5)),     # entra a 101, scende a 97: nessuno stop
+             _barra(2, (97.5, 97.75, 96, 96.5))]                              # qui lo stop a 98: apre gia' sotto
+    tr = Motore(barre, _Entra("stop", prezzo=101.0), esci_a_chiusura=False).gira()
+    assert [(x.p_in, x.nome_out, x.p_out, x.t_out) for x in tr] == [(101, "StopLoss", 97.5, barre[2].t)]
+
+
+def test_senza_set_stop_loss_niente_uscite_speciali():
+    class _Solo(_Entra):
+        def su_barra(self, ctx):
+            if ctx.market_position == 0 and not ctx.chiusi:
+                ctx.buy("L", 1)
+    barre = [_barra(0, (100, 100.5, 99.5, 100)), _barra(1, (100, 100, 90, 91)), _barra(2, (91, 92, 90, 91))]
+    tr = Motore(barre, _Solo("mercato"), esci_a_chiusura=False).gira()
+    assert [x.nome_out for x in tr] == ["FINE"]

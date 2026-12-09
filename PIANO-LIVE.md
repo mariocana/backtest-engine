@@ -3,7 +3,8 @@
 Scritto il 02/12/2026. **Si parte quando Mario compra la prop**: la fase 0b ha bisogno di un conto vero (o demo)
 Rithmic. La fase 0a (lo scambio dei dati, aggiunta il 05/12/2026) no: le serve solo il VPS con MultiCharts. Fonte
 delle funzioni da ricostruire: `~/Desktop/desk2.0/ANALISI-PROGRAMMI.md` (Lab Terminal, BSS Desk, FABLE, hub), con i
-fotogrammi in `riferimenti/`.
+fotogrammi in `riferimenti/`. Aggiunto l'08/12/2026 quello che serviva dal video "How to scale a $500k Funded"
+(il Prop Desk del corso, trascrizione in `riferimenti/trascrizioni/scale_500k_funded.txt`): nelle fasi 3 e 5b.
 
 Già fatto (fino al punto 8, 02/12/2026): Lab con catena, versioni, verdetti s1/IS/OOS e storico; simulatore delle
 prop; book, prova d'ingresso e gate marginale; conti nel Lab; `live-sentinel` (connettore MultiCharts, sentinella,
@@ -127,9 +128,10 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 
 ## Fase 2. I trade reali
 - **Cosa:** i trade veri per strategia e per conto, non solo l'equity a intervalli fissi.
-- **Come** (decisione a): ogni strategia in MultiCharts scrive i suoi trade in un file; il contratto dei connettori
-  passa a v2 con un nuovo tipo di riga "trade"; la sentinella li passa nel diario; il Lab li importa legati a conto e
-  versione.
+- **Come** (decisione a, 09/12): un expert di monitoraggio in MultiCharts (si estende `live_monitoring`) scrive
+  ogni cambio di posizione per conto e simbolo; il contratto dei connettori passa a v2 con un tipo di riga "fill";
+  la sentinella li passa nel diario; il Lab li attribuisce alle strategie con il modello in avanti (fase 1) e li
+  lega a conto e versione. Il codice delle strategie in produzione non si tocca.
 - **Dove:** connettore MultiCharts, sentinella, Lab.
 
 ## Fase 3. Il forward test contro il backtest (Desk → Strategies)
@@ -140,6 +142,13 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   - lo stato: Holding, oppure Watch sotto il 25°, Review sotto il 10°, Bench sotto il 5°;
   - il grafico a ventaglio (banda del 90%, metà centrale, mediana, modello, conti), la tabella giorno per giorno
     (modello, conti, differenza) e il riepilogo di tutte le strategie.
+  - dal video dell'08/12 (il "Live against the Monte Carlo" del Prop Desk), per trade oltre che per giorno:
+    - **il drawdown dall'ultimo massimo** contro due linee, avviso e critico, prese da 10.000 estrazioni dei trade
+      OOS (per esempio il 95° e il 99° percentile), con quanto tempo il backtest passa in ciascuna zona;
+    - **la matrice degli ultimi 10, 20, 30, 50 e 100 trade:** il P&L dal vivo, il 5°, la mediana e il 95° delle
+      estrazioni, e il percentile, con la barra colorata;
+    - **lo stato attuale e il confronto con il backtest** (trade, % vinti, media per trade, profit factor, drawdown
+      peggiore) in un riquadro solo.
 - **Dove:** Lab (calcolo e stato); tab Prop e Live.
 - **Un calcolo comune, mostrato in ciascun tab** (niente tab comune): un solo modulo del Lab, per versione e per
   destinazione. Il confronto modello contro backtest è lo stesso per prop e live; cambiano le versioni (book in
@@ -153,6 +162,13 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   senza soldi, con stati propri, fuori da tutti e due i tab.
 - **Regola:** il Lab calcola lo stato e decide Mario. La sentinella manda su Telegram un avviso quando una strategia
   scende di stato.
+- **È il criterio di stop che manca:** le soglie degli stati (percentili, finestre di trade, linee del drawdown) si
+  scrivono nel perimetro prima di partire, per prop e live, e non si cambiano guardando una strategia in difficoltà.
+  Nel video la regola è: le strategie critiche e in avviso non girano, e rientrano quando tornano buone. Da noi
+  resta a Mario (togliere o rimettere la versione nel book), con la proposta del Lab.
+- **Da decidere** (decisione f): percentili e finestre degli stati; se il ricampionamento è per trade (come il
+  video) o a blocchi di 5 sessioni (come sopra); da quando si contano i trade "dal vivo": dall'ingresso nel book
+  (consigliato) o dalla fine dell'OOS, come fa il video.
 
 ## Fase 4. Il rendimento del book e lo scarto dal backtest (FABLE)
 - **Cosa:**
@@ -173,6 +189,19 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   - la size più grande che resta sicura e il conto minimo per ×1;
   - i 12 mesi tipici, il caso brutto 1 su 20, il drawdown peggiore tipico.
 - **Dove:** il simulatore del Lab e la sua pagina. Le simulazioni restano libere e contate.
+- **Dipende da:** niente, si può anticipare.
+
+## Fase 5b. Il simulatore prop più leggibile (dal video dell'08/12)
+- **Cosa:**
+  - **gli scenari della giornata** per la size scelta: il giorno peggiore, quello atteso e il migliore, dalla
+    distribuzione dei giorni del book (nel video: "il giorno peggiore che dobbiamo aspettarci è −20.000, il migliore
+    55.000, l'atteso 2.000");
+  - **il funded passo per passo:** attivazione, MLL, ciclo dei payout e, per ogni payout, la probabilità di
+    arrivarci e il giorno mediano; la probabilità di bruciare il conto prima del primo payout. Il calcolo c'è già nel
+    simulatore del funded (oggi mostra il valore atteso dei payout e i bruciati);
+  - **la size per strategia** proposta dal simulatore per prop, piano e fase (eval o funded), come l'"Optimise" del
+    video, accanto alla tabella delle size che c'è già.
+- **Dove:** il simulatore del Lab e la sua pagina, nel tab Prop.
 - **Dipende da:** niente, si può anticipare.
 
 ## Fase 6. La robustezza e il gate (Lab Terminal)
@@ -210,23 +239,34 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 2. Fasi 0b e 2 insieme (una sola uscita sul VPS, con la prop).
 3. Fasi 1 e 3: il cuore del live (la 1 può partire appena finita la 0a).
 4. Fase 4.
-5. Fase 5 (si può anticipare).
+5. Fasi 5 e 5b (si possono anticipare).
 6. Fase 6, poi 7: il tab Live è completo.
 7. Fase 8.
 
 Ogni fase si chiude con test, suite completa, ricostruzione del locale e commit.
 
 ## Decisioni di Mario, prima di partire
-- **a. Da dove arrivano i trade reali.** Consigliata la 1:
-  1. ogni strategia li scrive da MultiCharts: dato esatto e per strategia, ma è una versione nuova del codice di
-     ogni strategia, con la logica invariata;
-  2. si ricavano dalle posizioni della sentinella: non distingue due strategie sullo stesso simbolo nello stesso
-     conto (DPB e OBO);
-  3. import a mano dei report di MultiCharts nei conti: niente dal vivo.
-- **b. Gli stati del forward contro scalini e spegnimento** di `verifica_live`: tutti e due, o gli stati del video
-  al posto dello spegnimento?
-- **c. La robustezza** solo sulla finestra IS (consigliato), o anche dopo l'OOS, accettando che si guardi più volte?
-- **d. Gli intervalli della griglia:** dichiarati nella SPEC prima delle run (consigliato), o scelti dal Lab intorno
-  ai valori della versione?
-- **e. Il Paperlab:** quali pezzi può combinare (solo quelli delle strategie con il Python, o anche pezzi nuovi) e
-  su quali mercati (NQ, ES, GC).
+
+Decise il 09/12/2026:
+- **c. La robustezza:** solo sulla finestra IS; l'OOS resta guardato una volta sola.
+- **d. Gli intervalli della griglia:** scritti nella SPEC prima delle run.
+- **f. Gli stati della fase 3:** avviso con gli ultimi 20 trade sotto il 5° percentile o il drawdown oltre il 95°;
+  critico sotto l'1° o oltre il 99°. Le soglie vanno nel perimetro. I trade "dal vivo" si contano dall'ingresso nel
+  book; fino ai primi 20 la versione è "in rodaggio", senza stato. Il confronto è con i trade OOS, con lo slippage
+  del perimetro. I percorsi si rifanno a blocchi: 5 trade consecutivi per il drawdown e la matrice degli ultimi N
+  trade, 5 sessioni per il ventaglio giorno per giorno (pescare i trade uno a uno rompe le serie di perdite e
+  stringe le linee).
+- **VaultBreak v8 senza Python:** si scrive `strategie/vb8.py` dal suo EasyLanguage, con la replica sui report
+  MultiCharts come prova (`calibra.py`: 90% dei trade, net entro il 10%). Serve per la fase 1. Il coder di `/lab` non
+  può: VaultBreak v8 è nello storico, che il Lab tiene in sola lettura. Attaccarlo alla strategia nel Lab è un passo
+  a parte, da decidere.
+- **a. I trade reali:** un expert in MultiCharts dedicato solo al monitoraggio (si estende `live_monitoring`), così
+  il codice delle strategie in produzione non si tocca. Scrive ogni cambio di posizione per conto e simbolo (ora,
+  quantità, prezzo); il Lab attribuisce i fill alle strategie confrontandoli con i trade del modello in avanti
+  (fase 1). Misurato il 09/12 sui report MultiCharts di DPB, OBO e VaultBreak v8 (tutte su NQ, 1 micro, orari al
+  minuto): nell'OOS 2025-2026, su 4.174 cambi di posizione, 33 si annullano del tutto nello stesso minuto e 33 in
+  parte (circa 3 al mese); nell'IS 2020-2024 121 e 70 su 10.158. Quei casi il Lab li segna "da verificare" e li
+  risolve con il modello; con size diverse fra le strategie e i fill al secondo saranno meno.
+- **b. Stati della fase 3 e `verifica_live`:** un solo sistema. Gli stati della fase 3 fanno lo spegnimento, per prop
+  e live; di `verifica_live` restano gli scalini (quando aumentare la size se il live va come previsto).
+- **e. Il Paperlab:** solo pezzi delle strategie con il Python nel motore, su tutti i simboli.

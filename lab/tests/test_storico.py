@@ -148,3 +148,40 @@ def test_i_numeri_li_vedono_mario_e_il_giudice(db_url, monkeypatch, conn):
         voce = next(e for e in a["cronologia"] if e["kind"] == "importata")
         assert set(voce) <= {"seq", "ts", "kind", "idea", "catena"}
         assert c.get("/api/verifica", headers=h(MARIO)).json()["ok"]
+
+
+def test_python_del_motore_su_una_strategia_dello_storico(conn, monkeypatch):
+    """L'eccezione stretta: il python entra solo se replica tutti i report MC IS e OOS; tutto il resto resta chiuso."""
+    from lab import python_storico as ps
+    from lab.tests.test_run import MOTORE, STRATEGIA
+    _prepara(conn)
+    storico.importa(conn, storico.piano())
+    slug = "vaultbreak_v8"
+    reps = {r["nome_file"]: r for r in ps._report_mc(conn, slug)}
+    assert set(reps) == {"VB8_S2_IS_2020-2024.xlsx", "VB8_S5_OOS_2025-2026.xlsx"}      # niente s1 né x10
+
+    def finto(scegli):                   # il motore "ritrova" i trade scelti del report che sta replicando
+        def in_processo(req, simbolo, prefisso):
+            r = next(x for x in reps.values() if x["trade"][0]["t_in"][:10] == req["dal"])
+            return {"ok": True, "trade": scegli([t for t in r["trade"] if t["t_out"]])}, None, []
+        return in_processo
+
+    for scegli, motivo in ((lambda tr: tr[::2], "50.0% dei trade"),               # meta' dei trade
+                           (lambda tr: tr[:len(tr) // 2], "si ferma al")):         # si ferma a meta' periodo
+        monkeypatch.setattr(run, "in_processo", finto(scegli))
+        with pytest.raises(st.Rifiutata, match=f"la replica non torna.*{motivo}"):
+            ps.attacca(conn, slug, STRATEGIA, "prova.py", MOTORE)
+    with pytest.raises(st.NonTrovata):                                              # niente scritto
+        st.codice(conn, slug, "python")
+    with pytest.raises(st.Rifiutata, match="non è nello storico"):
+        ps.prova(conn, "monday_long", STRATEGIA, MOTORE)
+    with pytest.raises(st.Rifiutata, match="è nello storico"):                     # la via normale resta chiusa
+        st.carica_codice(conn, slug, "python", STRATEGIA, "prova.py", 1, "mario", MOTORE)
+
+    monkeypatch.setattr(run, "in_processo", finto(lambda tr: tr))
+    k = ps.attacca(conn, slug, STRATEGIA, "prova.py", MOTORE)
+    assert (k["versione"], k["autore"], k["doc_tipo"], k["doc_versione"]) == (1, "storico", "spec", 1)
+    ev = [e for e in st.eventi(conn, slug) if e["kind"] == "codice" and e.get("eccezione")]
+    assert len(ev) == 1 and {r["nome_file"] for r in ev[0]["replica"]} == set(reps)
+    assert all(r["ok"] and r["quota"] == 1.0 for r in ev[0]["replica"])
+    assert catena.verifica(conn, "storico")["ok"]

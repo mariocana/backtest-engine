@@ -1,0 +1,110 @@
+"""Il Python del motore per una strategia dello storico, solo se replica MultiCharts.
+
+    python -m lab.python_storico <slug> --da <chiave di strategie/__init__.py> [--prova]
+
+Lo storico è un archivio: SPEC, EasyLanguage e report restano come sono e `carica_codice` lo rifiuta.
+L'eccezione, stretta, è il Python del motore, che serve al modello in avanti (PIANO-LIVE.md, fase 1). Entra
+solo se, girato nel processo separato delle run, ritrova i trade di TUTTI i report MultiCharts IS e OOS della
+strategia (non gli x10): almeno il 90% dei trade e il netto entro il 10%, come la replica (verdetti.confronta).
+Si lega alla SPEC v1, quella dell'import; la voce "codice" della catena porta l'esito per report e il commit
+del motore. Autore: lo storico.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import sys
+
+import psycopg
+
+from lab import catena, run, storico, strategie, verdetti
+from lab.strategie import Rifiutata
+
+AUTORE = storico.AUTORE
+
+
+def _report_mc(conn: psycopg.Connection, slug: str) -> list[dict]:
+    ids = [r[0] for r in conn.execute(
+        "SELECT id FROM report WHERE slug = %s AND fonte = 'mc' AND fase IN ('is', 'oos') "
+        "AND nome_file NOT ILIKE '%%x10%%' ORDER BY fase, id", (slug,))]
+    return [strategie.report(conn, i) for i in ids]
+
+
+def prova(conn: psycopg.Connection, slug: str, testo: str, motore: dict) -> list[dict]:
+    """La replica su ogni report MC IS e OOS: una riga per report, niente scritto."""
+    s = strategie.strategia(conn, slug)
+    if s["catena"] != "storico":
+        raise Rifiutata(f"{slug} non è nello storico: il python si carica con carica_codice, come sempre")
+    motore = strategie.controlla_python(testo, motore)
+    reps = _report_mc(conn, slug)
+    if not {r["fase"] for r in reps} >= {"is", "oos"}:
+        raise Rifiutata(f"{slug}: servono i report MultiCharts IS e OOS per la replica, ci sono "
+                        f"{[r['nome_file'] for r in reps]}")
+    righe = []
+    for r in reps:
+        mc = [t for t in r["trade"] if t["t_out"]]
+        req = {"tipo": "replica", "codice": testo, "motore": motore, "parametri": {}, "nome": slug,
+               "dal": mc[0]["t_in"][:10], "al": mc[-1]["t_out"][:10], "s1_giorni": None,
+               "memoria_max": run.MEMORIA_MAX}
+        ris, _, _ = run.in_processo(req, motore["simbolo"], f"storico_{slug}_")
+        if not ris.get("ok"):
+            raise Rifiutata(f"{r['nome_file']}: il motore non è partito: {ris.get('errore')}")
+        c = verdetti.confronta(ris["trade"], r["trade"])
+        copre = c["fine"] == mc[-1]["t_out"][:10]      # il motore deve arrivare fino in fondo al report
+        righe.append({"report_id": r["id"], "nome_file": r["nome_file"], "fase": r["fase"], "fine": c["fine"],
+                      "trade_mc": len(c["mc"]), "trade_motore": len(c["py"]), "in_comune": len(c["comuni"]),
+                      "quota": round(c["quota"], 4), "scarto": None if c["scarto"] is None else round(c["scarto"], 4),
+                      "copre_tutto": copre, "ok": c["ok"] and copre})
+    return righe
+
+
+def attacca(conn: psycopg.Connection, slug: str, testo: str, nome_file: str, motore: dict) -> dict:
+    righe = prova(conn, slug, testo, motore)
+    male = [r for r in righe if not r["ok"]]
+    if male:
+        raise Rifiutata(f"{slug}: la replica non torna su " + ", ".join(
+            f"{r['nome_file']} (" + ("" if r["copre_tutto"] else "si ferma al " + r["fine"] + ", ")
+            + f"{100 * r['quota']:.1f}% dei trade, scarto "
+            + (f"{100 * r['scarto']:+.1f}%" if r["scarto"] is not None else "non calcolabile") + ")" for r in male))
+    motore = strategie.controlla_python(testo, motore)
+    with conn.transaction():
+        strategie._lock(conn, slug)
+        s, _ = strategie._aperta(conn, slug, "il python", archivio_ok=True)
+        (n,) = conn.execute("SELECT coalesce(max(versione), 0) + 1 FROM codice WHERE slug = %s AND linguaggio = "
+                            "'python'", (slug,)).fetchone()
+        h = strategie.sha(testo)
+        conn.execute("INSERT INTO codice (slug, linguaggio, versione, nome_file, testo, sha256, doc_tipo, doc_versione, "
+                     "motore, autore) VALUES (%s,'python',%s,%s,%s,%s,'spec',1,%s,%s)",
+                     (slug, n, nome_file, testo, h, json.dumps(motore), AUTORE))
+        catena.aggiungi(conn, s["catena"], "codice", {
+            "idea": slug, "linguaggio": "python", "versione": n, "sha256": h, "spec_versione": 1,
+            "eccezione": "python del motore su una strategia dello storico, con la replica di MultiCharts",
+            "commit_motore": run._commit_motore(), "motore": motore, "replica": righe})
+    return strategie.codice(conn, slug, "python", n)
+
+
+def main(argv: list[str] | None = None) -> None:
+    ap = argparse.ArgumentParser(prog="lab.python_storico", description=__doc__,
+                                 formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("slug")
+    ap.add_argument("--da", required=True, help="la chiave della strategia in backtest-engine/strategie/__init__.py")
+    ap.add_argument("--prova", action="store_true", help="fa la replica e non scrive niente")
+    a = ap.parse_args(argv)
+    from lab import db
+    from lab.cliente import motore_da_registro
+    motore, py = motore_da_registro(a.da)
+    testo = py.read_text(encoding="utf8")
+    with db.connetti() as c:
+        try:
+            if a.prova:
+                for r in prova(c, a.slug, testo, motore):
+                    print(json.dumps(r, ensure_ascii=False))
+                return
+            k = attacca(c, a.slug, testo, py.name, motore)
+        except Rifiutata as e:
+            raise SystemExit(f"rifiutato: {e}") from None
+    print(f"{a.slug}: python v{k['versione']} ({k['nome_file']}) attaccato")
+
+
+if __name__ == "__main__":
+    sys.exit(main())

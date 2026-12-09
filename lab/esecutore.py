@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -78,6 +78,11 @@ def esegui(req: dict, cartella: Path) -> dict:
         dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
 
     trade, usati = _gira(st, dal, al, req["parametri"])
+    if req["tipo"] == "replica":                    # i trade, per il confronto con un report di MC
+        return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": [], "trade": [
+            {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": t.qta, "p_in": t.p_in,
+             "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out, "nome_out": t.nome_out}
+            for t in trade]}
     dollari = [t.dollari(m["punto"], m["comm_lato"]) for t in trade]
     out = {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": []}
 

@@ -299,11 +299,18 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"] = imp.finestre.oos_dal.isoformat()       # fino all'ultimo giorno completo dei dati
     else:
         req["s1_giorni"] = imp.finestre.s1_giorni
+    ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_")
+    return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)
+
+
+def in_processo(req: dict, simbolo: str, prefisso: str) -> tuple[dict, object, list]:
+    """Il codice della strategia in un processo a parte: utente senza privilegi, ambiente senza segreti,
+    memoria e tempo limitati. Ritorna (risultato, impronta dei dati, report .xlsx scritti)."""
     impronta = None
-    with tempfile.TemporaryDirectory(prefix=f"run{run_id}_") as tmp:
+    with tempfile.TemporaryDirectory(prefix=prefisso) as tmp:
         cart = Path(tmp)
         try:
-            impronta = dati_lake.prepara(k["motore"]["simbolo"])
+            impronta = dati_lake.prepara(simbolo)
             (cart / "richiesta.json").write_text(json.dumps(req))
             utente = utente_strategia()
             if utente:                                       # la cartella della run è sua
@@ -326,7 +333,7 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         except subprocess.TimeoutExpired:
             ris = {"ok": False, "errore": f"oltre {TIMEOUT_S} s"}
         file_report = [(x["nome_file"], (cart / x["nome_file"]).read_bytes()) for x in ris.get("report", [])] if ris.get("ok") else []
-    return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)
+    return ris, impronta, file_report
 
 
 def _pulisci(x):

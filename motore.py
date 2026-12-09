@@ -9,6 +9,10 @@
   prezzo del limite o migliore.
 - Le uscite le mette la strategia dalla chiusura della barra d'ingresso in poi: nella barra in cui
   entra non c'e' ancora nessuno stop, esattamente come in MC.
+- Eccezione, come in MC: SetStopLoss e SetProfitTarget (`ctx.set_stop_loss`, `ctx.set_profit_target`, in punti
+  dal prezzo d'ingresso) sono attivi gia' sulla barra d'ingresso, da quando l'ingresso a mercato e' eseguito
+  all'apertura. Restano finche' la strategia non li cambia. Solo per gli ingressi a mercato: un ingresso a stop
+  o limite dentro la barra li prende dalla barra dopo.
 - Prezzi di stop e limite arrotondati al tick nel verso prudente: buy stop e sell limit in su,
   sell stop e buy limit in giu' (verificato sui report di Overnight Bias).
 - `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione. La sessione
@@ -58,6 +62,7 @@ class Contesto:
         self.chiusi = []
         self.ordini = []
         self.punto, self.comm_lato = punto, comm_lato
+        self.stop_pts = self.target_pts = None      # SetStopLoss / SetProfitTarget, in punti
 
     # --- stato, nomi di EasyLanguage ---
     @property
@@ -80,6 +85,13 @@ class Contesto:
 
     def b(self, k=0):
         return self.barre[self.i - k]
+
+    # --- SetStopLoss / SetProfitTarget di MC: in punti dal prezzo d'ingresso, attivi gia' sulla barra d'ingresso ---
+    def set_stop_loss(self, punti):
+        self.stop_pts = punti
+
+    def set_profit_target(self, punti):
+        self.target_pts = punti
 
     # --- ordini per la barra dopo ---
     def buy(self, nome, qta=1, prezzo=None, tipo='mercato'):
@@ -169,11 +181,23 @@ class Motore:
             return mp != 0 and mp != o.lato
         return mp != o.lato
 
+    def _speciali(self):
+        """Stop e target di SetStopLoss / SetProfitTarget per il trade aperto, dal suo prezzo d'ingresso."""
+        ctx, out = self.ctx, []
+        tr = ctx.trade
+        if tr is None:
+            return out
+        if ctx.stop_pts:
+            out.append(Ordine('stop', -tr.lato, 0, tr.p_in - tr.lato * ctx.stop_pts, 'StopLoss', True))
+        if ctx.target_pts:
+            out.append(Ordine('limite', -tr.lato, 0, tr.p_in + tr.lato * ctx.target_pts, 'ProfitTarget', True))
+        return out
+
     def _barra(self, bar, ordini):
         ctx = self.ctx
         for o in [o for o in ordini if o.tipo == 'mercato']:
             self._esegui(o, bar.t, bar.o)
-        pend = [o for o in ordini if o.tipo != 'mercato']
+        pend = [o for o in ordini if o.tipo != 'mercato'] + self._speciali()
         for o in pend:                           # al tick, nel verso prudente, come MC
             q = o.prezzo / self.tick
             su = (o.tipo == 'stop') == (o.lato > 0)      # buy stop e sell limit in su
