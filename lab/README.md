@@ -700,6 +700,19 @@ perimetro, come il simulatore.
 - Una riga per (giro, perimetro, book), in sola aggiunta, con un seme fisso: si calcola nel thread del modello dopo
   ogni giro e quando cambiano perimetro o book.
 
+## Il simulatore: conto personale e prop più leggibile (09/12/2026, fasi 5 e 5b del piano del live)
+
+- **Conto personale** (`modo: "personale"`, tab Live): `lab/giudici/rovina_sim.py`. Il book a ×1 (una sola
+  combinazione di micro) ricampionato in percorsi di 12 mesi di feriali a blocchi di 5; size da ×1 a `size_max` sugli
+  stessi percorsi. La rovina è un drawdown di `rovina_pct` del conto, dal saldo più alto o iniziale, nel punto peggiore
+  dentro la giornata; il conto in rovina chiude allo stop. Per size: rischio di rovina, 12 mesi tipici, caso brutto e
+  buono (1 su 20), quota in perdita, drawdown peggiore tipico, margine; la size più grande sicura e il conto minimo per
+  ×1. Le commissioni sono quelle scritte nella richiesta (`commissione_micro_rt`), più lo slippage del perimetro.
+- **Prop:** per ogni combinazione gli scenari della giornata (`book_sim.scenari`) e la proposta (`book_sim.proposta`);
+  il funded con le regole, la proposta e i payout passo per passo (`funded_sim.misura`).
+- Il contatore delle simulazioni accanto alla prova d'ingresso è per destinazione: prop le simulazioni delle prop,
+  live quelle del conto personale (`ingressi.simulazioni_con`).
+
 ## Variabili
 
 | Variabile | Cosa |

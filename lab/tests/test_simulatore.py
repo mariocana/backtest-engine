@@ -80,3 +80,42 @@ def test_richieste_sbagliate(lab):
     s = simulatore.chiedi(lab, {"strategie": [{"slug": "drift_pullback"}, {"slug": "overnight_bias_orb"}]}, "mario")
     assert len(s["richiesta"]["micro"]) == 8
     assert [x["id"] for x in simulatore.elenco(lab)] == [s["id"]]
+
+
+def test_conto_personale_e_scenari(lab):
+    """Fasi 5 e 5b sui report veri: la rovina per size del conto personale, gli scenari della giornata, la proposta,
+    il funded passo per passo; e il contatore delle simulazioni diviso fra prop e live."""
+    from lab import ingressi
+    pers = {"conto": 50_000, "rovina_pct": 15, "rischio_pct": 5, "commissione_micro_rt": 1.0, "size_max": 6,
+            "n_sim": 300}
+    with pytest.raises(Rifiutata, match="una combinazione sola"):
+        simulatore.chiedi(lab, {"modo": "personale", "strategie": [{"slug": "drift_pullback"}], "personale": pers},
+                          "mario")
+    with pytest.raises(Rifiutata, match="le sue impostazioni"):
+        simulatore.chiedi(lab, {"modo": "personale", "strategie": [{"slug": "drift_pullback", "micro": [1]}]}, "mario")
+    s = simulatore.chiedi(lab, {"modo": "personale", "strategie": [{"slug": x, "micro": [1]} for x in BOOK],
+                                "personale": pers}, "mario")
+    dpb = s["richiesta"]["strategie"][0]["costi"]["personale"]
+    assert dpb["micro_rt"] == 1.0 + dpb["slippage_micro_rt"] and "conto personale" in s["titolo"]
+    f = simulatore.esegui_prossima(lab, "test")
+    assert f["stato"] == "fatta", f["errore"]
+    r = f["risultato"]["personale"]
+    assert [x["size"] for x in r["righe"]] == list(range(1, 7)) and r["rovina"] == 7_500
+    assert [x["rischio"] for x in r["righe"]] == sorted(x["rischio"] for x in r["righe"])
+    assert r["righe"][0]["micro"] == 3 and f["risultato"]["prop"] == {}
+
+    p = simulatore.chiedi(lab, {"strategie": [{"slug": x, "micro": [1]} for x in BOOK], "n_sim": 500,
+                                "funded": {"migliori": 1, "soglie": [3000], "n_sim": 300}}, "mario")
+    f = simulatore.esegui_prossima(lab, "test")
+    assert f["stato"] == "fatta", f["errore"]
+    riga = f["risultato"]["prop"]["lucidflex_50k"]["righe"][0]
+    assert riga["peggiore_dentro"] <= riga["peggiore"] <= riga["atteso"] <= riga["migliore"]
+    assert f["risultato"]["prop"]["lucidflex_50k"]["proposta"] == 0
+    fu = f["risultato"]["funded"]
+    assert fu["proposta"] == 0 and fu["regole"]["mll"] > 0
+    m = fu["righe"][0]["migliore"]
+    assert m["passi"][0]["pct"] == pytest.approx(m["almeno1"])
+
+    assert ingressi.simulazioni_con(lab, "drift_pullback", "prop") == 1      # la personale non conta per la prop
+    assert ingressi.simulazioni_con(lab, "drift_pullback", "live") == 1
+    assert p["id"] != s["id"]

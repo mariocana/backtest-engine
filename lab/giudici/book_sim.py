@@ -123,7 +123,35 @@ def misura(P, nomi, c, n, gmax):
         costo = ps.COSTO_TENT / p + (ps.ATTIVAZIONE or 0)
     return dict(net=sum(pnl), t=st.mean(pnl) / (s / math.sqrt(len(pnl))) if s else 0.0, dd=dd,
                 peggiore=min(pnl), iid=100 * p, contiguo=gm.contiguo(giorni, gmax),
-                edge0=100.0 * ok0 / n, gg=st.median(durate) if durate else 0, costo=costo)
+                edge0=100.0 * ok0 / n, gg=st.median(durate) if durate else 0, costo=costo,
+                **scenari(giorni, pnl))
+
+
+def scenari(giorni, pnl):
+    """Gli scenari della giornata (09/12/2026, fase 5b): su tutti i feriali, anche senza trade. Il punto peggiore
+    dentro il giorno con i trade nello stesso ordine di prop_sim (strategia per strategia)."""
+    dentro = []
+    for tr in giorni:
+        cum = basso = 0.0
+        for t, giu in tr:
+            basso = min(basso, cum + giu)
+            cum += t
+        dentro.append(basso)
+    q = sorted(pnl)
+    quant = lambda f: q[min(len(q) - 1, max(0, int(round(f * (len(q) - 1)))))]
+    return dict(migliore=max(pnl), atteso=st.mean(pnl), giorno_p5=quant(0.05), giorno_p95=quant(0.95),
+                peggiore_dentro=min(dentro))
+
+
+def proposta(righe):
+    """La size proposta per l'eval (09/12/2026, fase 5b): il costo per funded più basso (prezzo / pass rate +
+    attivazione), senza le righe oltre il DLL o oltre i micro della prop; senza un prezzo, il pass rate più alto."""
+    ok = [i for i, r in enumerate(righe) if not r["oltre_dll"] and not r["oltre_max_micro"] and r["iid"] > 0]
+    if not ok:
+        return None
+    if all(righe[i]["costo"] is not None for i in ok):
+        return min(ok, key=lambda i: (righe[i]["costo"], -righe[i]["iid"]))
+    return max(ok, key=lambda i: righe[i]["iid"])
 
 
 def celle(r, prop, c):

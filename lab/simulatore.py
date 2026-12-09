@@ -34,7 +34,7 @@ from pydantic import BaseModel, ConfigDict, Field, ValidationError
 from lab import giudice, impostazioni, slippage, strategie
 from lab.strategie import NonTrovata, Rifiutata
 
-SIMULATORI = ("book_sim.py", "audit_stress.py", "funded_sim.py")
+SIMULATORI = ("book_sim.py", "audit_stress.py", "funded_sim.py", "rovina_sim.py")
 FILE = giudice.FILE_GIUDICI + SIMULATORI
 MICRO_DI = {"NQ": None, "ES": "MES", "YM": "MYM", "RTY": "M2K", "GC": "MGC", "CL": "MCL", "EC": "M6E",
             "BTC": "MBT"}
@@ -60,8 +60,25 @@ class Funded(BaseModel):
     n_sim: int = Field(default=2000, ge=200, le=20000)
 
 
+class Personale(BaseModel):
+    """Il conto personale (fase 5 del piano del live, 09/12/2026): il rischio di rovina per size."""
+    model_config = ConfigDict(extra="forbid")
+    conto: float = Field(gt=0, description="il capitale del conto, $")
+    rovina_pct: float = Field(gt=0, le=100, description="la rovina: un drawdown di questa % del conto")
+    rischio_pct: float = Field(gt=0, lt=100, description="il rischio di rovina che si accetta, %")
+    dal_massimo: bool = Field(default=True, description="drawdown dal saldo più alto (sì) o dal saldo iniziale (no)")
+    mesi: int = Field(default=12, ge=1, le=36)
+    margine_micro: float = Field(default=100.0, ge=0, description="il margine per micro in un giorno, $")
+    # le commissioni del proprio broker non sono nel Lab: si scrivono qui (andata e ritorno per micro); lo slippage
+    # è quello del perimetro, come per le prop
+    commissione_micro_rt: float = Field(ge=0)
+    size_max: int = Field(default=20, ge=1, le=50)
+    n_sim: int = Field(default=2000, ge=200, le=10000)
+
+
 class Richiesta(BaseModel):
     model_config = ConfigDict(extra="forbid")
+    modo: str = Field(default="prop", pattern="^(prop|personale)$")
     titolo: str = ""
     strategie: list[Parte] = Field(min_length=1, max_length=8)
     micro: list[list[int]] | None = None       # combinazioni esplicite, nell'ordine delle strategie
@@ -70,6 +87,7 @@ class Richiesta(BaseModel):
     al: str | None = Field(default=None, pattern=r"^\d{4}-\d{2}-\d{2}$")
     n_sim: int = Field(default=10000, ge=500, le=50000)
     funded: Funded | None = None
+    personale: Personale | None = None
 
 
 def sha_simulatori() -> dict[str, str]:
@@ -140,7 +158,15 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
     if pe is None or pf is None or vp is None:
         raise Rifiutata("mancano le impostazioni delle prop: lancia prima lab.semina")
     programmi = pe["corpo"]["programmi"]
+    personale = r.modo == "personale"
+    if personale and r.personale is None:
+        raise Rifiutata("il conto personale vuole le sue impostazioni (personale)")
+    if personale and r.funded is not None:
+        raise Rifiutata("il conto funded è delle prop, non del conto personale")
+    # per il conto personale la prop serve solo a caricare i report: i costi sono quelli scritti nella richiesta
     props = r.prop or [vp["corpo"]["gate_marginale"]["prop"]]
+    if personale:
+        props = props[:1]
     if fuori := [p for p in props if p not in programmi]:
         raise Rifiutata(f"prop sconosciute {fuori}: sono {sorted(programmi)}")
     parti, avvisi, nomi = [], [], set()
@@ -168,6 +194,10 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
                         "slippage_tick_per_lato": tick_lato}
             if avv and avv not in avvisi:
                 avvisi.append(avv)
+        if personale:
+            full, _, _, slip = _costi(rep["settings"], programmi[props[0]], tick_lato)
+            costi["personale"] = {"report_rt": full, "micro_rt": round(r.personale.commissione_micro_rt + slip, 4),
+                                  "slippage_micro_rt": slip, "slippage_tick_per_lato": tick_lato}
         parti.append({"nome": nome, "slug": p.slug, "titolo": s["titolo"], "report_id": rid, "fase": rep["fase"],
                       "nome_file": rep["nome_file"], "micro": p.micro, "costi": costi})
     if r.micro is not None:
@@ -178,6 +208,8 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
         combo = [list(c) for c in itertools.product(*[p["micro"] for p in parti]) if any(c)]
     if not combo or len(combo) > MAX_COMBINAZIONI:
         raise Rifiutata(f"combinazioni di micro: fra 1 e {MAX_COMBINAZIONI} (sono {len(combo)})")
+    if personale and len(combo) != 1:
+        raise Rifiutata(f"il conto personale vuole una combinazione sola di micro, la size ×1 (sono {len(combo)})")
     funded = None
     if r.funded is not None:
         sezioni = pf["corpo"]["programmi"]
@@ -188,10 +220,12 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
         if prop_f not in props:
             raise Rifiutata(f"funded: la prop dell'eval {prop_f!r} deve essere fra quelle simulate")
         funded = r.funded.model_dump() | {"sezione": sez, "prop": prop_f}
-    richiesta = {"strategie": parti, "micro": combo, "prop": props, "dal": r.dal, "al": r.al, "n_sim": r.n_sim,
-                 "funded": funded, "avvisi": avvisi,
+    richiesta = {"modo": r.modo, "strategie": parti, "micro": combo, "prop": props, "dal": r.dal, "al": r.al,
+                 "n_sim": r.n_sim, "funded": funded, "avvisi": avvisi,
+                 "personale": r.personale.model_dump() if personale else None,
                  "slippage": {"perimetro_versione": per_v}}
-    titolo = r.titolo.strip() or f"{' / '.join(p['nome'] for p in parti)} · {', '.join(props)}"
+    titolo = r.titolo.strip() or f"{' / '.join(p['nome'] for p in parti)} · " + (
+        f"conto personale ${r.personale.conto:,.0f}" if personale else ", ".join(props))
     (sid,) = conn.execute(
         "INSERT INTO simulazione (titolo, richiesta, prop_eval_versione, prop_funded_versione, autore) "
         "VALUES (%s,%s,%s,%s,%s) RETURNING id",
@@ -256,8 +290,32 @@ a = json.load(open(sys.argv[2], encoding="utf8"))
 tutte = ps.leggi_prop()
 nomi = [s["nome"] for s in a["strategie"]]
 n = a["n_sim"]
-out = {"prop": {}, "correlazioni": None, "funded": None}
+out = {"prop": {}, "correlazioni": None, "funded": None, "personale": None}
 cache = {}
+
+
+if a.get("modo") == "personale":                   # il rischio di rovina del conto personale (rovina_sim)
+    import audit_stress as au, rovina_sim as rv
+    pers = a["personale"]
+    gm.DAL, gm.AL = a["dal"], a["al"]
+    strat = [(s["nome"], s["file"], str(s["costi"]["personale"]["report_rt"]), str(s["costi"]["personale"]["micro_rt"]))
+             for s in a["strategie"]]
+    P = bs.carica(strat, tutte[a["prop"][0]])
+    cal = ps.feriali(set().union(*[set(g) for g in P.values()]))
+    if not cal:
+        raise SystemExit("nessun giorno di trading nella finestra scelta")
+    if len(nomi) > 1:
+        serie = {k: [sum(t for t, _ in P[k].get(d, [])) for d in cal] for k in nomi}
+        out["correlazioni"] = [{"a": x, "b": y, "r": round(st.correlation(serie[x], serie[y]), 3)}
+                               for x, y in itertools.combinations(nomi, 2)]
+    base = dict(zip(nomi, a["micro"][0]))
+    r = rv.misura(au.giorni(P, base), pers["conto"], pers["rovina_pct"], pers["rischio_pct"], pers["dal_massimo"],
+                  pers["n_sim"], range(1, pers["size_max"] + 1), sum(a["micro"][0]), pers["margine_micro"],
+                  orizzonte=21 * pers["mesi"])
+    out["personale"] = r | {"giorni": len(cal), "dal": str(cal[0]), "al": str(cal[-1]), "calendario": "feriali",
+                            "base": a["micro"][0]}
+    print("@@RISULTATO@@" + json.dumps(out))
+    sys.exit(0)
 for chiave in a["prop"]:
     prop = tutte[chiave]
     gm.DAL, gm.AL = a["dal"], a["al"]
@@ -285,7 +343,7 @@ for chiave in a["prop"]:
     out["prop"][chiave] = {"nome": prop["nome"], "automazione": prop["automazione"], "max_micro": prop["max_micro"],
                            "dll": ps.DLL, "costo_tentativo": ps.COSTO_TENT, "attivazione": ps.ATTIVAZIONE,
                            "giorni": len(cal), "calendario": "feriali", "dal": str(cal[0]), "al": str(cal[-1]),
-                           "giorni_max": bs.gmax(prop), "righe": righe}
+                           "giorni_max": bs.gmax(prop), "righe": righe, "proposta": bs.proposta(righe)}
 f = a.get("funded")
 if f:
     import audit_stress as au, funded_sim as fs
@@ -299,11 +357,13 @@ if f:
         soglie = []
         for s in f["soglie"]:
             m = fs.misura(gg, R, s, f["n_sim"])
-            soglie.append({"soglia": s} | {k: float(v) for k, v in m.items()})
+            soglie.append({"soglia": s} | {k: (float(v) if isinstance(v, (int, float)) else v) for k, v in m.items()})
         meglio = max(soglie, key=lambda x: x["ev"])
         funded.append({"micro": re_["micro"], "pass_iid": re_["iid"], "soglie": soglie, "migliore": meglio,
                        "ev_tentativo": re_["iid"] / 100.0 * meglio["ev"] - (ps.COSTO_TENT or 0.0)})
     out["funded"] = {"sezione": f["sezione"], "nome": R["nome"], "split": R["split"], "righe": funded,
+                     "regole": {k: R[k] for k in R if k != "nome"}, "attivazione": ps.ATTIVAZIONE,
+                     "proposta": max(range(len(funded)), key=lambda i: funded[i]["ev_tentativo"]) if funded else None,
                      "orizzonte_giorni": fs.ORIZZONTE, "blocco_giorni": fs.BLOCCO, "calendario": "feriali"}
 print("@@RISULTATO@@" + json.dumps(out))
 '''

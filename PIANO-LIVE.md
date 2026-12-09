@@ -190,6 +190,26 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   - schede conto con quanto manca al target, il giorno migliore e la regola di consistenza.
 - **Dove:** tab Prop e Live, sezioni Book e Conti.
 - **Dipende da:** fasi 1, 2 e 3.
+- **Pronta da fare (disegno del 09/12/2026), quando ci sono i conti:**
+  - **la serie del book dalla sua storia, non dal book di oggi:** per ogni versione del book quali strategie e quanti
+    micro, dalla sua data alla successiva. Una strategia che esce dal book (Gold pct1, con il prossimo book) tiene il
+    suo contributo fino a quel giorno; un cambio di micro pesa da quel giorno. `dal_vivo._attuali` salta i modelli
+    chiusi: qui non va usato;
+  - **la stessa base della fase 3:** `dal_vivo.base` per costi e OOS, per i micro del book in quel periodo: le due
+    fasi non devono dare dollari diversi;
+  - **una sola funzione per il giorno di trading** (da scrivere prima del calendario): oggi tutto raggruppa per la
+    data di calendario dell'uscita (`t_out[:10]`, ora di Chicago). Da controllare sui trade di Gold pct1 (range
+    asiatico, la sera di Chicago) e contro come `prop_sim` divide i giorni: le prop contano la sessione, che comincia
+    la sera prima. Serve al calendario, al giorno migliore e alla regola di consistenza;
+  - **lo scarto "il mercato" sul book, con il ricampionamento congiunto:** gli stessi blocchi di date dell'OOS per
+    tutte le strategie (sull'intersezione dei loro OOS), così resta la correlazione; ogni giorno solo le strategie
+    nel book quel giorno, con i loro micro. Non la somma delle mediane;
+  - **la tabella delle strategie:** mini-curva e percentile da `/api/dal-vivo/prop`, non ricalcolati;
+  - **equity con drawdown, filtri 1W/1M/3M/All, per trade o per giorno, calendario con i totali della settimana,
+    ultimi trade:** un solo payload, i filtri nel desk; per giorno su tutti i feriali;
+  - **dove:** la sezione Book del tab Prop; nel tab Live quando c'è il portafoglio;
+  - **con i conti (fase 2):** l'altra metà dello scarto (esecuzione, trade persi, eventi) e le schede dei conti
+    (quanto manca al target, giorno migliore, regola di consistenza).
 
 ## Fase 5. Il simulatore per il conto personale (Desk → Portfolio)
 - **Cosa:** un modo "personale" del simulatore, accanto a quello prop:
@@ -199,6 +219,11 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   - i 12 mesi tipici, il caso brutto 1 su 20, il drawdown peggiore tipico.
 - **Dove:** il simulatore del Lab e la sua pagina. Le simulazioni restano libere e contate.
 - **Dipende da:** niente, si può anticipare.
+- **Stato (09/12/2026): fatta.** `lab/giudici/rovina_sim.py` e il modo `personale` del simulatore (`lab/simulatore.py`),
+  nel tab Live: conto, rovina (% del conto, dal saldo più alto o iniziale), rischio accettato, mesi, margine per micro,
+  commissione del proprio broker (il Lab non la conosce; lo slippage è quello del perimetro). Percorsi a blocchi di 5
+  feriali, tutte le size sugli stessi; la rovina nel punto peggiore dentro la giornata, il conto in rovina chiude allo
+  stop. Le simulazioni personali si contano per il live, quelle delle prop per la prop.
 
 ## Fase 5b. Il simulatore prop più leggibile (dal video dell'08/12)
 - **Cosa:**
@@ -212,6 +237,10 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
     video, accanto alla tabella delle size che c'è già.
 - **Dove:** il simulatore del Lab e la sua pagina, nel tab Prop.
 - **Dipende da:** niente, si può anticipare.
+- **Stato (09/12/2026): fatta.** `book_sim.scenari` (peggiore dentro il giorno, 5°, atteso, 95°, migliore, su tutti i
+  feriali), `book_sim.proposta` (eval: il costo per funded più basso senza le righe oltre il DLL o i micro della prop;
+  senza prezzo, il pass rate più alto), `funded_sim.misura` con i payout passo per passo (quanti ci arrivano, giorno e
+  incasso mediani, bruciati prima del primo) e la proposta del funded (l'EV a tentativo più alto).
 
 ## Fase 6. La robustezza e il gate (Lab Terminal)
 - **Cosa:** griglia dei parametri con la heatmap; walk-forward anno per anno; PBO e DSR; test a permutazione (quando

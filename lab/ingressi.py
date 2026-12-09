@@ -69,9 +69,11 @@ def esclusione(conn: psycopg.Connection, destinazione: str, slug: str) -> dict |
     return None if r is None else {"n": r[0], "attiva": r[1], "nota": r[2], "autore": r[3], "creata_il": r[4].isoformat()}
 
 
-def simulazioni_con(conn: psycopg.Connection, slug: str) -> int:
-    """Quante simulazioni hanno incluso la versione (il contatore accanto alla prova d'ingresso)."""
-    (n,) = conn.execute("SELECT count(*) FROM simulazione WHERE richiesta->'strategie' @> %s::jsonb",
+def simulazioni_con(conn: psycopg.Connection, slug: str, destinazione: str = "prop") -> int:
+    """Quante simulazioni hanno incluso la versione (il contatore accanto alla prova d'ingresso): per la prop quelle
+    delle prop, per il live quelle del conto personale (09/12/2026)."""
+    modo = "coalesce(richiesta->>'modo', 'prop') = " + ("'prop'" if destinazione == "prop" else "'personale'")
+    (n,) = conn.execute(f"SELECT count(*) FROM simulazione WHERE richiesta->'strategie' @> %s::jsonb AND {modo}",
                         (json.dumps([{"slug": slug}]),)).fetchone()
     return n
 
@@ -237,7 +239,7 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
         if r["script_dice"] is not None and r["script_dice"] != r["metriche"]["book_esito"]:
             avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di verifica_prop "
                           f"v{vp['versione']} sono diverse da quelle del codice")
-        sims = simulazioni_con(conn, slug)
+        sims = simulazioni_con(conn, slug, destinazione)
         opzioni = {"micro": micro, "dal": dal, "al": al, "prop": corpo["prop"], "oos_report_id": oos,
                    "is_report_id": is_, "book": usati,
                    "costi": {"report_rt": cand[3], "micro_rt": cand[4], "slippage_micro_rt": slip_micro[oos][0],
@@ -293,7 +295,7 @@ def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
                     "deroga": nel_book.get(s["slug"], {}).get("deroga"),
                     "esclusione": escl if escl and escl["attiva"] else None,
                     "ultima_prova": u, "prove": sum(1 for p in tutte if p["slug"] == s["slug"]),
-                    "simulazioni": simulazioni_con(conn, s["slug"])})
+                    "simulazioni": simulazioni_con(conn, s["slug"], destinazione)})
     vl = impostazioni.ultima(conn, "verifica_live")
     return {"destinazione": destinazione, "stati": STATI,
             "book": {"versione": bk["versione"], "prop": bk["corpo"]["prop"]} if bk else None,

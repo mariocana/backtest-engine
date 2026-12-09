@@ -79,7 +79,8 @@ def conto(seq, R, soglia):
 
 def misura(gg, R, soglia, n=N_SIM):
     rng, tot, primo, esiti = random.Random(SEED), [], [], {'bruciato': 0, 'live': 0, 'vivo': 0}
-    senza = 0
+    senza = bruciati_prima = 0
+    passi = {}                                 # payout k -> [(giorno, incassato), ...] dei conti che ci arrivano
     for _ in range(n):
         seq = []
         while len(seq) < ORIZZONTE:
@@ -92,9 +93,16 @@ def misura(gg, R, soglia, n=N_SIM):
             primo.append(pagati[0][0])
         else:
             senza += 1
+            bruciati_prima += e == 'bruciato'
+        for k, (g, x) in enumerate(pagati, 1):
+            passi.setdefault(k, []).append((g, x))
+    # il funded passo per passo (09/12/2026, fase 5b): per ogni payout quanti conti ci arrivano, il giorno e
+    # l'incasso mediani; e quanti bruciano prima del primo
     return dict(ev=st.mean(tot), mediana=st.median(tot), almeno1=100.0 * (n - senza) / n,
                 bruciati=100.0 * esiti['bruciato'] / n, tutti=100.0 * esiti['live'] / n,
-                primo=st.median(primo) if primo else 0)
+                primo=st.median(primo) if primo else 0, bruciati_prima=100.0 * bruciati_prima / n,
+                passi=[dict(n=k, pct=100.0 * len(v) / n, giorno=st.median(g for g, _ in v),
+                            incasso=st.median(x for _, x in v)) for k, v in sorted(passi.items())])
 
 
 def main():
