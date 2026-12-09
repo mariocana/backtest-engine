@@ -50,7 +50,10 @@ def prova(conn: psycopg.Connection, slug: str, testo: str, motore: dict) -> list
         if not ris.get("ok"):
             raise Rifiutata(f"{r['nome_file']}: il motore non è partito: {ris.get('errore')}")
         c = verdetti.confronta(ris["trade"], r["trade"])
-        copre = c["fine"] == mc[-1]["t_out"][:10]      # il motore deve arrivare fino in fondo al report
+        # il motore deve arrivare fino in fondo al report: fino al giorno dell'ultimo ingresso di MC (l'uscita
+        # puo' cadere dopo: VB8 il 24/12/2024 entra e MC tiene fino al 25, il motore intraday chiude il 24)
+        ultimo = max((t["t_in"] for t in ris["trade"]), default="")[:10]
+        copre = ultimo >= mc[-1]["t_in"][:10]
         righe.append({"report_id": r["id"], "nome_file": r["nome_file"], "fase": r["fase"], "fine": c["fine"],
                       "trade_mc": len(c["mc"]), "trade_motore": len(c["py"]), "in_comune": len(c["comuni"]),
                       "quota": round(c["quota"], 4), "scarto": None if c["scarto"] is None else round(c["scarto"], 4),

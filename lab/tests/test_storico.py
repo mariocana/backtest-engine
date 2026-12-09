@@ -178,6 +178,13 @@ def test_python_del_motore_su_una_strategia_dello_storico(conn, monkeypatch):
     with pytest.raises(st.Rifiutata, match="è nello storico"):                     # la via normale resta chiusa
         st.carica_codice(conn, slug, "python", STRATEGIA, "prova.py", 1, "mario", MOTORE)
 
+    def chiude_prima(tr):                # MC tiene l'ultimo trade alla sessione dopo, il motore intraday no
+        tr = [dict(t) for t in tr]
+        tr[-1]["t_out"] = tr[-1]["t_in"]
+        return tr
+    monkeypatch.setattr(run, "in_processo", finto(chiude_prima))
+    assert all(r["copre_tutto"] for r in ps.prova(conn, slug, STRATEGIA, MOTORE))
+
     monkeypatch.setattr(run, "in_processo", finto(lambda tr: tr))
     k = ps.attacca(conn, slug, STRATEGIA, "prova.py", MOTORE)
     assert (k["versione"], k["autore"], k["doc_tipo"], k["doc_versione"]) == (1, "storico", "spec", 1)
