@@ -171,6 +171,13 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   Nel video la regola è: le strategie critiche e in avviso non girano, e rientrano quando tornano buone. Da noi
   resta a Mario (togliere o rimettere la versione nel book), con la proposta del Lab.
 - **Soglie, ricampionamento e da quando si conta:** decisione f (09/12).
+- **Stato (09/12/2026): fatta per la prop, senza i conti.** `lab/dal_vivo.py` e la migrazione 018: per ogni strategia
+  del book il modello in avanti contro l'OOS della prova d'ingresso, in $ per 1 micro con i costi della prop e lo
+  slippage del perimetro; le finestre degli ultimi N trade, il drawdown attuale contro le linee, quanto spesso una
+  strategia sana sta in avviso o in critica, il ventaglio sui feriali, il riquadro e lo stato. Le soglie in
+  `destinazioni.prop.stati` del perimetro (senza: numeri e niente stato). Sezione "Dal vivo" nel tab Prop.
+  Restano: la colonna dei conti (con la fase 2), l'avviso su Telegram quando una strategia scende di stato (la
+  storia degli stati è già salvata), il tab Live (quando c'è il portafoglio live).
 
 ## Fase 4. Il rendimento del book e lo scarto dal backtest (FABLE)
 - **Cosa:**

@@ -682,6 +682,24 @@ conti.
   festivi a sessione corta (circa 8 trade su 1.607 nel backtest). Nelle fasi 2 e 3 sono differenze note.
 - API: `GET /api/modello` (ogni modello con l'ultimo giro), `GET /api/modello/giro/{id}/trade`. Sola aggiunta.
 
+## Il dal vivo contro il backtest (09/12/2026, fase 3 del piano del live)
+
+`lab/dal_vivo.py`, tabella in `migrazioni/018_dal_vivo.sql`, API `GET /api/dal-vivo/prop`, sezione "Dal vivo" del
+tab Prop. Per ogni strategia del book in vigore, i trade del modello in avanti contro i percorsi ricampionati del suo
+OOS (lo stesso della prova d'ingresso), in dollari per 1 micro con i costi della prop del book e lo slippage del
+perimetro, come il simulatore.
+
+- **Ultimi N trade** (10, 20, 30, 50, 100): somma dal vivo, 5°, mediana, 95° e percentile; percorsi a blocchi di
+  trade consecutivi.
+- **Drawdown:** quello attuale dall'ultimo massimo contro il drawdown massimo dei percorsi lunghi quanto il dal vivo
+  (si rientra quando recupera); linee d'avviso e critica.
+- **Una sana:** sugli stessi percorsi, la quota dei passi che finirebbero in avviso o in critica.
+- **Ventaglio:** percorsi a blocchi di sessioni su tutti i feriali (anche senza trade), 5°-95°, 25°-75°, mediana.
+- **Stato:** rodaggio, buona, avviso, critica, con `destinazioni.prop.stati` del perimetro (`schemi.StatiDalVivo`,
+  senza default: si scrivono prima di partire). Senza soglie, numeri e nessuno stato.
+- Una riga per (giro, perimetro, book), in sola aggiunta, con un seme fisso: si calcola nel thread del modello dopo
+  ogni giro e quando cambiano perimetro o book.
+
 ## Variabili
 
 | Variabile | Cosa |

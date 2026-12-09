@@ -110,7 +110,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -493,6 +493,14 @@ def sentinella_stato(r: Annotated[str, Depends(solo_mario)], c: Conn):
 def modello_elenco(r: Numeri, c: Conn):
     """Il modello in avanti: ogni strategia del book con il suo ultimo giro."""
     return {"modelli": modello.elenco(c), "thread": modello._ULTIMO}
+
+
+@app.get("/api/dal-vivo/{destinazione}")
+def dal_vivo_elenco(destinazione: str, r: Numeri, c: Conn):
+    """Il dal vivo contro il backtest (fase 3): lo stato e i numeri di ogni strategia del book in vigore."""
+    if destinazione != "prop":
+        raise HTTPException(404, "per ora solo la prop: il portafoglio live non c'è ancora")
+    return dal_vivo.elenco(c, destinazione)
 
 
 @app.get("/api/modello/giro/{giro_id}/trade")

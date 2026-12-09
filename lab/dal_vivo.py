@@ -1,0 +1,320 @@
+"""Il dal vivo contro il backtest (fase 3 del piano del live, decisione f del 09/12/2026).
+
+Per ogni strategia del book in vigore, i trade del modello in avanti (lab/modello.py) contro i percorsi ricampionati
+del suo OOS, lo stesso della prova d'ingresso (ingressi._oos_e_is):
+
+- **Base comune, per 1 micro:** i costi della prop del book e lo slippage del perimetro, come il simulatore
+  (simulatore._costi). OOS di MultiCharts: (profitto per contratto + commissione del report) / 10 − costo del micro.
+  Modello: punti × valore del punto / 10 − costo del micro.
+- **Ultimi N trade** (10, 20, 30, 50, 100, solo se ci sono): la somma dal vivo contro le somme di N trade consecutivi
+  dei percorsi (blocchi di `blocco_trade` trade consecutivi dell'OOS), con il 5°, la mediana, il 95° e il percentile.
+- **Drawdown:** quello attuale dall'ultimo massimo (si rientra quando recupera) contro il drawdown massimo dei
+  percorsi lunghi quanto il dal vivo: le linee di avviso e critica e il suo percentile.
+- **Quanto spesso una strategia sana sta in avviso o in critica:** sugli stessi percorsi, la quota dei passi (dopo il
+  rodaggio) che finirebbero in avviso o in critica con le soglie di oggi. Un avviso non è per forza un problema.
+- **Il ventaglio giorno per giorno:** percorsi di `blocco_sessioni` sessioni dell'OOS, su tutti i giorni feriali
+  (anche senza trade), lunghi quanto i feriali dal vivo; 5°, 25°, mediana, 75° e 95°, e il modello.
+- **Il riquadro:** trade, % vinti, media per trade, profit factor e drawdown peggiore, dal vivo e nell'OOS.
+- **Lo stato** (decisione f): rodaggio, buona, avviso o critica, con le soglie `stati` della destinazione nel
+  perimetro. Senza soglie scritte il Lab dà i numeri e nessuno stato. Il Lab propone, Mario decide.
+
+I percorsi hanno un seme fisso (modello, giro, perimetro, book): lo stesso giro dà sempre gli stessi numeri.
+Tabella: lab/migrazioni/018_dal_vivo.sql. Si calcola dopo ogni giro del modello, e quando cambiano perimetro o book.
+"""
+from __future__ import annotations
+
+import bisect
+import datetime as dt
+import hashlib
+import json
+import random
+from collections import defaultdict
+
+import psycopg
+
+from lab import impostazioni, ingressi, modello, simulatore, slippage, strategie
+
+FINESTRE = (10, 20, 30, 50, 100)
+PERCORSI_FINESTRE = 10_000
+PERCORSI_DRAWDOWN = 4_000
+PERCORSI_VENTAGLIO = 2_000
+# i blocchi della decisione f: servono ai numeri anche quando il perimetro non ha ancora le soglie
+BLOCCO_TRADE, BLOCCO_SESSIONI = 5, 5
+QUANTILI_VENTAGLIO = (5, 25, 50, 75, 95)
+
+
+class SenzaBase(Exception):
+    """Manca qualcosa per il confronto (OOS, prop del book, costi)."""
+
+
+# ------------------------------------------------------------------ statistica
+
+def quantile(ordinati: list[float], q: float) -> float:
+    """q in 0-100, interpolazione lineare (come numpy di default)."""
+    if not ordinati:
+        raise ValueError("nessun valore")
+    x = (len(ordinati) - 1) * q / 100.0
+    i = int(x)
+    if i + 1 >= len(ordinati):
+        return ordinati[-1]
+    return ordinati[i] + (ordinati[i + 1] - ordinati[i]) * (x - i)
+
+
+def percentile_di(ordinati: list[float], x: float) -> float:
+    """La quota (in %) dei valori ricampionati <= x."""
+    return 100.0 * bisect.bisect_right(ordinati, x) / len(ordinati)
+
+
+def percorso(rnd: random.Random, seq: list[float], n: int, blocco: int) -> list[float]:
+    """n valori fatti di blocchi consecutivi di `seq` (inizio a caso): tiene le serie di perdite."""
+    m = len(seq)
+    b = max(1, min(blocco, m))
+    out: list[float] = []
+    while len(out) < n:
+        i = rnd.randrange(m - b + 1)
+        out.extend(seq[i:i + b])
+    return out[:n]
+
+
+def drawdown(seq: list[float]) -> tuple[float, float]:
+    """(drawdown massimo, drawdown attuale dall'ultimo massimo), in positivo; il massimo parte da 0."""
+    cum = picco = mx = 0.0
+    for x in seq:
+        cum += x
+        picco = max(picco, cum)
+        mx = max(mx, picco - cum)
+    return mx, picco - cum
+
+
+def riepilogo(seq: list[float]) -> dict:
+    vinti = [x for x in seq if x > 0]
+    persi = [x for x in seq if x < 0]
+    return {"trade": len(seq), "vinti_pct": round(100 * len(vinti) / len(seq), 1) if seq else None,
+            "media": round(sum(seq) / len(seq), 2) if seq else None, "netto": round(sum(seq), 2),
+            "pf": round(sum(vinti) / -sum(persi), 2) if persi else None,
+            "dd_peggiore": round(drawdown(seq)[0], 2)}
+
+
+def _seme(*parti) -> int:
+    return int(hashlib.sha256("-".join(map(str, parti)).encode()).hexdigest()[:16], 16)
+
+
+def _feriali(dal: dt.date, al: dt.date) -> list[dt.date]:
+    out, d = [], dal
+    while d <= al:
+        if d.weekday() < 5:
+            out.append(d)
+        d += dt.timedelta(days=1)
+    return out
+
+
+def _per_giorno(trade: list[tuple[str, float]], giorni: list[dt.date]) -> list[float]:
+    somma: dict[str, float] = defaultdict(float)
+    for t_out, x in trade:
+        somma[t_out[:10]] += x
+    return [somma.get(g.isoformat(), 0.0) for g in giorni]
+
+
+# ------------------------------------------------------------------ il calcolo
+
+def confronta(vivo: list[tuple[str, float]], oos: list[tuple[str, float]], giorni_vivo: list[dt.date],
+              giorni_oos: list[dt.date], soglie: dict | None, seme: int) -> dict:
+    """I numeri e lo stato. vivo e oos: [(uscita ISO, dollari per micro)] in ordine di uscita."""
+    rnd = random.Random(seme)
+    v = [x for _, x in vivo]
+    o = [x for _, x in oos]
+    if len(o) < 2:
+        raise SenzaBase("l'OOS ha meno di 2 trade")
+    bt = soglie["blocco_trade"] if soglie else BLOCCO_TRADE
+    bs = soglie["blocco_sessioni"] if soglie else BLOCCO_SESSIONI
+    n = len(v)
+    out: dict = {"trade": n, "riepilogo": {"vivo": riepilogo(v), "oos": riepilogo(o)},
+                 "blocco_trade": bt, "blocco_sessioni": bs, "soglie": soglie}
+
+    # gli ultimi N trade
+    fin = sorted({f for f in FINESTRE if f <= n} | ({soglie["finestra_trade"]} if soglie else set()))
+    somme: dict[int, list[float]] = {f: [] for f in fin}
+    if fin:
+        for _ in range(PERCORSI_FINESTRE):
+            p = percorso(rnd, o, fin[-1], bt)
+            acc, j = 0.0, 0
+            for i, x in enumerate(p, 1):
+                acc += x
+                if i == fin[j]:
+                    somme[fin[j]].append(acc)
+                    j += 1
+                    if j == len(fin):
+                        break
+        for f in fin:
+            somme[f].sort()
+    out["finestre"] = [{"n": f, "vivo": round(sum(v[-f:]), 2), "p5": round(quantile(somme[f], 5), 2),
+                        "mediana": round(quantile(somme[f], 50), 2), "p95": round(quantile(somme[f], 95), 2),
+                        "percentile": round(percentile_di(somme[f], sum(v[-f:])), 1)}
+                       for f in fin if f <= n]
+
+    # il drawdown: attuale contro il massimo dei percorsi lunghi quanto il dal vivo
+    dd_max, dd_ora = drawdown(v)
+    out["drawdown"] = {"attuale": round(dd_ora, 2), "massimo": round(dd_max, 2)}
+    if n:
+        percorsi = [percorso(rnd, o, n, bt) for _ in range(PERCORSI_DRAWDOWN)]
+        massimi = sorted(drawdown(p)[0] for p in percorsi)
+        d = out["drawdown"]
+        d.update(percentile=round(percentile_di(massimi, dd_ora), 1), p95=round(quantile(massimi, 95), 2),
+                 p99=round(quantile(massimi, 99), 2))
+        if soglie:
+            d["linea_avviso"] = round(quantile(massimi, soglie["drawdown_avviso_percentile"]), 2)
+            d["linea_critica"] = round(quantile(massimi, soglie["drawdown_critico_percentile"]), 2)
+
+    # lo stato e quanto spesso una strategia sana sarebbe in avviso o in critica
+    out["stato"] = None
+    if soglie:
+        w = soglie["finestra_trade"]
+        q_avv, q_cri = quantile(somme[w], soglie["avviso_percentile"]), quantile(somme[w], soglie["critico_percentile"])
+        out["finestra"] = {"n": w, "soglia_avviso": round(q_avv, 2), "soglia_critica": round(q_cri, 2)}
+        if n < soglie["rodaggio_trade"]:
+            out["stato"] = "rodaggio"
+        else:
+            ultimi = sum(v[-w:])
+            d = out["drawdown"]
+            if ultimi < q_cri or dd_ora > d["linea_critica"]:
+                out["stato"] = "critica"
+            elif ultimi < q_avv or dd_ora > d["linea_avviso"]:
+                out["stato"] = "avviso"
+            else:
+                out["stato"] = "buona"
+            avv = cri = passi = 0
+            for p in percorsi:
+                cum = picco = s = 0.0
+                for k, x in enumerate(p, 1):
+                    cum += x
+                    s += x - (p[k - 1 - w] if k > w else 0.0)      # la somma degli ultimi w trade
+                    picco = max(picco, cum)
+                    if k < soglie["rodaggio_trade"]:
+                        continue
+                    dd = picco - cum
+                    passi += 1
+                    if s < q_cri or dd > d["linea_critica"]:
+                        cri += 1
+                    elif s < q_avv or dd > d["linea_avviso"]:
+                        avv += 1
+            if passi:
+                out["sana"] = {"avviso_pct": round(100 * avv / passi, 1), "critica_pct": round(100 * cri / passi, 1)}
+
+    # il ventaglio giorno per giorno, su tutti i feriali
+    gv, go = _per_giorno(vivo, giorni_vivo), _per_giorno(oos, giorni_oos)
+    if gv and len(go) >= 2:
+        curve = []
+        for _ in range(PERCORSI_VENTAGLIO):
+            acc, c = 0.0, []
+            for x in percorso(rnd, go, len(gv), bs):
+                acc += x
+                c.append(acc)
+            curve.append(c)
+        q = {k: [] for k in QUANTILI_VENTAGLIO}
+        for i in range(len(gv)):
+            col = sorted(c[i] for c in curve)
+            for k in QUANTILI_VENTAGLIO:
+                q[k].append(round(quantile(col, k), 2))
+        mod, acc = [], 0.0
+        for x in gv:
+            acc += x
+            mod.append(round(acc, 2))
+        ultimi = sorted(c[-1] for c in curve)
+        out["ventaglio"] = {"giorni": [g.isoformat() for g in giorni_vivo], "modello": mod,
+                            **{f"p{k}": q[k] for k in QUANTILI_VENTAGLIO},
+                            "percentile": round(percentile_di(ultimi, mod[-1]), 1)}
+    return out
+
+
+# ------------------------------------------------------------------ i dati dal Lab
+
+def base(conn: psycopg.Connection, slug: str, prop: dict, tick_di) -> dict:
+    """L'OOS di riferimento della versione, per 1 micro della prop, e il costo del micro per il modello."""
+    oos_id, _ = ingressi._oos_e_is(conn, slug)
+    if oos_id is None:
+        raise SenzaBase(f"{slug}: nessun OOS di riferimento")
+    rep = strategie.report(conn, oos_id)
+    sim = slippage.simbolo(rep["settings"])
+    c_rep, c_mic, avviso, _ = simulatore._costi(rep["settings"], prop, tick_di(sim))
+    tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
+    oos = [(t["t_out"], (t["profitto"] / (t["qta"] or 1) + c_rep) / 10 - c_mic) for t in tr]
+    giorni = _feriali(dt.date.fromisoformat(tr[0]["t_in"][:10]), dt.date.fromisoformat(tr[-1]["t_out"][:10]))
+    return {"report_id": oos_id, "nome_file": rep["nome_file"], "fonte": rep["fonte"], "oos": oos,
+            "giorni_oos": giorni, "costo_micro": c_mic, "avviso": avviso}
+
+
+def _attuali(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
+    """[(voce, modello_id, ultimo giro buono)] delle strategie nel book in vigore."""
+    out = []
+    for v in modello.voci(conn):
+        if v["fino"] is not None:
+            continue
+        r = conn.execute("SELECT id FROM modello WHERE slug = %s AND dal = %s ORDER BY codice_versione DESC LIMIT 1",
+                         (v["slug"], v["dal"])).fetchone()
+        if r is None:
+            continue
+        g = modello._ultimo_giro(conn, r[0], solo_buoni=True)
+        if g and g["al"]:
+            out.append((v, r[0], g))
+    return out
+
+
+def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dict, bk: dict) -> dict:
+    prop = (impostazioni.ultima(conn, "prop_eval") or {}).get("corpo", {}).get("programmi", {}).get(bk["corpo"]["prop"])
+    if prop is None:
+        raise SenzaBase(f"la prop del book {bk['corpo']['prop']!r} non è in prop_eval")
+    pm = impostazioni.modello(conn, "perimetro", per["versione"])
+    b = base(conn, voce["slug"], prop, pm.slippage)
+    punto = conn.execute("SELECT motore->>'punto' FROM modello WHERE id = %s", (mid,)).fetchone()[0]
+    tr = sorted(modello.trade(conn, giro["id"]), key=lambda t: t["t_out"])
+    vivo = [(t["t_out"], t["punti"] / (t["qta"] or 1) * float(punto) / 10 - b["costo_micro"]) for t in tr]
+    st = (per["corpo"]["destinazioni"].get("prop") or {}).get("stati")
+    giorni = _feriali(dt.date.fromisoformat(voce["dal"]), dt.date.fromisoformat(giro["al"]))
+    out = confronta(vivo, b["oos"], giorni, b["giorni_oos"], st, _seme(mid, giro["id"], per["versione"], bk["versione"]))
+    out.update(slug=voce["slug"], dal=voce["dal"], al=giro["al"], oos={k: b[k] for k in (
+        "report_id", "nome_file", "fonte", "costo_micro", "avviso")}, prop=bk["corpo"]["prop"],
+        micro_nel_book=next((x["micro"] for x in bk["corpo"]["strategie"] if x["slug"] == voce["slug"]), None))
+    return out
+
+
+def aggiorna(conn: psycopg.Connection) -> list[dict]:
+    """Gli stati mancanti per (giro, perimetro, book) delle strategie del book in vigore."""
+    per, bk = impostazioni.ultima(conn, "perimetro"), impostazioni.ultima(conn, "book")
+    if per is None or bk is None:
+        return []
+    fatti = []
+    for voce, mid, giro in _attuali(conn):
+        if conn.execute("SELECT 1 FROM stato_dal_vivo WHERE destinazione = 'prop' AND giro_id = %s AND "
+                        "perimetro_versione = %s AND book_versione = %s",
+                        (giro["id"], per["versione"], bk["versione"])).fetchone():
+            continue
+        try:
+            d = calcola(conn, voce, mid, giro, per, bk)
+        except SenzaBase as e:
+            d = {"slug": voce["slug"], "errore": str(e), "trade": 0, "stato": None}
+        conn.execute("INSERT INTO stato_dal_vivo (destinazione, modello_id, giro_id, perimetro_versione, book_versione, "
+                     "stato, trade, dettagli) VALUES ('prop',%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                     (mid, giro["id"], per["versione"], bk["versione"], d.get("stato"), d.get("trade", 0),
+                      json.dumps(d)))
+        fatti.append({"slug": voce["slug"], "stato": d.get("stato"), "errore": d.get("errore")})
+    return fatti
+
+
+def elenco(conn: psycopg.Connection, destinazione: str = "prop") -> dict:
+    """L'ultimo stato di ogni strategia del book in vigore, con i dettagli, e quello di prima (se è cambiato)."""
+    per, bk = impostazioni.ultima(conn, "perimetro"), impostazioni.ultima(conn, "book")
+    out = []
+    for voce, mid, giro in _attuali(conn):
+        righe = conn.execute("SELECT id, stato, perimetro_versione, book_versione, giro_id, dettagli, creato_il "
+                             "FROM stato_dal_vivo WHERE destinazione = %s AND modello_id = %s ORDER BY id DESC LIMIT 2",
+                             (destinazione, mid)).fetchall()
+        if not righe:
+            out.append({"slug": voce["slug"], "dal": voce["dal"], "stato": None, "dettagli": None})
+            continue
+        r = righe[0]
+        out.append({"slug": voce["slug"], "dal": voce["dal"], "id": r[0], "stato": r[1], "perimetro_versione": r[2],
+                    "book_versione": r[3], "giro_id": r[4], "dettagli": r[5], "il": r[6].isoformat(),
+                    "prima": righe[1][1] if len(righe) > 1 else None})
+    soglie = (per["corpo"]["destinazioni"].get(destinazione) or {}).get("stati") if per else None
+    return {"destinazione": destinazione, "perimetro_versione": per and per["versione"],
+            "book_versione": bk and bk["versione"], "soglie": soglie, "strategie": out}

@@ -34,6 +34,8 @@ log = logging.getLogger("lab.modello")
 OGNI_S = 600.0
 BLOCCO = 0x6D6F64656C6C6F                       # pg_advisory_lock: un giro alla volta, anche con più processi
 _ULTIMO: dict = {}                                # l'ultimo giro del thread
+_VISTI: dict[int, tuple] = {}                     # modello -> (impronta, fino) dell'ultimo controllo: un giro non si
+                                                  # rifà finché i dati non cambiano, anche se non ha scritto niente
 
 
 def voci(conn: psycopg.Connection) -> list[dict]:
@@ -75,11 +77,11 @@ def _modello(conn: psycopg.Connection, slug: str, k: dict, dal: str) -> int:
 
 
 def _ultimo_giro(conn: psycopg.Connection, mid: int, solo_buoni: bool = False) -> dict | None:
-    r = conn.execute("SELECT id, fino, al, impronta, esito FROM modello_giro WHERE modello_id = %s"
+    r = conn.execute("SELECT id, fino, al, impronta, esito, errore, aperti FROM modello_giro WHERE modello_id = %s"
                      + (" AND esito <> 'errore'" if solo_buoni else "") + " ORDER BY id DESC LIMIT 1",
                      (mid,)).fetchone()
     return None if r is None else {"id": r[0], "fino": r[1] and r[1].isoformat(), "al": r[2] and r[2].isoformat(),
-                                    "impronta": r[3], "esito": r[4]}
+                                    "impronta": r[3], "esito": r[4], "errore": r[5], "aperti": r[6]}
 
 
 def _firma(impronta) -> list:
@@ -96,6 +98,10 @@ def trade(conn: psycopg.Connection, giro_id: int) -> list[dict]:
             for a, b, c, d, e, f, g, h in conn.execute(
                 "SELECT t_in, lato, qta, p_in, t_out, p_out, nome_out, punti FROM modello_trade WHERE giro_id = %s "
                 "ORDER BY n", (giro_id,))]
+
+
+def _sig(tr: list[dict]) -> list[tuple]:
+    return [(t["t_in"][:16], t["lato"], t["qta"], (t["t_out"] or "")[:16], round(_punti(t), 6)) for t in tr]
 
 
 def cambiati(prima: list[dict], ora: list[dict], al_prima: str) -> list[str]:
@@ -137,28 +143,40 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
             ora = dati_lake.prepara(sim)
         except dati_lake.ErroreDati as e:
             return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": f"dati: {e}"}
-        if prec["fino"] == fino and _firma(prec["impronta"]) == _firma(ora):
+        if _VISTI.get(mid) == (_firma(ora), fino) or (prec["fino"] == fino and _firma(prec["impronta"]) == _firma(ora)):
             return {"slug": slug, "giro_id": prec["id"], "esito": "uguale", "motivo": "dati e book come prima"}
 
     req = {"tipo": "modello", "codice": k["testo"], "motore": k["motore"], "parametri": {}, "nome": slug,
            "dal": voce["dal"], "al": al_max, "s1_giorni": None, "memoria_max": run.MEMORIA_MAX}
     ris, impronta, _ = run.in_processo(req, sim, f"modello_{slug}_")
     commit = run._commit_motore()
+    visto = (_firma(impronta), fino)
     with conn.transaction():
         if not ris.get("ok"):
+            if not forza and prec and prec["esito"] == "errore" and prec["fino"] == fino \
+                    and prec["errore"] == str(ris.get("errore"))[:4000]:
+                _VISTI[mid] = visto                    # lo stesso errore sui dati nuovi: non si riscrive
+                return {"slug": slug, "giro_id": prec["id"], "esito": "errore", "motivo": ris.get("errore")}
             (gid,) = conn.execute(
                 "INSERT INTO modello_giro (modello_id, fino, impronta, commit_motore, esito, errore) "
                 "VALUES (%s,%s,%s,%s,'errore',%s) RETURNING id",
                 (mid, fino, json.dumps(impronta), commit, str(ris.get("errore"))[:4000])).fetchone()
+            _VISTI[mid] = visto
             return {"slug": slug, "giro_id": gid, "esito": "errore", "motivo": ris.get("errore")}
         chiusi = [t for t in ris["trade"] if t["t_out"]]
         buono = _ultimo_giro(conn, mid, solo_buoni=True)
-        diff = cambiati(trade(conn, buono["id"]), chiusi, buono["al"]) if buono and buono["al"] else []
+        prima = trade(conn, buono["id"]) if buono else []
+        diff = cambiati(prima, chiusi, buono["al"]) if buono and buono["al"] else []
+        aperti = ris.get("aperti", [])
+        if buono and not diff and buono["al"] == ris["al"] and buono["fino"] == fino and prec["esito"] != "errore" \
+                and _sig(prima) == _sig(chiusi) and _sig(buono["aperti"]) == _sig(aperti):
+            _VISTI[mid] = visto                        # dati nuovi (il recente di oggi), stessi trade: niente giro
+            return {"slug": slug, "giro_id": buono["id"], "esito": "uguale", "motivo": "dati nuovi, stessi trade"}
         (gid,) = conn.execute(
             "INSERT INTO modello_giro (modello_id, fino, al, impronta, commit_motore, esito, trade, punti, aperti, "
             "cambiati) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (mid, fino, ris["al"], json.dumps(impronta), commit, "cambiato" if diff else "ok", len(chiusi),
-             round(sum(_punti(t) for t in chiusi), 6), json.dumps(ris.get("aperti", [])), json.dumps(diff))
+             round(sum(_punti(t) for t in chiusi), 6), json.dumps(aperti), json.dumps(diff))
         ).fetchone()
         with conn.cursor() as cur:
             cur.executemany(
@@ -166,6 +184,7 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
                 "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
                 [(gid, i + 1, t["lato"], t["qta"], t["t_in"], t["p_in"], t["t_out"], t["p_out"], t.get("nome_out"),
                   _punti(t)) for i, t in enumerate(chiusi)])
+    _VISTI[mid] = visto
     if diff:
         log.warning("modello %s: %d trade del passato cambiati", slug, len(diff))
     return {"slug": slug, "giro_id": gid, "esito": "cambiato" if diff else "ok", "motivo": None}
@@ -206,7 +225,9 @@ def ciclo(pool, ferma: threading.Event, ogni_s: float = OGNI_S) -> None:
         ora = dt.datetime.now(dt.timezone.utc).isoformat(timespec="seconds")
         try:
             with pool.connection() as c:
-                _ULTIMO.update(ts=ora, esito=aggiorna(c), errore=None)
+                esito = aggiorna(c)
+                from lab import dal_vivo               # la fase 3: gli stati sui giri nuovi (o perimetro e book nuovi)
+                _ULTIMO.update(ts=ora, esito=esito, stati=dal_vivo.aggiorna(c), errore=None)
         except Exception as e:                       # un errore non ferma il Lab: si riprova al giro dopo
             log.warning("modello: %s", e)
             _ULTIMO.update(ts=ora, errore=f"{type(e).__name__}: {e}")

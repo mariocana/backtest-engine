@@ -50,6 +50,34 @@ class Market(Rigido):
     slippage_tick_per_lato: float | None = Field(default=None, ge=0, le=10)
 
 
+class StatiDalVivo(Rigido):
+    """Gli stati del dal vivo contro il backtest (fase 3 del piano del live, decisione f del 09/12/2026). Si scrivono
+    prima di partire e non si cambiano guardando una strategia in difficoltà: per questo nessun valore ha un default.
+    - rodaggio: fino a `rodaggio_trade` trade dal vivo la versione non ha stato;
+    - avviso: gli ultimi `finestra_trade` trade sotto il `avviso_percentile` delle stesse finestre del backtest (OOS),
+      oppure il drawdown attuale dall'ultimo massimo oltre il `drawdown_avviso_percentile` del drawdown massimo dei
+      percorsi del backtest lunghi quanto il dal vivo;
+    - critica: lo stesso con `critico_percentile` e `drawdown_critico_percentile`.
+    I percorsi si rifanno a blocchi di trade consecutivi (`blocco_trade`) e, per il ventaglio giorno per giorno, di
+    sessioni (`blocco_sessioni`), su tutti i giorni feriali."""
+    rodaggio_trade: int = Field(ge=1)
+    finestra_trade: int = Field(ge=5)
+    avviso_percentile: float = Field(gt=0, lt=50)
+    critico_percentile: float = Field(gt=0, lt=50)
+    drawdown_avviso_percentile: float = Field(gt=50, lt=100)
+    drawdown_critico_percentile: float = Field(gt=50, lt=100)
+    blocco_trade: int = Field(ge=1)
+    blocco_sessioni: int = Field(ge=1)
+
+    @model_validator(mode="after")
+    def _ordine(self):
+        if self.critico_percentile >= self.avviso_percentile:
+            raise ValueError("critico_percentile va sotto avviso_percentile")
+        if self.drawdown_critico_percentile <= self.drawdown_avviso_percentile:
+            raise ValueError("drawdown_critico_percentile va sopra drawdown_avviso_percentile")
+        return self
+
+
 class Destination(Rigido):
     cosa: str
     # la statistica che decide (08/12/2026): errori standard dell'eccesso (fino al perimetro v5) o il t della media per
@@ -71,6 +99,8 @@ class Destination(Rigido):
     oos_t_min: float | None = Field(default=None, gt=0)
     oos_quota_media_is_min: float | None = Field(default=None, ge=0, le=1)
     oos_trade_min: int | None = Field(default=None, ge=2)
+    # gli stati del dal vivo (fase 3, 09/12/2026). Senza (null) il Lab calcola i numeri ma non dà uno stato
+    stati: StatiDalVivo | None = None
 
     @model_validator(mode="after")
     def _una_statistica(self):

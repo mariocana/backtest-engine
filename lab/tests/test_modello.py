@@ -10,6 +10,13 @@ from lab import impostazioni, modello, run, strategie as st
 from lab.tests.test_run import MOTORE, STRATEGIA, dati, lab, scrivi_csv  # noqa: F401  (fixture)
 
 
+@pytest.fixture(autouse=True)
+def _visti_puliti():
+    modello._VISTI.clear()                      # i controlli in memoria del thread: un database nuovo per test
+    yield
+    modello._VISTI.clear()
+
+
 def _book(conn, deciso_il, voci, base):
     corpo = {"prop": "lucidflex_50k", "deciso_il": deciso_il, "strategie": voci}
     return impostazioni.salva(conn, "book", corpo, "prova", "mario", base)
@@ -36,8 +43,22 @@ def test_il_modello_gira_dal_giorno_d_ingresso_e_non_si_rifà_senza_dati_nuovi(l
 
     assert [x["esito"] for x in modello.aggiorna(lab)] == ["uguale"]       # stessi dati: niente giro
     assert len(_giri(lab, "prova_run")) == 1
-    assert [x["esito"] for x in modello.aggiorna(lab, forza=True)] == ["ok"]   # rifatto: uguale a prima
-    assert _giri(lab, "prova_run")[-1][4] == []
+    r = modello.aggiorna(lab, forza=True)                                   # rifatto: stessi trade, niente giro
+    assert [(x["esito"], x["motivo"]) for x in r] == [("uguale", "dati nuovi, stessi trade")]
+    assert len(_giri(lab, "prova_run")) == 1
+
+
+def test_un_file_nuovo_con_gli_stessi_trade_non_scrive_un_giro(lab, dati):
+    """Il recente arriva ogni ora: se i trade, l'ultimo giorno e la posizione aperta non cambiano, niente giro."""
+    _book(lab, "2024-01-10", [{"slug": "prova_run", "micro": 1}], 0)
+    modello.aggiorna(lab)
+    f = dati / "multicharts" / "NQ_1min.csv"
+    f.write_text(f.read_text() + "20240131,1501,1,1,1,1,1\n")     # una barra in più nell'ultimo giorno (parziale)
+    os.utime(f, (f.stat().st_atime, f.stat().st_mtime + 5))
+    r = modello.aggiorna(lab)
+    assert [(x["esito"], x["motivo"]) for x in r] == [("uguale", "dati nuovi, stessi trade")]
+    assert len(_giri(lab, "prova_run")) == 1
+    assert [x["motivo"] for x in modello.aggiorna(lab)] == ["dati e book come prima"]   # e non si rifà
 
 
 def test_dati_nuovi_allungano_il_modello_e_un_passato_diverso_si_vede(lab, dati):
