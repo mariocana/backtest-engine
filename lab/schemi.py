@@ -467,9 +467,105 @@ class PipelineLive(Rigido):
         return self
 
 
-class VerificaLive(PipelineLive):
-    """Per ora la bozza di pipeline_live, con lo stesso schema: la verifica live non è ancora attiva
-    (le strategie risultano "non verificate" per il live)."""
+class EdgeVerificaLive(Rigido):
+    """Lo spessore dell'edge per il live, sull'IS. Il t e i trade vengono dal perimetro (destinazione live, decisione
+    di Mario del 09/12/2026): t_min e trade_min restano solo per leggere la bozza v1."""
+    t_min: float | None = None
+    trade_min: int | None = Field(default=None, ge=1)
+    edge_lordo_min_x_costo: float = Field(gt=0)               # guadagno lordo medio per trade / costo per trade
+    peggiori_12m_min_frazione_anno_medio: float               # i peggiori 12 mesi di fila >= questa x l'anno medio
+    anni_negativi_max: int = Field(ge=0)
+    anni_min: int = Field(ge=1)
+
+    @model_serializer(mode="wrap")
+    def _senza_vuoti(self, h):
+        return {k: v for k, v in h(self).items() if not (k in ("t_min", "trade_min") and v is None)}
+
+
+class DalVivoLive(Rigido):
+    """Il fuori campione del live (09/12/2026): l'OOS 2025-2026 con le soglie live del perimetro, più il dal vivo
+    della fase 3. La riserva dal 01/07/2026 per le strategie del book era già vista."""
+    destinazione: str = Field(default="prop", pattern="^(prop)$")
+    stati_ammessi: list[Literal["buona", "avviso"]] = Field(min_length=1)
+
+
+class VerificaLive(Rigido):
+    """La verifica live: le soglie della prova d'ingresso nel portafoglio live. Finché è bozza la prova non si fa.
+    fragilita e spegnimento restano solo per leggere la bozza v1: la fragilità è la robustezza della fase 6, lo
+    spegnimento gli stati della fase 3 (decisione b)."""
+    bozza: bool
+    rischio: RischioLive
+    edge: EdgeVerificaLive
+    fragilita: FragilitaLive | None = None
+    fuori_campione: FuoriCampioneLive | None = None
+    dal_vivo: DalVivoLive | None = None
+    forward: ForwardLive
+    scalini: ScaliniLive
+    spegnimento: SpegnimentoLive | None = None
+    da_confermare: list[str] = Field(default_factory=list, description="percorsi dei valori ancora da confermare")
+
+    @model_serializer(mode="wrap")
+    def _senza_vuoti(self, h):       # i campi della bozza v1 che la verifica non bozza non ha: assenti, non null
+        return {k: v for k, v in h(self).items()
+                if not (k in ("fragilita", "fuori_campione", "dal_vivo", "spegnimento") and v is None)}
+
+    @model_validator(mode="after")
+    def _percorsi(self):
+        d = self.model_dump()
+        for p in self.da_confermare:
+            x = d
+            for parte in p.split("."):
+                if not isinstance(x, dict) or parte not in x:
+                    raise ValueError(f"da_confermare: {p!r} non è un valore della verifica")
+                x = x[parte]
+        if not self.bozza:
+            if self.da_confermare:
+                raise ValueError("una verifica non bozza non ha valori da confermare")
+            vecchi = [k for k in ("fragilita", "fuori_campione", "spegnimento") if getattr(self, k) is not None]
+            vecchi += [f"edge.{k}" for k in ("t_min", "trade_min") if getattr(self.edge, k) is not None]
+            if vecchi:
+                raise ValueError(f"una verifica non bozza non ha {', '.join(vecchi)}: il t e i trade vengono dal "
+                                 "perimetro, la fragilità è la robustezza (fase 6), lo spegnimento gli stati dal vivo "
+                                 "(fase 3), il fuori campione è dal_vivo")
+            if self.dal_vivo is None:
+                raise ValueError("serve dal_vivo: il fuori campione del live è il dal vivo della fase 3")
+            if not all(0 < f <= 1 for f in self.scalini.frazioni) or self.scalini.frazioni != sorted(self.scalini.frazioni):
+                raise ValueError("scalini.frazioni: crescenti, fra 0 e 1")
+        return self
+
+
+# ---------------------------------------------------------------- il portafoglio live (fase 7, 09/12/2026)
+
+class VocePortafoglio(Rigido):
+    slug: str = Field(description="la versione della strategia (una riga del Lab)")
+    micro: float = Field(gt=0, description="la size piena; quella in uso è micro x la frazione dello scalino")
+    scalino: int = Field(default=1, ge=1, description="1 = la prima frazione di verifica_live.scalini")
+    deroga: str | None = Field(default=None, description="entrata senza una prova d'ingresso live passata: perché")
+
+    @model_serializer(mode="wrap")
+    def _senza_deroga_vuota(self, h):
+        d = h(self)
+        if not (d.get("deroga") or "").strip():
+            d.pop("deroga", None)
+        return d
+
+
+class PortafoglioLive(Rigido):
+    """Il portafoglio live: il conto personale e le versioni che ci girano, con size piena e scalino. Una decisione
+    di Mario, come il book; lo stesso blocco morbido (prova d'ingresso live passata o deroga scritta)."""
+    conto: float = Field(gt=0)
+    deciso_il: date
+    attivo_dal: date | None = None
+    strategie: list[VocePortafoglio] = Field(min_length=1)
+
+    @model_validator(mode="after")
+    def _una_volta(self):
+        slug = [v.slug for v in self.strategie]
+        if len(set(slug)) != len(slug):
+            raise ValueError("una versione compare una volta sola nel portafoglio")
+        if self.attivo_dal and self.attivo_dal < self.deciso_il:
+            raise ValueError("attivo_dal viene dopo deciso_il")
+        return self
 
 
 # ---------------------------------------------------------------- il book di una prop
@@ -518,6 +614,7 @@ TIPI: dict[str, type[Rigido]] = {
     "pipeline_prop": PipelineProp,
     "pipeline_live": PipelineLive,
     "book": Book,
+    "portafoglio_live": PortafoglioLive,
 }
 # superati dalla pipeline generale: restano leggibili (i report e i giudizi di prima puntano lì), niente versioni nuove
 SUPERATI = {"pipeline_prop": "pipeline (la costruzione) e verifica_prop",

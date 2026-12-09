@@ -267,11 +267,21 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
     griglia nella SPEC (si cambia solo se Mario lo chiede).
 
 ## Fase 7. La prova d'ingresso live e il portafoglio live
-- **Cosa:**
-  - le 15 soglie "da confermare" di `verifica_live`, una per una, con quello che danno sulle versioni di oggi;
-  - la prova d'ingresso live (edge, fragilità dalla fase 6, rischio sul portafoglio dalla fase 5);
-  - il portafoglio live come impostazione versionata, come il book, con lo stesso blocco morbido;
-  - scalini e spegnimento seguiti con i dati della fase 3.
+- **Stato (09/12/2026): fatta** (`lab/live.py`, migrazione 020, tab Live). Le decisioni di Mario del 09/12:
+  - **il fuori campione** è l'OOS 2025-2026 con le soglie live del perimetro, più il dal vivo della fase 3: l'ultimo
+    stato della versione deve essere "buona" (quindi dopo il rodaggio). La riserva dal 01/07/2026 era già vista;
+  - **il t e i trade** sono quelli del perimetro (live 2,0 / 2,0, 100 e 50 trade): verifica_live non ne ha uno suo;
+  - **lo spessore dell'edge** come la bozza: lordo per trade >= 4 volte il costo, peggiori 12 mesi >= -1/2 dell'anno
+    medio, almeno 5 anni, al massimo 1 negativo;
+  - **il rischio** come la bozza, sul conto del portafoglio (100.000 $): drawdown al 95° percentile in 12 mesi <= 7,5%,
+    giorno peggiore <= 1,5%, trade peggiore <= 0,5% (500 $), con il portafoglio a size piena più la candidata;
+  - **la fragilità** è la robustezza della fase 6 (informativa); **lo spegnimento** sono gli stati della fase 3
+    (decisione b); **forward e scalini** si misurano con i conti (fase 2): oggi un avviso.
+- **Il portafoglio live** è l'impostazione `portafoglio_live` (conto, versioni con size piena, scalino ed eventuale
+  deroga), con il blocco morbido anche sulla prima versione: contro il portafoglio v0 (vuoto) se non c'è.
+- **Cosa resta a Mario:** salvare verifica_live v2 (non bozza) dal desk. Con le soglie di oggi (prova a secco, niente
+  scritto) l'unica candidata è overnight_bias_orb, e non passa ancora: è in rodaggio (3 trade dal vivo) e il trade
+  peggiore a 1 micro è -544 $, oltre i 500 $. VB8 e DPB si fermano all'OOS t (1,84 e 1,54 < 2,0), Gold pct1 all'IS t.
 - **Dove:** Lab e tab Live.
 - **Dipende da:** fasi 3, 5 e 6.
 

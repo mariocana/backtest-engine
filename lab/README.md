@@ -786,3 +786,20 @@ LAB_PG_BIN=~/.pgtools/lib/python3.12/site-packages/pgserver/pginstall/bin uv run
 - **Servizio**: Root Directory `backtest-engine`, builder Dockerfile, healthcheck `/health`.
 - **Postgres**: si aggiunge allo stesso progetto e si collega con `DATABASE_URL`. Le migrazioni partono all'avvio.
 - **Import**: si fa una volta, dalla macchina locale, con il `DATABASE_URL` pubblico di Postgres (TCP proxy di Railway).
+
+## Il portafoglio live e la prova d'ingresso live (09/12/2026, fase 7 del piano del live)
+
+- **`verifica_live` non bozza** (schema `VerificaLive`): rischio, edge (solo lo spessore: il t e i trade sono quelli
+  del perimetro per il live), `dal_vivo` (stati ammessi della fase 3), forward e scalini. `fragilita`,
+  `fuori_campione` e `spegnimento` restano facoltativi, solo per leggere la bozza v1. Una verifica non bozza non ha
+  valori da confermare.
+- **`portafoglio_live`** (migrazione 020): conto, deciso_il, attivo_dal, strategie [slug, micro = size piena, scalino,
+  deroga]. Il blocco morbido vale anche per la prima versione: una versione nuova vuole una prova d'ingresso live
+  passata contro il portafoglio di partenza (v0 se non c'è) o una deroga scritta; lo scalino non supera quelli di
+  verifica_live.
+- **La prova d'ingresso live** (`lab/live.py`, `POST /api/destinazioni/live/{slug}/prova`): guardie come la prop, poi
+  le soglie live del perimetro su IS e OOS, lo spessore dell'edge sull'IS (costo = commissione del report + slippage
+  del perimetro), l'ultimo stato dal vivo, il bilancio di rischio sugli OOS del portafoglio a size piena più la
+  candidata (percorsi a blocchi di 5 feriali, `rovina_sim`; P&L per micro con il costo della prop del book), la
+  robustezza della fase 6 (informativa). Forward e costi fissi sono avvisi. Una prova per versione del portafoglio.
+

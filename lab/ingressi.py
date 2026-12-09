@@ -158,11 +158,9 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
                    dal: str | None = None, al: str | None = None) -> dict:
     """La prova d'ingresso di una versione contro il book in vigore. Si fa una volta per versione del book."""
     _dest(destinazione)
-    if destinazione == "live":
-        vl = impostazioni.ultima(conn, "verifica_live")
-        if vl is None or vl["corpo"].get("bozza"):
-            raise Rifiutata("verifica_live è una bozza: la prova d'ingresso live non si fa ancora")
-        raise Rifiutata("la prova d'ingresso live non c'è ancora: arriva con il portafoglio")
+    if destinazione == "live":                         # il portafoglio live (fase 7): lab/live.py
+        from lab import live
+        return live.prova(conn, slug, autore, micro)
     if micro <= 0:
         raise Rifiutata("micro della versione: maggiore di zero")
     with conn.transaction():
@@ -260,13 +258,15 @@ def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autor
 # ---------------------------------------------------------------- lo stato per destinazione
 
 def _stato(destinazione: str, slug: str, bk: dict | None, escl: dict | None, ultima: dict | None) -> str:
+    """bk: il book (prop) o il portafoglio live; per il live senza portafoglio le prove sono contro la versione 0."""
     if escl and escl["attiva"]:
         return "esclusa"
-    if destinazione == "prop" and bk and any(v["slug"] == slug for v in bk["corpo"]["strategie"]):
+    if bk and any(v["slug"] == slug for v in bk["corpo"]["strategie"]):
         return "attiva"
     if ultima is None:
         return "da provare"
-    if not ultima["storico"] and bk and ultima["book_versione"] == bk["versione"]:
+    bv = bk["versione"] if bk else (0 if destinazione == "live" else None)
+    if not ultima["storico"] and bv is not None and ultima["book_versione"] == bv:
         return "pronta" if ultima["esito"] == "passa" else "non entra"
     return "da riprovare"
 
@@ -274,7 +274,7 @@ def _stato(destinazione: str, slug: str, bk: dict | None, escl: dict | None, ult
 def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
     """Le versioni vive con un OOS, ognuna con il suo stato per la destinazione, l'ultima prova e il contatore."""
     _dest(destinazione)
-    bk = _book(conn) if destinazione == "prop" else None
+    bk = _book(conn) if destinazione == "prop" else impostazioni.ultima(conn, "portafoglio_live")
     nel_book = {v["slug"]: v for v in (bk["corpo"]["strategie"] if bk else [])}
     tutte = prove(conn, destinazione)
     ultima = {}
@@ -292,12 +292,14 @@ def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
         out.append({"slug": s["slug"], "titolo": s["titolo"], "versione": s["versione"], "passo": s["passo"],
                     "catena": s["catena"], "stato": _stato(destinazione, s["slug"], bk, escl, u),
                     "micro": nel_book.get(s["slug"], {}).get("micro"),
+                    "scalino": nel_book.get(s["slug"], {}).get("scalino"),
                     "deroga": nel_book.get(s["slug"], {}).get("deroga"),
                     "esclusione": escl if escl and escl["attiva"] else None,
                     "ultima_prova": u, "prove": sum(1 for p in tutte if p["slug"] == s["slug"]),
                     "simulazioni": simulazioni_con(conn, s["slug"], destinazione)})
     vl = impostazioni.ultima(conn, "verifica_live")
     return {"destinazione": destinazione, "stati": STATI,
-            "book": {"versione": bk["versione"], "prop": bk["corpo"]["prop"]} if bk else None,
+            "book": ({"versione": bk["versione"], "prop": bk["corpo"]["prop"]} if destinazione == "prop" else
+                     {"versione": bk["versione"], "conto": bk["corpo"]["conto"]}) if bk else None,
             "prova_possibile": destinazione == "prop" or not (vl is None or vl["corpo"].get("bozza")),
             "versioni": out}

@@ -175,6 +175,29 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
                     raise SenzaProva(f"book: {v['slug']} entra senza una prova d'ingresso passata contro il book "
                                      f"v{prima['versione']}. Falla dal tab Prop, oppure scrivi una deroga sulla voce "
                                      "(perché entra lo stesso)")
+    elif tipo == "portafoglio_live":
+        for v in corpo["strategie"]:
+            if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v["slug"],)).fetchone():
+                raise RiferimentoMancante(f"portafoglio_live: {v['slug']!r} non è una versione del Lab")
+        vl = ultima(conn, "verifica_live")
+        if vl is not None and not vl["corpo"].get("bozza"):
+            n = len(vl["corpo"]["scalini"]["frazioni"])
+            for v in corpo["strategie"]:
+                if v.get("scalino", 1) > n:
+                    raise RiferimentoMancante(f"portafoglio_live: {v['slug']} allo scalino {v['scalino']}, "
+                                              f"verifica_live v{vl['versione']} ne ha {n}")
+        # il blocco morbido, come il book, ma anche per il primo portafoglio (sono soldi propri): una versione nuova
+        # vuole una prova d'ingresso live passata contro il portafoglio di partenza (0 se non c'è), o una deroga
+        prima = ultima(conn, "portafoglio_live")
+        dentro = {v["slug"] for v in prima["corpo"]["strategie"]} if prima else set()
+        pv = prima["versione"] if prima else 0
+        for v in corpo["strategie"]:
+            if v["slug"] in dentro or v.get("deroga"):
+                continue
+            if not conn.execute("SELECT 1 FROM ingresso WHERE destinazione = 'live' AND slug = %s AND "
+                                "book_versione = %s AND esito = 'passa' AND NOT storico", (v["slug"], pv)).fetchone():
+                raise SenzaProva(f"portafoglio_live: {v['slug']} entra senza una prova d'ingresso live passata contro "
+                                 f"il portafoglio v{pv}. Falla dal tab Live, oppure scrivi una deroga sulla voce")
     elif tipo == "prop_eval":
         for t in CON_GATE_MARGINALE:
             pp = ultima(conn, t)

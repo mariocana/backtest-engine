@@ -25,7 +25,7 @@ def test_semina_crea_v1_di_ogni_tipo_e_si_puo_rilanciare(conn, lab_dir):
     assert semina(conn, lab_dir) == ["perimetro", "prop_eval", "prop_funded", "pipeline_prop", "pipeline_live",
                                      "pipeline", "verifica_prop", "verifica_live"]
     assert semina(conn, lab_dir) == []
-    for t in set(imp.TIPI) - {"book"}:                 # il book lo scrive lab.storico, non la semina
+    for t in set(imp.TIPI) - {"book", "portafoglio_live"}:   # book e portafoglio li decide Mario, non la semina
         u = imp.ultima(conn, t)
         assert u["versione"] == 1 and u["autore"] == "semina" and imp.verifica(conn, t)["ok"]
 

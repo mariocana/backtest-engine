@@ -290,6 +290,8 @@ def _run_testo(r):
     if r.get("errore"):
         t.append("  errore: " + r["errore"].splitlines()[0])
     m = r.get("metriche") or {}
+    if r.get("tipo") == "griglia" and "punti" in m:          # la griglia: i punti si leggono con `robustezza`
+        m = {k: v for k, v in m.items() if k != "punti"} | {"punti_n": len(m["punti"])}
     for k, v in m.items():
         t.append(f"  {k:30} {json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}")
     if r.get("report_ids"):
@@ -307,6 +309,36 @@ def c_run(a):
     if a.attendi:
         r = _attendi(a, r)
     _stampa(a, r, _run_testo(r))
+
+
+def c_robustezza(a):
+    """I controlli della fase 6 (solo l'IS, informativi): 1-6 dai trade dell'IS, 7-11 dall'ultima griglia."""
+    r = get(a, f"/strategie/{q(a.slug)}/robustezza")
+    f = lambda x, d=2: "—" if x is None else f"{x:.{d}f}"
+    e = r.get("esiti") or {}
+    g = r.get("griglia") or {}
+    eg = g.get("esiti_griglia") or {}
+    es = lambda d, k: "" if k not in d or d[k] is None else ("  passa" if d[k] else "  NON PASSA")
+    t = [f"robustezza di {r['slug']}: IS {r['nome_file']} ({r['dal']} -> {r['al']}, {r['trade']} trade), "
+         f"costo {f(r['costo_per_trade'])} $ a trade · informativa, non ferma la prova d'ingresso",
+         f"  1 costi x2            netto {f(r['costi_x2']['netto'], 0)} $  t {f(r['costi_x2']['t'])}{es(e, 'costi_x2')}",
+         f"  2 costi x4            netto {f(r['costi_x4']['netto'], 0)} $  t {f(r['costi_x4']['t'])}{es(e, 'costi_x4')}",
+         f"  3 senza i 5 migliori  PF {f(r['senza_migliori']['pf'])}{es(e, 'senza_migliori')}",
+         f"  4 permutazione segno  p {f(r['permutazione']['p'], 4)}{es(e, 'permutazione')}",
+         f"  5 anni dell'IS        " + ", ".join(f"{x['anno']} {f(x['netto'], 0)}" for x in r["anni"]) + es(e, "anni"),
+         f"  6 DSR                 {f(r['dsr']['dsr'], 3)} (prove {r['dsr']['prove']}){es(e, 'dsr')}"]
+    if g:
+        wf = g.get("wf") or {}
+        t += [f"  griglia: run {g['run_id']}, {g['punti']} punti, codice v{g['codice_versione']} SPEC v{g.get('spec_versione')}",
+              f"  7 vicini              {f((g['vicini']['quota'] or 0) * 100, 0)}% di {g['vicini']['n']} in guadagno{es(eg, 'vicini')}",
+              f"  8 griglia in guadagno {f(g['quota_in_guadagno'] * 100, 0)}%{es(eg, 'griglia')}",
+              f"  9 walk-forward        {f((wf.get('quota_anni') or 0) * 100, 0)}% degli anni{es(eg, 'wf')}",
+              f" 10 in fila (pseudo-OOS) netto {f(wf.get('netto'), 0)} $  t {f(wf.get('t'))}{es(eg, 'wf_fila')}",
+              f" 11 PBO                 {f(g.get('pbo'))}{es(eg, 'pbo')}"]
+    else:
+        t.append("  7-11: nessuna griglia (serve il blocco griglia nella SPEC e `run <slug> griglia`)")
+    t.append(f"  {r['passati']} su {r['controlli']} passati" if r.get("esiti") else "  nessun esito: le soglie non sono nel perimetro")
+    _stampa(a, r, "\n".join(t))
 
 
 def c_run_leggi(a):
@@ -600,6 +632,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("esporta", c_esporta, A("slug"), A("--linguaggio", default="easylanguage"), A("--versione", type=int), A("--a"))
     cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos", "griglia"]), A("parametri", nargs="*"),
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
+    cmd("robustezza", c_robustezza, A("slug"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
     cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("report_id", type=int),
