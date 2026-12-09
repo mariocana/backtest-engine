@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica"|"modello", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica"|"modello"|"griglia", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -37,13 +37,17 @@ def _carica(testo: str, cartella: Path):
     return mod
 
 
-def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False):
-    """Come esegui.gira(), con `st` già pronto (classe compresa). con_fine: anche il trade ancora aperto
-    all'ultima barra (nome_out "FINE"), per il modello in avanti."""
+def _serie(st: dict, dal: dt.date, al: dt.date):
     import dati
-    from motore import Motore
     caldo = dal - dt.timedelta(days=st["riscaldamento"])
-    serie = [dati.barre(st["simbolo"], tf, caldo, al, st.get("ore", 0), st.get("sessione", False)) for tf in st["tf"]]
+    return [dati.barre(st["simbolo"], tf, caldo, al, st.get("ore", 0), st.get("sessione", False)) for tf in st["tf"]]
+
+
+def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False, serie=None):
+    """Come esegui.gira(), con `st` già pronto (classe compresa). con_fine: anche il trade ancora aperto
+    all'ultima barra (nome_out "FINE"), per il modello in avanti. serie: le barre già caricate (la griglia)."""
+    from motore import Motore
+    serie = serie if serie is not None else _serie(st, dal, al)
     s = st["classe"](*serie[1:], **inp)
     m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
                esci_a_chiusura=not st.get("notte", False), molt=molt)
@@ -60,6 +64,8 @@ def esegui(req: dict, cartella: Path) -> dict:
     m = req["motore"]
     st = dict(m, classe=getattr(mod, m["classe"]), tf=tuple(m["tf"]))
     default = getattr(mod, "DEFAULT")
+    if req["tipo"] == "griglia":
+        return _griglia(req, st, default)
     ignoti = sorted(set(req["parametri"]) - set(default))
     if ignoti:
         raise ValueError(f"parametri che la strategia non ha: {ignoti}; i suoi sono {sorted(default)}")
@@ -144,6 +150,44 @@ def esegui(req: dict, cartella: Path) -> dict:
         report.scrivi(str(path), tr, st, p, req["nome"], comp, dal, al)
         out["report"].append({"nome_file": path.name, "molt": molt})
     return out
+
+
+def _griglia(req: dict, st: dict, default: dict) -> dict:
+    """La robustezza (fase 6): tutti i punti della griglia sull'IS, con le barre caricate una volta. Per ogni punto
+    il netto con lo slippage del perimetro, e per anno (trade, somma, somma dei quadrati) e per mese (somma): bastano
+    al walk-forward e al PBO senza tenere i trade."""
+    from lab import slippage
+    m = req["motore"]
+    dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
+    serie = _serie(st, dal, al)
+    tick_lato = req.get("slippage_tick_per_lato") or 0
+    out = []
+    for p in req["punti"]:
+        ignoti = sorted(set(p) - set(default))
+        if ignoti:
+            raise ValueError(f"parametri che la strategia non ha: {ignoti}")
+        trade, _ = _gira(st, dal, al, p, serie=serie)
+        anni, mesi, d_tot = {}, {}, []
+        for t in trade:
+            d = t.dollari(m["punto"], m["comm_lato"]) - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
+            q = (t.t_out or t.t_in)
+            a = anni.setdefault(str(q.year), [0, 0.0, 0.0])
+            a[0] += 1; a[1] += d; a[2] += d * d
+            mesi[q.strftime("%Y-%m")] = mesi.get(q.strftime("%Y-%m"), 0.0) + d
+            d_tot.append(d)
+        n, s = len(d_tot), sum(d_tot)
+        t_ = None
+        if n > 1:
+            media = s / n
+            var = sum((x - media) ** 2 for x in d_tot) / (n - 1)
+            t_ = media / var ** 0.5 * n ** 0.5 if var > 0 else None
+        out.append({"p": p, "trade": n, "netto": round(s, 2), "t": t_,
+                    "anni": {k: [v[0], round(v[1], 2), round(v[2], 2)] for k, v in anni.items()},
+                    "mesi": {k: round(v, 2) for k, v in mesi.items()}})
+    spec = {k: default[k] for k in req["intervalli"]}
+    return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": spec, "report": [],
+            "metriche": {"trade": sum(x["trade"] for x in out), "punti": out, "intervalli": req["intervalli"],
+                         "spec": spec, "slippage_tick_per_lato": tick_lato}}
 
 
 def _limita_memoria(byte: int | None) -> None:

@@ -598,7 +598,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("codice", c_codice, A("slug"), A("linguaggio", choices=["easylanguage", "python"]), A("file"),
         A("--spec", type=int), A("--ipotesi", type=int), A("--motore-da"), A("--motore"))
     cmd("esporta", c_esporta, A("slug"), A("--linguaggio", default="easylanguage"), A("--versione", type=int), A("--a"))
-    cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos"]), A("parametri", nargs="*"),
+    cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos", "griglia"]), A("parametri", nargs="*"),
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))

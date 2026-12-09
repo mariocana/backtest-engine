@@ -126,12 +126,26 @@ class MeasureRules(Rigido):
     idee_al_mese_max: int = Field(ge=1)
 
 
+class SoglieRobustezza(Rigido):
+    """Le soglie dei controlli di robustezza (fase 6, 09/12/2026). Nessun default: le scrive Mario. Senza questo
+    blocco il Lab mostra i numeri e nessun esito; il gate è informativo e non ferma la prova d'ingresso."""
+    pf_senza_migliori_min: float = Field(gt=0)              # profit factor senza i 5 trade migliori
+    permutazione_p_max: float = Field(gt=0, lt=1)           # permutazione del segno dei trade
+    anni_in_guadagno_quota_min: float = Field(gt=0, le=1)   # quota degli anni dell'IS in guadagno
+    dsr_min: float = Field(gt=0, lt=1)                      # Deflated Sharpe Ratio
+    vicini_in_guadagno_quota_min: float = Field(gt=0, le=1)  # 7: i punti vicini a quelli della SPEC
+    griglia_in_guadagno_quota_min: float = Field(gt=0, le=1)  # 8: tutta la griglia
+    wf_anni_in_guadagno_quota_min: float = Field(gt=0, le=1)  # 9: gli anni del walk-forward
+    pbo_max: float = Field(gt=0, lt=1)                      # 11: probabilità di overfitting del backtest
+
+
 class Perimetro(Rigido):
     orizzonti: dict[str, Horizon]
     mercati: dict[str, Market]
     destinazioni: dict[str, Destination]
     misura: MeasureRules
     costi: Costs = Field(default_factory=Costs)
+    robustezza: SoglieRobustezza | None = None
 
     @model_validator(mode="after")
     def _default_esiste(self):

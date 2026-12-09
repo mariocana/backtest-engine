@@ -27,6 +27,7 @@ processo ucciso) dopo TIMEOUT_S diventa un errore "interrotta".
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 import os
 import socket
@@ -43,10 +44,11 @@ from lab import catena, dati_lake, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
-TIPI = ("misura", "meccanica", "s1", "is", "oos")
+TIPI = ("misura", "meccanica", "s1", "is", "oos", "griglia")
 TIPI_AGENTE = ("misura", "meccanica", "s1")
-TIPI_GIUDICE = ("oos",)
+TIPI_GIUDICE = ("oos", "griglia")      # la griglia (fase 6) mai a chi scrive: sarebbe una macchina per tarare
 TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
+TIMEOUT_GRIGLIA_S = 4 * TIMEOUT_S        # la griglia (fase 6): fino a 200 punti, circa 10 s l'uno su NQ a 1 minuto
 MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
 
 
@@ -95,6 +97,8 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         except ValueError:
             raise Rifiutata(f"giorno {giorno!r}: AAAA-MM-GG") from None
         parametri = parametri | {"__giorno__": giorno}
+    if tipo == "griglia" and parametri:
+        raise Rifiutata("la griglia prende gli intervalli dalla SPEC bloccata, non dalla richiesta")
     if tipo == "s1" and parametri:
         raise Rifiutata("lo S1 gira con gli input della SPEC: guarda gli ultimi giorni, che sono OOS, e non si tara "
                         "(esegui.py: un input cambiato va scritto nella SPEC)")
@@ -105,8 +109,11 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         _notte_come_orizzonte(conn, s, k)
         if tipo == "oos":
             _oos_permesso(conn, slug)
-        if tipo in ("s1", "is", "oos") and k["doc_tipo"] != "spec":
+        if tipo in ("s1", "is", "oos", "griglia") and k["doc_tipo"] != "spec":
             raise Rifiutata(f"{tipo}: il codice python v{k['versione']} è legato all'ipotesi, non a una SPEC bloccata")
+        extra = {}
+        if tipo == "griglia":
+            extra = _griglia_permessa(conn, slug, k)
         if tipo == "meccanica":
             imp_tipo, imp_v = "perimetro", impostazioni.ultima(conn, "perimetro")["versione"]
         elif tipo == "misura":
@@ -127,8 +134,26 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
             (slug, tipo, k["versione"], json.dumps(parametri), imp_tipo, imp_v, ruolo)).fetchone()
         catena.aggiungi(conn, s["catena"], "run", {
             "idea": slug, "run_id": rid, "tipo": tipo, "codice_versione": k["versione"], "codice_sha256": k["sha256"],
-            "parametri": parametri, f"{imp_tipo}_versione": imp_v})
+            "parametri": parametri, f"{imp_tipo}_versione": imp_v} | extra)
     return leggi(conn, rid)
+
+
+def _griglia_permessa(conn: psycopg.Connection, slug: str, k: dict) -> dict:
+    """La griglia (fase 6): intervalli dal blocco griglia della SPEC bloccata del codice, punti entro il massimo.
+    Ritorna quello che va nella catena: lo sha della SPEC, degli intervalli e quanti punti."""
+    from lab import robustezza
+    spec = strategie.documento(conn, slug, "spec", k["doc_versione"])
+    try:
+        interv = robustezza.intervalli(spec["testo"])
+        if interv is None:
+            raise Rifiutata(f"la SPEC v{k['doc_versione']} di {slug} non ha il blocco griglia con gli intervalli: "
+                            "si scrivono nella SPEC prima delle run (decisione d)")
+        pts = robustezza.punti(interv, robustezza.default_di(k["testo"]))
+    except robustezza.GrigliaNonValida as e:
+        raise Rifiutata(f"griglia: {e}") from None
+    h = hashlib.sha256(json.dumps(interv, sort_keys=True).encode()).hexdigest()
+    return {"spec_versione": k["doc_versione"], "spec_sha256": spec["sha256"], "griglia_sha256": h,
+            "griglia_punti": len(pts)}
 
 
 def _notte_come_orizzonte(conn: psycopg.Connection, s: dict, k: dict) -> None:
@@ -209,6 +234,8 @@ def elenco(conn: psycopg.Connection, slug: str) -> list[dict]:
     for r in out:                         # la curva della misura (un punto per trade) solo leggendo la run
         if isinstance(r["metriche"], dict) and "curva" in r["metriche"]:
             r["metriche"] = {k: v for k, v in r["metriche"].items() if k != "curva"} | {"curva_punti": len(r["metriche"]["curva"])}
+        if isinstance(r["metriche"], dict) and "punti" in r["metriche"]:      # la griglia: i punti nella robustezza
+            r["metriche"] = {k: v for k, v in r["metriche"].items() if k != "punti"} | {"punti_n": len(r["metriche"]["punti"])}
     return out
 
 
@@ -230,7 +257,8 @@ def recupera_interrotte(conn: psycopg.Connection) -> int:
     """Run prese e mai finite da più di TIMEOUT_S: errore "interrotta" (il lavoratore è morto)."""
     vecchie = conn.execute(
         "SELECT p.run_id FROM run_presa p LEFT JOIN run_esito e ON e.run_id = p.run_id "
-        "WHERE e.run_id IS NULL AND p.presa_il < now() - make_interval(secs => %s)", (TIMEOUT_S + 60,)).fetchall()
+        "JOIN run r ON r.id = p.run_id WHERE e.run_id IS NULL AND p.presa_il < now() - make_interval(secs => "
+        "CASE WHEN r.tipo = 'griglia' THEN %s ELSE %s END)", (TIMEOUT_GRIGLIA_S + 60, TIMEOUT_S + 60)).fetchall()
     for (rid,) in vecchie:
         _chiudi(conn, rid, {"ok": False, "errore": "interrotta: il lavoratore si è fermato prima della fine"}, None, 0.0, [])
     return len(vecchie)
@@ -293,17 +321,30 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
         req["slippage_tick_per_lato"] = imp.slippage(k["motore"]["simbolo"])   # la meccanica non lo usa
         req["giorno"] = req["parametri"].pop("__giorno__", None) if isinstance(req["parametri"], dict) else None
-    elif r["tipo"] == "is":
+    elif r["tipo"] in ("is", "griglia"):          # la griglia solo sull'IS (decisione c): mai oltre is_al
         req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()
+        if r["tipo"] == "griglia":
+            from lab import robustezza
+            spec = strategie.documento(conn, r["slug"], "spec", k["doc_versione"])
+            req["intervalli"] = robustezza.intervalli(spec["testo"])
+            req["punti"] = robustezza.punti(req["intervalli"], robustezza.default_di(k["testo"]))
+            pv, tick_di = simulatore_tick(conn)
+            req["slippage_tick_per_lato"] = tick_di(k["motore"]["simbolo"])
     elif r["tipo"] == "oos":
         req["dal"] = imp.finestre.oos_dal.isoformat()       # fino all'ultimo giorno completo dei dati
     else:
         req["s1_giorni"] = imp.finestre.s1_giorni
-    ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_")
+    ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_",
+                                             TIMEOUT_GRIGLIA_S if r["tipo"] == "griglia" else TIMEOUT_S)
     return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)
 
 
-def in_processo(req: dict, simbolo: str, prefisso: str) -> tuple[dict, object, list]:
+def simulatore_tick(conn: psycopg.Connection):
+    from lab import simulatore
+    return simulatore.tick_perimetro(conn)
+
+
+def in_processo(req: dict, simbolo: str, prefisso: str, timeout: int = TIMEOUT_S) -> tuple[dict, object, list]:
     """Il codice della strategia in un processo a parte: utente senza privilegi, ambiente senza segreti,
     memoria e tempo limitati. Ritorna (risultato, impronta dei dati, report .xlsx scritti)."""
     impronta = None
@@ -319,7 +360,7 @@ def in_processo(req: dict, simbolo: str, prefisso: str) -> tuple[dict, object, l
                 os.chown(cart, u.pw_uid, u.pw_gid)
                 os.chown(cart / "richiesta.json", u.pw_uid, u.pw_gid)
             p = subprocess.run([sys.executable, "-m", "lab.esecutore", str(cart)], cwd=ENGINE,
-                               env=ambiente(dati_lake.cartella()), timeout=TIMEOUT_S, capture_output=True,
+                               env=ambiente(dati_lake.cartella()), timeout=timeout, capture_output=True,
                                user=utente, group=utente)
             f = cart / "risultato.json"
             ris = json.loads(f.read_text()) if f.exists() else {
@@ -331,7 +372,7 @@ def in_processo(req: dict, simbolo: str, prefisso: str) -> tuple[dict, object, l
         except RuntimeError as e:
             ris = {"ok": False, "errore": str(e)}
         except subprocess.TimeoutExpired:
-            ris = {"ok": False, "errore": f"oltre {TIMEOUT_S} s"}
+            ris = {"ok": False, "errore": f"oltre {timeout} s"}
         file_report = [(x["nome_file"], (cart / x["nome_file"]).read_bytes()) for x in ris.get("report", [])] if ris.get("ok") else []
     return ris, impronta, file_report
 

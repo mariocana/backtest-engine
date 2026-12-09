@@ -713,6 +713,21 @@ perimetro, come il simulatore.
 - Il contatore delle simulazioni accanto alla prova d'ingresso è per destinazione: prop le simulazioni delle prop,
   live quelle del conto personale (`ingressi.simulazioni_con`).
 
+## La robustezza (09/12/2026, fase 6 del piano del live)
+
+`lab/robustezza.py`, `GET /api/strategie/{slug}/robustezza` (Mario e giudice), il pannello ROBUSTEZZA nella
+pagina della versione. Solo l'IS. Informativa: non ferma la prova d'ingresso.
+
+- **Controlli 1-6, senza griglia**, sui trade dell'IS di riferimento (per 1 contratto, con lo slippage del
+  perimetro): costi ×2 e ×4 (commissione del report + slippage), profit factor senza i 5 trade migliori,
+  permutazione del segno (5.000, seme fisso), anni dell'IS, DSR (Bailey e López de Prado) con le prove = versioni
+  della famiglia × punti della griglia.
+- **Controlli 7-11, con la run `griglia`** (migrazione 019): gli intervalli nel blocco
+  ```` ```griglia {"Input": [v1, v2, ...]} ``` ```` della SPEC bloccata, al massimo 200 punti, sull'IS. Parametri
+  vicini (a un passo in ogni input), quota della griglia in guadagno, walk-forward a finestra crescente anno per
+  anno (pseudo-OOS dentro l'IS), i suoi segmenti in fila, PBO con la CSCV su 10 blocchi di mesi.
+- **Le soglie** nel blocco opzionale `robustezza` del perimetro; senza, i numeri senza esito.
+
 ## Variabili
 
 | Variabile | Cosa |

@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo", "019_griglia"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -237,6 +237,8 @@ MATRICE = [  # metodo, percorso, corpo, ruoli che possono
     ("post", "/api/strategie/x/spec/1/blocca", None, {"mario", "agente"}),
     ("post", "/api/strategie/x/codice/easylanguage", {"testo": "t", "nome_file": "f", "spec_versione": 1}, {"mario", "agente"}),
     ("post", "/api/strategie/x/run", {"tipo": "misura"}, {"mario", "agente"}),
+    ("post", "/api/strategie/x/run", {"tipo": "griglia"}, {"mario", "giudice"}),     # mai a chi scrive (fase 6)
+    ("get", "/api/strategie/x/robustezza", None, {"mario", "giudice"}),
     ("post", "/api/strategie/x/uccidi", {"passo": "critic", "motivo": "m"}, {"mario", "agente"}),
     ("post", "/api/simulazioni", {"strategie": []}, {"mario", "giudice"}),
     ("get", "/api/simulazioni", None, {"mario", "giudice"}),

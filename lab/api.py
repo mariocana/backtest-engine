@@ -110,7 +110,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, robustezza, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -501,6 +501,15 @@ def dal_vivo_elenco(destinazione: str, r: Numeri, c: Conn):
     if destinazione != "prop":
         raise HTTPException(404, "per ora solo la prop: il portafoglio live non c'è ancora")
     return dal_vivo.elenco(c, destinazione)
+
+
+@app.get("/api/strategie/{slug}/robustezza")
+def robustezza_leggi(slug: str, r: Numeri, c: Conn):
+    """La robustezza della versione (fase 6): i controlli senza griglia sui trade dell'IS. Informativa."""
+    try:
+        return _esegui(robustezza.calcola, c, slug)
+    except robustezza.SenzaIS as e:
+        raise HTTPException(404, str(e)) from None
 
 
 @app.get("/api/modello/giro/{giro_id}/trade")

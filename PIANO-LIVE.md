@@ -249,6 +249,22 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 - **Dove:** Lab (run del motore, tabelle, pagina della versione). Solo per le versioni con il Python.
 - **Il nodo:** griglia e walk-forward sull'OOS vorrebbero dire guardarlo tante volte, contro "OOS una volta"
   (decisione c).
+- **Stato (09/12/2026): fatta, informativa.** Decisioni di Mario: il gate non ferma la prova d'ingresso; sul book
+  (storico) solo i controlli senza griglia; gli 11 controlli sono questi.
+  - **Senza griglia** (`lab/robustezza.py`, dai trade dell'IS che il Lab ha già, anche per lo storico): 1 costi ×2,
+    2 costi ×4, 3 profit factor senza i 5 trade migliori, 4 permutazione del segno dei trade, 5 anni dell'IS in
+    guadagno, 6 DSR (le prove sono le versioni della famiglia, per i punti della griglia quando c'è).
+  - **Con la griglia** (run `griglia`): 7 parametri vicini, 8 quota della griglia in guadagno (heatmap),
+    9 walk-forward anno per anno dentro l'IS, 10 i suoi segmenti in fila (pseudo-OOS, non l'OOS vero), 11 PBO (CSCV
+    sui mesi, 10 blocchi).
+  - **La griglia:** intervalli nel blocco ` ```griglia ` della SPEC bloccata (JSON input → valori, compreso quello
+    della SPEC); al massimo 200 punti; solo l'IS; barre caricate una volta; la chiedono solo Mario e il giudice, la
+    richiesta non accetta parametri; nella catena lo sha della SPEC e degli intervalli. I risultati in
+    `run_esito.metriche` (per punto: netto, t, per anno trade/somma/quadrati, per mese la somma).
+  - **Le soglie:** blocco opzionale `robustezza` del perimetro (`SoglieRobustezza`, nessun default). Senza, il Lab
+    dà i numeri e nessun esito; con, «X su 11».
+  - **Da fare:** la permutazione dell'ora d'ingresso (chiede di rifare le run); /ricerca non sa ancora del blocco
+    griglia nella SPEC (si cambia solo se Mario lo chiede).
 
 ## Fase 7. La prova d'ingresso live e il portafoglio live
 - **Cosa:**
