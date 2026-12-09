@@ -94,6 +94,23 @@ def test_controlli_s1_come_lab_py(tmp_path):
     assert "OK   scaling x10 (strategies/OvernightBiasORB/reports/OBO_S1_100gg_x10.xlsx)" in testo
 
 
+def test_controlli_s1_periodo_bug_solo_per_le_intraday(monkeypatch):
+    """Dal 09/12/2026: meno di 90 giorni fra primo e ultimo trade è un bug solo con --flat; per chi tiene di
+    notte (daily, swing) è informativo, perché con pochi trade le code della finestra restano vuote."""
+    from datetime import datetime, timedelta
+    t0 = datetime(2026, 9, 1, 15, 1)
+    T = [{'in': t0 + timedelta(days=d), 'out': t0 + timedelta(days=d + (1 if notte else 0), minutes=0 if notte else 60),
+          'lato': 1, 'uscita': 'X', 'punti': 1.0, 'pl': 10.0, 'cts': '1'}
+         for d, notte in ((0, True), (40, True), (76, True))]
+    monkeypatch.setattr(g, "trade_s1", lambda _p: T)
+    testo, esito, _ = g.controlli_s1("r.xlsx", None, None, None, False)
+    assert esito == "passa" and "?    periodo: 76 giorni" in testo
+    for t in T:
+        t['out'] = t['in'] + timedelta(minutes=60)
+    testo, esito, _ = g.controlli_s1("r.xlsx", None, None, None, True)
+    assert esito == "bug" and "NO   periodo: 76 giorni" in testo
+
+
 def test_gate_con_soglie_cambiate():
     m = {"t": 2.1, "wr": 56.0, "rr": 0.9, "dd": 1000.0}
     assert g.gate(m, PIPE.gate_is, "is")[1]

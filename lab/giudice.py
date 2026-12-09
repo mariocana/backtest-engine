@@ -115,7 +115,14 @@ def controlli_s1(report: str, x10: str | None, entrata: str | None, max_giorno: 
             bug.append(testo)
 
     giorni = (T[-1]['in'].date() - T[0]['in'].date()).days
-    riga(None if giorni >= 90 else False, 'periodo: %d giorni di calendario fra il primo e l\'ultimo trade (checklist: ~100)' % giorni)
+    # dal 09/12/2026 (approvato da Mario) il periodo fra primo e ultimo trade è un bug solo per le intraday
+    # (flat): una daily o swing con pochi trade può lasciare vuote le code della finestra, lì è informativo
+    if flat:
+        riga(None if giorni >= 90 else False,
+             'periodo: %d giorni di calendario fra il primo e l\'ultimo trade (checklist: ~100)' % giorni)
+    else:
+        riga(None, 'periodo: %d giorni di calendario fra il primo e l\'ultimo trade (checklist: ~100; tiene di '
+                   'notte: con pochi trade le code della finestra possono restare vuote)' % giorni)
     cts = sorted({t['cts'] for t in T})
     riga(len(cts) == 1, 'contratti per trade: %s' % ', '.join(cts))
 
