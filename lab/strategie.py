@@ -397,6 +397,8 @@ def crea(conn: psycopg.Connection, slug: str, titolo: str, porta: str, orizzonte
         raise Rifiutata("nella catena storico non nasce niente: è lo storico di lab.py, importato da lab.storico")
     if catena_ == "conti":
         raise Rifiutata("la catena conti è dei conti, non delle strategie")
+    if catena_ == "paperlab":
+        raise Rifiutata("la catena paperlab è del Paperlab: un'idea nata da una proposta nasce nel registro")
     if porta not in ("user", "researcher"):
         raise Rifiutata("la porta è user o researcher")
     if not titolo.strip():

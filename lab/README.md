@@ -803,3 +803,19 @@ LAB_PG_BIN=~/.pgtools/lib/python3.12/site-packages/pgserver/pginstall/bin uv run
   candidata (percorsi a blocchi di 5 feriali, `rovina_sim`; P&L per micro con il costo della prop del book), la
   robustezza della fase 6 (informativa). Forward e costi fissi sono avvisi. Una prova per versione del portafoglio.
 
+## Il Paperlab (10/12/2026, fase 8 del piano del live)
+
+- **`lab/paperlab_genoma.py`:** la strategia del motore fatta di pezzi (vedi il docstring), caricata come testo
+  dall'esecutore (tipo `paperlab`: un processo per mercato, le barre caricate una volta, ogni genoma dal suo giorno di
+  nascita). Niente import del Lab.
+- **`lab/paperlab.py`:** genomi (impronta dei geni normalizzati), giri, metriche per 1 micro con la commissione del
+  micro della prop del book e lo slippage del perimetro, test sequenziale e stati, evoluzione, pin, ritiri, proposte e
+  collegamento all'idea. Il thread del Lab fa i giri ogni 10 minuti quando cambiano i dati e una generazione per
+  giorno di dati nuovo; `python -m lab.paperlab [--forza]` a mano.
+- **Tabelle** (migrazione 021, sola aggiunta): `paperlab_genoma`, `paperlab_generazione`, `paperlab_giro`,
+  `paperlab_risultato`, `paperlab_segno`; la catena `paperlab` (generazioni e proposte, senza P&L, solo Mario).
+- **API (solo Mario):** `GET /api/paperlab[?ritirati=true]`, `GET /api/paperlab/{id}`, `POST /api/paperlab/evolvi`,
+  `POST /api/paperlab/{id}/segno` (pin, unpin, ritiro), `POST /api/paperlab/{id}/proponi`,
+  `POST /api/paperlab/proposte/{id}/collega`.
+- **Il k della famiglia:** `verdetti.k_famiglia` aggiunge i genomi provati di una proposta collegata all'idea.
+

@@ -110,7 +110,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, regole, robustezza, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, robustezza, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -140,13 +140,17 @@ async def ciclo(app: FastAPI):
     if os.environ.get("LAB_WORKER", "1") != "0":   # il modello in avanti (lab/modello.py): quando cambiano i dati
         mod = threading.Thread(target=modello.ciclo, args=(app.state.pool, ferma), name="lab-modello", daemon=True)
         mod.start()
+    pl = None
+    if os.environ.get("LAB_WORKER", "1") != "0":   # il Paperlab (lab/paperlab.py): giri e una generazione al giorno
+        pl = threading.Thread(target=paperlab.ciclo, args=(app.state.pool, ferma), name="lab-paperlab", daemon=True)
+        pl.start()
     sent = None
     if sentinella.configurata():                # regole.json e diario della sentinella, dal bridge (lab/sentinella.py)
         sent = threading.Thread(target=sentinella.ciclo, args=(app.state.pool, ferma), name="lab-sentinella", daemon=True)
         sent.start()
     yield
     ferma.set()
-    for t in (lavoratore, mod, sent):
+    for t in (lavoratore, mod, pl, sent):
         if t:
             t.join(timeout=10)
     app.state.pool.close()
@@ -207,8 +211,8 @@ def eventi(r: Ruolo, c: Conn,
            limite: Annotated[int, Query(ge=1, le=1000)] = 200):
     if catena_ not in catena.CATENE:
         raise HTTPException(422, f"la catena è una di {catena.CATENE}")
-    if catena_ == "conti" and r != "mario":
-        raise HTTPException(403, "la catena conti è di Mario")
+    if catena_ in ("conti", "paperlab") and r != "mario":
+        raise HTTPException(403, f"la catena {catena_} è di Mario")
     sql = "SELECT raw, importato FROM evento WHERE catena = %s AND seq > %s"
     par: list = [catena_, dopo]
     if idea is not None:
@@ -454,6 +458,52 @@ def destinazione_prova_nuova(r: Annotated[str, Depends(solo_mario)], c: Conn, de
 @app.post("/api/destinazioni/{dest}/{slug}/esclusione", status_code=201)
 def destinazione_esclusione(r: Annotated[str, Depends(solo_mario)], c: Conn, dest: str, slug: str, body: Esclusione):
     return _esegui(ingressi.escludi, c, dest, slug, body.esclusa, body.nota, r)
+
+
+# ---------------------------------------------------------------- il Paperlab (10/12/2026, fase 8): solo Mario
+
+class SegnoPaperlab(BaseModel):
+    tipo: str
+    nota: str | None = None
+
+
+class NotaPaperlab(BaseModel):
+    nota: str | None = None
+
+
+class CollegaPaperlab(BaseModel):
+    slug: str
+
+
+@app.get("/api/paperlab")
+def paperlab_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn, ritirati: bool = False):
+    return paperlab.elenco(c, ritirati)
+
+
+@app.post("/api/paperlab/evolvi", status_code=201)
+def paperlab_evolvi(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    """EVOLVE: una generazione adesso, sui risultati dell'ultimo giro."""
+    return _esegui(paperlab.evolvi, c, r)
+
+
+@app.post("/api/paperlab/proposte/{proposta_id}/collega", status_code=201)
+def paperlab_collega(r: Annotated[str, Depends(solo_mario)], c: Conn, proposta_id: int, body: CollegaPaperlab):
+    return _esegui(paperlab.collega, c, proposta_id, body.slug, r)
+
+
+@app.get("/api/paperlab/{gid}")
+def paperlab_genoma(r: Annotated[str, Depends(solo_mario)], c: Conn, gid: str):
+    return _esegui(paperlab.dettaglio, c, gid)
+
+
+@app.post("/api/paperlab/{gid}/segno", status_code=201)
+def paperlab_segno(r: Annotated[str, Depends(solo_mario)], c: Conn, gid: str, body: SegnoPaperlab):
+    return _esegui(paperlab.segna, c, gid, body.tipo, body.nota, r)
+
+
+@app.post("/api/paperlab/{gid}/proponi", status_code=201)
+def paperlab_proponi(r: Annotated[str, Depends(solo_mario)], c: Conn, gid: str, body: NotaPaperlab):
+    return _esegui(paperlab.proponi, c, gid, body.nota, r)
 
 
 # ---------------------------------------------------------------- conti (02/12/2026)

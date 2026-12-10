@@ -19,7 +19,7 @@ from datetime import datetime, timezone
 import psycopg
 
 GENESIS = "0" * 64
-CATENE = ("registro", "prova", "storico", "conti")   # storico: lab.py (fase 8); conti: i conti prop e live (lab/conti.py)
+CATENE = ("registro", "prova", "storico", "conti", "paperlab")   # storico: lab.py; conti: i conti (lab/conti.py); paperlab: generazioni e proposte (lab/paperlab.py)
 RISERVATE = {"seq", "ts", "kind", "prev", "hash"}
 _LOCK_BASE = 7_361_100
 

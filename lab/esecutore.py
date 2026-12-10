@@ -66,6 +66,8 @@ def esegui(req: dict, cartella: Path) -> dict:
     default = getattr(mod, "DEFAULT")
     if req["tipo"] == "griglia":
         return _griglia(req, st, default)
+    if req["tipo"] == "paperlab":
+        return _paperlab(req, st, default)
     ignoti = sorted(set(req["parametri"]) - set(default))
     if ignoti:
         raise ValueError(f"parametri che la strategia non ha: {ignoti}; i suoi sono {sorted(default)}")
@@ -188,6 +190,37 @@ def _griglia(req: dict, st: dict, default: dict) -> dict:
     return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": spec, "report": [],
             "metriche": {"trade": sum(x["trade"] for x in out), "punti": out, "intervalli": req["intervalli"],
                          "spec": spec, "slippage_tick_per_lato": tick_lato}}
+
+
+def _paperlab(req: dict, st: dict, default: dict) -> dict:
+    """Il Paperlab (fase 8): i genomi di un mercato in paper, ognuno dal suo giorno di nascita all'ultimo giorno
+    completo, con le barre caricate una volta per timeframe. Solo giorni nuovi: prima della nascita è riscaldamento."""
+    import dati
+    m = req["motore"]
+    ultimo = dati.ultimo_giorno(m["simbolo"])
+    if ultimo is None:
+        raise ValueError(f"nessun dato per {m['simbolo']}")
+    al = ultimo - dt.timedelta(days=1)
+    riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "p_in": t.p_in,
+                      "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out, "nome_out": t.nome_out,
+                      "punti": round((t.p_out - t.p_in) * t.lato, 6) if t.p_out is not None else None}
+    serie, out = {}, {}
+    for g in req["genomi"]:
+        ignoti = sorted(set(g["parametri"]) - set(default))
+        if ignoti:
+            raise ValueError(f"{g['id']}: parametri che il genoma non ha: {ignoti}")
+        dal = dt.date.fromisoformat(g["dal"])
+        if al < dal:
+            out[g["id"]] = {"trade": [], "aperti": []}
+            continue
+        tf = int(g["tf"])
+        if tf not in serie:
+            primo = min(dt.date.fromisoformat(x["dal"]) for x in req["genomi"] if int(x["tf"]) == tf)
+            serie[tf] = _serie(dict(st, tf=(tf,)), primo, al)
+        tutti, _ = _gira(dict(st, tf=(tf,)), dal, al, g["parametri"], con_fine=True, serie=serie[tf])
+        out[g["id"]] = {"trade": [riga(t) for t in tutti if t.nome_out != "FINE"],
+                        "aperti": [riga(t) for t in tutti if t.nome_out == "FINE"]}
+    return {"dal": None, "al": al.isoformat(), "parametri": {}, "report": [], "genomi": out}
 
 
 def _limita_memoria(byte: int | None) -> None:

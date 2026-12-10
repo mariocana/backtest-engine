@@ -80,7 +80,15 @@ def k_famiglia(conn: psycopg.Connection, slug: str, report_id: int) -> int:
         firme.add((s, firma_input(settings)))
     (sett,) = conn.execute("SELECT settings FROM report WHERE id = %s", (report_id,)).fetchone()
     firme.add((slug, firma_input(sett)))
-    return len(firme)
+    return len(firme) + prove_paperlab(conn, slug)
+
+
+def prove_paperlab(conn: psycopg.Connection, slug: str) -> int:
+    """Un'idea nata da una proposta del Paperlab (lab/paperlab.collega): i genomi provati fino alla proposta sono
+    prove anche loro, nel k della famiglia (fase 8, 10/12/2026)."""
+    paper = [json.loads(r[0]).get("genomi_provati", 0) for r in conn.execute(
+        "SELECT raw FROM evento WHERE kind = 'paperlab' AND idea = ANY(%s)", (famiglia(conn, slug),))]
+    return max(paper, default=0)
 
 
 def _verdetti(conn: psycopg.Connection, slugs: list[str]) -> list[dict]:

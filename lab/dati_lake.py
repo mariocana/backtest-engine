@@ -15,6 +15,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+import threading
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -64,8 +65,20 @@ def _richiesta(url: str, metodo: str):
         raise ErroreDati(f"datalake non raggiungibile ({url}): {e.reason}") from None
 
 
+_BLOCCHI: dict[str, threading.Lock] = {}
+_BLOCCO = threading.Lock()
+
+
 def _scarica(base: str, nome: str, p: Path) -> bool:
-    """True se il file c'è su datalake (e in cache è aggiornato), False se su datalake non c'è."""
+    """True se il file c'è su datalake (e in cache è aggiornato), False se su datalake non c'è. Un file alla volta:
+    i thread del Lab (run, modello, Paperlab) possono chiedere lo stesso file insieme (10/12/2026)."""
+    with _BLOCCO:
+        blocco = _BLOCCHI.setdefault(str(p), threading.Lock())
+    with blocco:
+        return _scarica_uno(base, nome, p)
+
+
+def _scarica_uno(base: str, nome: str, p: Path) -> bool:
     url = f"{base.rstrip('/')}/api/raccolta/multicharts/file/{nome}"
     h = _richiesta(url, "HEAD")
     if h is None:
@@ -79,13 +92,16 @@ def _scarica(base: str, nome: str, p: Path) -> bool:
     r = _richiesta(url, "GET")
     if r is None:
         raise ErroreDati(f"{nome}: sparito durante lo scaricamento")
-    tmp = p.with_name(p.name + ".parziale")
+    tmp = p.with_name(f"{p.name}.{os.getpid()}.{threading.get_ident()}.parziale")
     sha = hashlib.sha256()
-    with r, open(tmp, "wb") as f:
-        for pezzo in iter(lambda: r.read(1 << 20), b""):
-            f.write(pezzo)
-            sha.update(pezzo)
-    tmp.replace(p)
+    try:
+        with r, open(tmp, "wb") as f:
+            for pezzo in iter(lambda: r.read(1 << 20), b""):
+                f.write(pezzo)
+                sha.update(pezzo)
+        tmp.replace(p)
+    finally:
+        tmp.unlink(missing_ok=True)                     # uno scaricamento fallito non lascia il file a metà
     st = p.stat()
     _meta(p).write_text(json.dumps({"size": st.st_size, "mtime": int(st.st_mtime), "sha256": sha.hexdigest(),
                                     "etag": etag}))

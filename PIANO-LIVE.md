@@ -286,16 +286,24 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 - **Dipende da:** fasi 3, 5 e 6.
 
 ## Fase 8. Il Paperlab
-- **Cosa:**
-  - un algoritmo genetico che combina pezzi delle strategie (ingressi, filtri, stop, uscite, sessioni) in genomi;
-  - i genomi girano in paper sui giorni nuovi;
-  - stati SEED, CANDIDATE, WATCH, RETIRED, PINNED; una generazione al giorno e il bottone EVOLVE;
-  - un test sequenziale per dire quando un genoma è buono (al posto della colonna "LLR" del video, di cui non
-    sappiamo il significato).
-- **Dove:** un modulo separato del Lab, con una sua catena, fuori dalla costruzione delle strategie.
-- **La protezione:** il Paperlab non promuove niente da solo. Un genoma che vuole entrare diventa una variante con
-  una SPEC pre-registrata e riparte da s1; i suoi trade in paper non contano come prova; il numero di genomi provati
-  entra nel k della famiglia.
+- **Stato (10/12/2026): fatta** (`lab/paperlab.py`, `lab/paperlab_genoma.py`, migrazione 021, tab Paperlab).
+- **I pezzi** (decisione e): solo dalle strategie con il Python nel motore. Ingressi da OBO (range d'apertura), VB8
+  (rumore sull'apertura ± k x ATR), Gold (stop sul range notturno), DPB (drift e VWAP, poi la barra contro); filtri
+  bias notturno, ADX, lato del VWAP, barra troppo lunga; stop ATR o range, target in R, uscita sul VWAP e a tempo.
+  Tutto relativo, su NQ, ES, GC e CL, a 15 o 30 minuti.
+- **Solo giorni nuovi:** un genoma nasce il giorno dopo l'ultimo giorno completo dei dati e gira da lì. Nessun genoma
+  gira sulla storia (i test usano barre sintetiche).
+- **Il test sequenziale** (colonna LLR): Wald su media 0 contro 0,25 deviazioni standard, alfa 0,05, beta 0,20:
+  CANDIDATE sopra 2,77, RETIRED sotto -1,56, SEED sotto 10 trade. Il tab mostra quanti CANDIDATE ci si aspettano
+  per caso (alfa x genomi provati).
+- **Una generazione al giorno** con il giorno di dati nuovo, e EVOLVE: 40 genomi, ritiri per test, età (250 feriali) e
+  posto; nascite con torneo, incrocio e mutazione più il 30% a caso; seme per generazione; un genoma nasce una volta
+  sola. La generazione 0 sono quattro semi (le strategie del book tradotte nei pezzi, approssimate) e 36 a caso.
+- **La protezione:** PROPONI (solo un CANDIDATE) scrive le regole a parole, i genomi provati e la finestra del paper;
+  l'idea la crea Mario o /lab e riparte da s1; COLLEGA mette i genomi provati nel k della famiglia
+  (`verdetti.prove_paperlab`, nel DSR della robustezza). Lo s1 dell'idea si sovrappone ai giorni del paper: il tab
+  lo dice. Tutto il Paperlab è solo di Mario (API, catena `paperlab` senza P&L).
+- **Dove:** Lab e tab Paperlab.
 - **Dipende da:** fase 1.
 
 ## Ordine
