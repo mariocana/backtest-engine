@@ -118,6 +118,8 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   `prop_firms.ini`); se sono cambiate, una versione nuova di `prop_eval`.
 - **Chi:** Mario sul VPS con una guida passo per passo; il controllo dal Mac.
 - **Insieme alla fase 2:** la registrazione dei trade si prova nella stessa uscita sul VPS.
+- **Con un demo Rithmic** (10/12/2026): si prova tutto prima della prop, aprendo il conto nel Lab come conto di
+  prova; alla prop resta il controllo dell'equity contro la sua dashboard e il nome del sottoconto.
 
 ## Fase 1. Il modello in avanti
 - **Cosa:** ogni giorno il motore fa girare ogni versione del book (e poi del portafoglio live) sui dati nuovi, dal
@@ -131,12 +133,21 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
   MultiCharts (IS 1.124/1.124 trade, netto +0,8%; OOS 482/482, +0,3%).
 
 ## Fase 2. I trade reali
+- **Stato (10/12/2026): fatta lato codice**, da provare dal vivo con la 0b (GUIDA di live-sentinel, sezione 8).
 - **Cosa:** i trade veri per strategia e per conto, non solo l'equity a intervalli fissi.
-- **Come** (decisione a, 09/12): un expert di monitoraggio in MultiCharts (si estende `live_monitoring`) scrive
-  ogni cambio di posizione per conto e simbolo; il contratto dei connettori passa a v2 con un tipo di riga "fill";
-  la sentinella li passa nel diario; il Lab li attribuisce alle strategie con il modello in avanti (fase 1) e li
-  lega a conto e versione. Il codice delle strategie in produzione non si tocca.
-- **Dove:** connettore MultiCharts, sentinella, Lab.
+- **Come** (decisione a, 09/12, rivista il 10/12):
+  - il connettore `live_monitoring` (contratto v2) scrive la riga di un conto **subito** quando cambia una posizione
+    (simbolo o quantità), oltre a quella ogni 5 secondi; il codice delle strategie in produzione non si tocca;
+  - **i fill li ricava la sentinella** (`sentinella/fill.py`) da due righe valide una dopo l'altra, invece che il
+    connettore: in EasyLanguage resta solo un confronto di stringhe, e la logica è in Python con i test. La prima
+    riga di un conto è il riferimento (`posizioni_iniziali`), e un riavvio non inventa fill;
+  - **il Lab li attribuisce** alle strategie con il modello in avanti (`lab/trade_reali.py`, alla lettura): stessa
+    quantità in micro, finestra della barra; attribuito (anche a più strategie insieme), da verificare, non
+    attribuito, in attesa del modello, senza modello; gli eventi del modello senza fill sono annullati (netting),
+    non visti (sentinella ferma) o mancati. Il confronto con il modello è sui punti del trade.
+  - un conto di prova (demo) ha `prova: true`: la sentinella lo guarda, ma è fuori da totali e pass rate.
+- **Dove:** connettore MultiCharts, sentinella, Lab (`GET /api/conti/{id}/trade`), desk (dettaglio del conto,
+  TRADE REALI).
 
 ## Fase 3. Il forward test contro il backtest (Desk → Strategies)
 - **Cosa:**

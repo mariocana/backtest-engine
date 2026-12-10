@@ -66,6 +66,7 @@ class Corpo(BaseModel):
     picco_usd: float | None = Field(default=None, gt=0, description="il picco del trailing, se va corretto a mano "
                                     "(la sentinella parte da qui, o dal saldo iniziale)")
     nota: str = ""
+    prova: bool = Field(default=False, description="un conto di prova (demo): fuori dai totali e dai pass rate")
 
     @model_validator(mode="after")
     def _coerente(self):
@@ -198,7 +199,8 @@ def leggi(conn: psycopg.Connection, cid: str) -> dict:
 
 
 def totali(voci: list[dict]) -> dict:
-    corpi = [v["versione"]["corpo"] for v in voci]
+    """I totali dei conti veri: quelli di prova (demo) non contano."""
+    corpi = [v["versione"]["corpo"] for v in voci if not v["versione"]["corpo"].get("prova")]
     decisi = [c for c in corpi if c["esito"] in DECISI]
     passati = [c for c in decisi if c["esito"] in PASSATI]
     costo = sum(c["costo_usd"] for c in corpi)

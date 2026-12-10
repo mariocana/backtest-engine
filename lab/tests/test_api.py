@@ -253,6 +253,7 @@ MATRICE = [  # metodo, percorso, corpo, ruoli che possono
     ("post", "/api/giudizi/1/verbale", {}, {"mario", "giudice"}),
     ("post", "/api/giudizi/1/replica", {"report_mc_id": 1}, {"mario", "giudice"}),
     ("get", "/api/strategie/x/documenti/dossier", None, {"mario", "giudice"}),
+    ("get", "/api/conti/x/trade", None, {"mario"}),                       # i trade reali (fase 2): solo Mario
     ("get", "/api/paperlab", None, {"mario"}),                            # il Paperlab (fase 8): solo Mario
     ("get", "/api/paperlab/x", None, {"mario"}),
     ("post", "/api/paperlab/evolvi", None, {"mario"}),

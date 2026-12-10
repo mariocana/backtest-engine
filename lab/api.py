@@ -110,7 +110,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, robustezza, run, simulatore, strategie, verdetti
+from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -581,6 +581,12 @@ def sentinella_regole(r: Annotated[str, Depends(solo_mario)], c: Conn):
 def conto_sentinella(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
     _esegui(conti.leggi, c, cid)
     return sentinella.storia(c, cid)
+
+
+@app.get("/api/conti/{cid}/trade")
+def conto_trade(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
+    """I fill del conto attribuiti alle strategie con il modello in avanti (fase 2)."""
+    return _esegui(trade_reali.calcola, c, cid)
 
 
 @app.get("/api/conti/{cid}")
