@@ -129,3 +129,19 @@ def test_un_demo_non_conta_nei_totali_e_i_simboli(lab):
     estate = trade_reali._utc(dt.datetime(2026, 7, 1, 9, 30))                   # ora legale: Chicago = UTC-5
     inverno = trade_reali._utc(dt.datetime(2026, 12, 2, 9, 30))
     assert (estate.hour, inverno.hour) == (14, 15)
+
+
+def test_il_doppione_di_multicharts_conta_una_volta():
+    """14/12/2026, Paper Trader: la stessa posizione come MNQH27 (broker) e NQH27 (grafico), due fill nello stesso istante."""
+    t = ct("11:29:44")
+    base = {"account": "SIM 001", "qta_prima": 0, "qta_dopo": -1.0, "prezzo_medio_prima": None,
+            "prezzo_medio_dopo": 26382.0, "simboli_cambiati": 2}
+    righe = [("fill", t, base | {"simbolo": "MNQH27"}, None), ("fill", t, base | {"simbolo": "NQH27"}, None)]
+    out = trade_reali.senza_doppioni(righe)
+    assert [(r[2]["simbolo"], r[2]["simboli_cambiati"]) for r in out] == [("MNQH27", 1)]
+    # un NQ vero (prezzo medio diverso, o un altro istante, o un altro mese) resta
+    for altro in ({"prezzo_medio_dopo": 26390.0}, {"simbolo": "NQM27"}):
+        righe = [("fill", t, base | {"simbolo": "MNQH27"}, None), ("fill", t, base | {"simbolo": "NQH27"} | altro, None)]
+        assert len(trade_reali.senza_doppioni(righe)) == 2
+    righe = [("fill", t, base | {"simbolo": "MNQH27"}, None), ("fill", ct("11:30:00"), base | {"simbolo": "NQH27"}, None)]
+    assert len(trade_reali.senza_doppioni(righe)) == 2

@@ -60,6 +60,43 @@ def radice(simbolo: str) -> tuple[str, int] | None:
     return RADICI.get(m.group(1) if m else s)
 
 
+def _mese(simbolo: str) -> str | None:
+    m = re.search(r"[FGHJKMNQUVXZ]\d{1,2}$", simbolo.strip().upper().split(".")[0].split(" ")[0])
+    return m.group(0) if m else None
+
+
+def senza_doppioni(righe: list) -> list:
+    """MultiCharts con la mappatura dei simboli scrive la stessa posizione due volte (MNQH27 del broker e NQH27 del
+    grafico, 14/12/2026), e una sentinella vecchia ne ricava due fill nello stesso istante. Il fill dell'intero
+    con lo stesso micro, mese, quantità e prezzi medi nella stessa foto è un doppione: si toglie, e il micro conta
+    un simbolo cambiato in meno. Le sentinelle aggiornate tolgono il doppione già dalla foto (formato.doppioni)."""
+    fill = [(i, r[2]) for i, r in enumerate(righe) if r[0] == "fill"]
+    via: set[int] = set()
+    meno: dict[int, int] = {}
+    for i, d in fill:
+        ri = radice(d["simbolo"])
+        if ri is None or ri[1] != 10:
+            continue
+        for j, e in fill:
+            rj = radice(e["simbolo"])
+            if (j != i and j not in via and rj == (ri[0], 1) and righe[j][1] == righe[i][1]
+                    and e.get("account") == d.get("account") and _mese(e["simbolo"]) == _mese(d["simbolo"])
+                    and all(e.get(k) == d.get(k) for k in ("qta_prima", "qta_dopo", "prezzo_medio_prima", "prezzo_medio_dopo"))):
+                via.add(i)
+                meno[j] = meno.get(j, 0) + 1
+                break
+    out = []
+    for i, r in enumerate(righe):
+        if i in via:
+            continue
+        if i in meno:
+            d = dict(r[2])
+            d["simboli_cambiati"] = max(1, (d.get("simboli_cambiati") or 1) - meno[i])
+            r = (r[0], r[1], d, *r[3:])
+        out.append(r)
+    return out
+
+
 def _utc(t: dt.datetime) -> dt.datetime:
     """Le ore del modello sono di Chicago, senza fuso."""
     return t.replace(tzinfo=CT).astimezone(UTC) if t.tzinfo is None else t.astimezone(UTC)
@@ -148,6 +185,7 @@ def calcola(conn: psycopg.Connection, cid: str) -> dict:
         (cid,))]                                          # solo le ore: le foto sono tante, i loro dati non servono
     righe = conn.execute("SELECT tipo, ts, dati, seq FROM sentinella_riga WHERE conto = %s AND tipo IN "
                          "('fill', 'posizioni_iniziali') ORDER BY ts, seq NULLS FIRST, riga", (cid,)).fetchall()
+    righe = senza_doppioni(righe)
     primo, ultimo = (foto[0], foto[-1]) if foto else (None, None)
 
     # ------------------------------------------------ gli eventi del modello, in micro, con la finestra della barra
