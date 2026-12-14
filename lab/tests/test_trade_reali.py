@@ -145,3 +145,23 @@ def test_il_doppione_di_multicharts_conta_una_volta():
         assert len(trade_reali.senza_doppioni(righe)) == 2
     righe = [("fill", t, base | {"simbolo": "MNQH27"}, None), ("fill", ct("11:30:00"), base | {"simbolo": "NQH27"}, None)]
     assert len(trade_reali.senza_doppioni(righe)) == 2
+
+
+def test_l_uscita_prende_il_saldo_aggiornato():
+    """14/12/2026, Paper Trader: alla chiusura la posizione sparisce ma il P&L aperto del conto è ancora −291; il saldo
+    giusto è nella riga dopo."""
+    t = ct("13:03:34")
+    doppia = [{"simbolo": s, "qta": -1.0, "prezzo_medio": 26382.0, "pnl_aperto": -293.5} for s in ("MNQH27", "NQH27")]
+    assert trade_reali.saldo_aggiornato({"equity": 97503.0, "pnl_aperto": -293.5, "posizioni": doppia})
+    vecchia = {"equity": 97505.5, "pnl_aperto": -291.0, "posizioni": []}
+    assert not trade_reali.saldo_aggiornato(vecchia)
+    dopo = {"equity": 97505.0, "pnl_aperto": 0.0, "posizioni": []}
+    assert trade_reali.saldo_dopo([(t, vecchia), (ct("13:04:37"), dopo)], t, 97796.5) == 97505.0
+    assert trade_reali.saldo_dopo([(t, vecchia)], t, 97796.5) is None                 # nessuna foto buona: niente prezzo
+    assert trade_reali.saldo_dopo([(t, dopo)], t, 97505.0) == 97505.0                 # la foto del fill è già giusta
+    assert trade_reali.saldo_dopo([], t, 97796.5) == 97796.5                          # diari senza la foto del fill
+    # il prezzo d'uscita: −291,50 $ su 1 MNQ (2 $ a punto) da 26.382 corto, senza commissione
+    f = {"qta_prima": -1.0, "qta_dopo": 0, "prezzo_medio_prima": 26382.0, "saldo_chiuso_prima": 97796.5,
+         "saldo_chiuso_dopo": 97505.0, "simboli_cambiati": 1}
+    assert trade_reali._prezzo(f, 0, 2.0) == (26527.75, True)
+    assert trade_reali._prezzo(f | {"saldo_chiuso_dopo": None}, 0, 2.0) == (None, True)

@@ -46,6 +46,7 @@ TOLLERANZA = dt.timedelta(minutes=2)        # attorno alla barra del modello
 INCERTO_S = 120                             # due foto più lontane di così: il momento del fill è incerto
 BUCO_S = 300                                # due foto del diario più lontane di così: la sentinella era ferma
 MAX_EVENTI = 8                              # eventi candidati per un fill: oltre, da verificare
+SALDO_S = 300                               # dopo un'uscita: entro quanto cercare la foto con il saldo aggiornato
 # radice del simbolo -> (mercato del modello, micro per contratto)
 RADICI = {"MNQ": ("NQ", 1), "NQ": ("NQ", 10), "MES": ("ES", 1), "ES": ("ES", 10),
           "MGC": ("GC", 1), "GC": ("GC", 10), "MCL": ("CL", 1), "CL": ("CL", 10)}
@@ -95,6 +96,42 @@ def senza_doppioni(righe: list) -> list:
             r = (r[0], r[1], d, *r[3:])
         out.append(r)
     return out
+
+
+def _pnl_posizioni(posizioni: list | None) -> float:
+    """Il P&L aperto delle posizioni di una foto, con il doppione di MultiCharts (senza_doppioni) contato una volta."""
+    visti, tot = set(), 0.0
+    for p in posizioni or []:
+        r = radice(str(p.get("simbolo") or ""))
+        k = (r[0] if r else p.get("simbolo"), _mese(str(p.get("simbolo") or "")), p.get("qta"), p.get("prezzo_medio"),
+             p.get("pnl_aperto"))
+        if k not in visti:
+            visti.add(k)
+            tot += float(p.get("pnl_aperto") or 0)
+    return tot
+
+
+def saldo_aggiornato(d: dict) -> bool:
+    """MultiCharts toglie la posizione chiusa una riga prima di passarne il guadagno al saldo (14/12/2026, Paper
+    Trader: posizioni vuote e P&L aperto del conto ancora −291): in quella riga equity − aperti è il saldo di
+    prima. Il saldo è aggiornato se il P&L aperto del conto torna con quello delle posizioni."""
+    if d.get("pnl_aperto") is None:
+        return True
+    pnl = float(d["pnl_aperto"])
+    return abs(pnl - _pnl_posizioni(d.get("posizioni"))) <= max(5.0, 0.05 * abs(pnl))
+
+
+def saldo_dopo(foto: list[tuple[dt.datetime, dict]], ts: dt.datetime, saldo: float | None) -> float | None:
+    """Il saldo chiuso dopo un'uscita. `foto`: le foto dall'ora del fill fino al fill dopo (al più SALDO_S). Se la
+    foto del fill ha il saldo vecchio, quello della prima foto dopo con il saldo aggiornato; se non c'è, None (il
+    prezzo non si stima). Senza la foto del fill (diari vecchi) resta quello del fill."""
+    al_fill = [d for t, d in foto if t == ts]
+    if not al_fill or saldo_aggiornato(al_fill[-1]):
+        return saldo
+    for t, d in foto:
+        if t > ts and d.get("equity") is not None and saldo_aggiornato(d):
+            return round(float(d["equity"]) - float(d.get("pnl_aperto") or 0), 2)
+    return None
 
 
 def _utc(t: dt.datetime) -> dt.datetime:
@@ -169,7 +206,8 @@ def _prezzo(f: dict, comm_lato: float | None, punto_micro: float) -> tuple[float
         return (None if pd is None else round(pd, 4)), False
     # riduce o chiude: dal saldo chiuso, se nella foto è cambiato solo questo simbolo
     chiusi = abs(qp) - abs(qd)
-    if (f.get("simboli_cambiati") or 1) != 1 or pp is None or not punto_micro or chiusi <= 0:
+    if ((f.get("simboli_cambiati") or 1) != 1 or pp is None or not punto_micro or chiusi <= 0
+            or f.get("saldo_chiuso_dopo") is None or f.get("saldo_chiuso_prima") is None):
         return None, True
     reale = f["saldo_chiuso_dopo"] - f["saldo_chiuso_prima"] + (comm_lato or 0) * chiusi * f.get("_fattore", 1)
     return round(pp + (1 if qp > 0 else -1) * reale / (chiusi * punto_micro * f.get("_fattore", 1)), 4), True
@@ -186,6 +224,17 @@ def calcola(conn: psycopg.Connection, cid: str) -> dict:
     righe = conn.execute("SELECT tipo, ts, dati, seq FROM sentinella_riga WHERE conto = %s AND tipo IN "
                          "('fill', 'posizioni_iniziali') ORDER BY ts, seq NULLS FIRST, riga", (cid,)).fetchall()
     righe = senza_doppioni(righe)
+    ore_fill = sorted({ts for tipo, ts, _, _ in righe if tipo == "fill"})
+    for i, (tipo, ts, d, seq) in enumerate(righe):
+        if tipo != "fill" or not d.get("qta_prima") or float(d["qta_prima"]) * float(d.get("qta_dopo") or 0) < 0:
+            continue                                      # solo le uscite (chiusure e riduzioni) usano il saldo
+        dopo = next((t for t in ore_fill if t > ts), None)
+        fino = min(ts + dt.timedelta(seconds=SALDO_S), dopo - dt.timedelta(microseconds=1)) if dopo else ts + dt.timedelta(seconds=SALDO_S)
+        foto_dopo = conn.execute("SELECT ts, dati FROM sentinella_riga WHERE conto = %s AND tipo = 'foto' AND ts >= %s "
+                                 "AND ts <= %s ORDER BY ts, seq NULLS FIRST, riga", (cid, ts, fino)).fetchall()
+        nuovo = saldo_dopo(foto_dopo, ts, d.get("saldo_chiuso_dopo"))
+        if nuovo != d.get("saldo_chiuso_dopo"):
+            righe[i] = (tipo, ts, d | {"saldo_chiuso_dopo": nuovo}, seq)
     primo, ultimo = (foto[0], foto[-1]) if foto else (None, None)
 
     # ------------------------------------------------ gli eventi del modello, in micro, con la finestra della barra
