@@ -165,7 +165,8 @@ def barre(simbolo, tf, dal, al, ore=0, sessione=False):
 def extra(simbolo, nome):
     """Serie in piu' accanto alle barre: <SIMBOLO>_<nome>.csv con colonne date, time (come le barre: Chicago,
     chiusura) e poi numeri. Ritorna {datetime di chiusura: {colonna: valore}}. La strategia che la usa la
-    dichiara nel registro (extra=('<nome>',)) e legge solo i minuti fino a quello della barra corrente."""
+    dichiara nel registro (extra=('<nome>',)), la riceve nel costruttore come extra={nome: serie} e legge solo i minuti
+    fino a quello della barra corrente."""
     p = os.path.join(DATI, 'multicharts', '%s_%s.csv' % (simbolo, nome))
     if not os.path.exists(p):
         raise SystemExit('mancano i dati: %s (DATALAKE_DATA=%s)' % (p, DATI))
@@ -178,6 +179,13 @@ def extra(simbolo, nome):
             t = dt.datetime(d // 10000, d // 100 % 100, d % 100, hm // 100, hm % 100)
             out[t] = {c: float(v) for c, v in zip(colonne, riga[2:])}
     return out
+
+
+def argomenti_extra(st):
+    """Gli argomenti in piu' per il costruttore della strategia: {} oppure {'extra': {nome: serie}}. La strategia non
+    legge file (il controllo del Lab non le lascia importare dati): la serie gliela passa chi la costruisce."""
+    nomi = st.get('extra') or ()
+    return {'extra': {n: extra(st['simbolo'], n) for n in nomi}} if nomi else {}
 
 
 def ultimo_giorno(simbolo):

@@ -48,7 +48,8 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fin
     all'ultima barra (nome_out "FINE"), per il modello in avanti. serie: le barre già caricate (la griglia)."""
     from motore import Motore
     serie = serie if serie is not None else _serie(st, dal, al)
-    s = st["classe"](*serie[1:], **inp)
+    import dati
+    s = st["classe"](*serie[1:], **inp, **dati.argomenti_extra(st))
     m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
                esci_a_chiusura=not st.get("notte", False), molt=molt)
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))

@@ -26,6 +26,7 @@ import datetime as dt
 import hashlib
 import json
 import re
+from typing import Annotated
 
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
@@ -513,6 +514,8 @@ class Motore(BaseModel):
     ore: int = 0
     notte: bool = False          # tiene le posizioni oltre la sessione (senza SetExitOnClose)
     sessione: bool = False       # barre contate dall'apertura della sessione, non dall'orologio
+    # serie in più del datalake, <SIM>_<nome>.csv (dati.extra): il nome finisce in un percorso, quindi solo lettere e cifre
+    extra: list[Annotated[str, Field(pattern=r"^[a-z][a-z0-9]*$")]] = Field(default_factory=list)
 
 
 def controlla_python(testo: str, motore: dict) -> dict:
@@ -556,7 +559,10 @@ def controlla_python(testo: str, motore: dict) -> dict:
     if not any(isinstance(n, ast.Assign) and any(isinstance(t, ast.Name) and t.id == "DEFAULT" for t in n.targets)
                for n in albero.body):
         raise Rifiutata("manca DEFAULT = dict(...) con gli input della strategia")
-    return m.model_dump()
+    d = m.model_dump()
+    if not d["extra"]:
+        del d["extra"]          # chi non ne ha resta com'era prima della chiave
+    return d
 
 
 def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: str, nome_file: str,
