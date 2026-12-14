@@ -96,6 +96,7 @@ Le migrazioni si applicano all'avvio.
 """
 from __future__ import annotations
 
+import logging
 import json
 import os
 import shutil
@@ -339,6 +340,8 @@ def _esegui(f, *a, **k):
         return f(*a, **k)
     except strategie.ErroreStrategia as e:
         codice = next(c for t, c in _HTTP if isinstance(e, t))
+        if codice == 422:                          # il motivo anche nel log: il desk lo mostra, il log lo ricorda
+            logging.getLogger("lab.api").warning("%s rifiutata: %s", getattr(f, "__qualname__", f), e)
         raise HTTPException(codice, {"errore": type(e).__name__, "dettagli": str(e)}) from None
 
 

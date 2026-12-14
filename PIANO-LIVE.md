@@ -110,7 +110,7 @@ Sta sotto quasi tutte le altre fasi: i conti (0b, 2, 3, 4) e le barre (1, 3, 8) 
 - **Cosa:**
   - il bridge della fase 0a, provato con i conti;
   - la sentinella come servizio sul VPS (`C:\live-sentinel\app`, `config.toml`, `.env` con il token Telegram);
-  - l'indicatore `live_monitoring` in MultiCharts con `Prova=true`: controllare i conti, l'equity contro la
+  - il Signal `live_monitoring` in MultiCharts (senza ordini) con `Prova=true`: controllare i conti, l'equity contro la
     dashboard della prop, il segno delle posizioni short, il conto a 0 senza automazione
     (`live-sentinel/connectors/mc/LEGGIMI.md`);
   - il conto nel Lab con il suo numero Rithmic; foto e avvisi che arrivano nel desk e su Telegram.
