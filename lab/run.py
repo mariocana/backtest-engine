@@ -351,7 +351,7 @@ def in_processo(req: dict, simbolo: str, prefisso: str, timeout: int = TIMEOUT_S
     with tempfile.TemporaryDirectory(prefix=prefisso) as tmp:
         cart = Path(tmp)
         try:
-            impronta = dati_lake.prepara(simbolo)
+            impronta = dati_lake.prepara(simbolo, (req.get("motore") or {}).get("extra", ()))
             (cart / "richiesta.json").write_text(json.dumps(req))
             utente = utente_strategia()
             if utente:                                       # la cartella della run è sua

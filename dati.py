@@ -162,6 +162,24 @@ def barre(simbolo, tf, dal, al, ore=0, sessione=False):
     return b
 
 
+def extra(simbolo, nome):
+    """Serie in piu' accanto alle barre: <SIMBOLO>_<nome>.csv con colonne date, time (come le barre: Chicago,
+    chiusura) e poi numeri. Ritorna {datetime di chiusura: {colonna: valore}}. La strategia che la usa la
+    dichiara nel registro (extra=('<nome>',)) e legge solo i minuti fino a quello della barra corrente."""
+    p = os.path.join(DATI, 'multicharts', '%s_%s.csv' % (simbolo, nome))
+    if not os.path.exists(p):
+        raise SystemExit('mancano i dati: %s (DATALAKE_DATA=%s)' % (p, DATI))
+    out = {}
+    with open(p, newline='') as f:
+        r = csv.reader(f)
+        colonne = next(r)[2:]
+        for riga in r:
+            d, hm = int(riga[0]), int(riga[1])
+            t = dt.datetime(d // 10000, d // 100 % 100, d % 100, hm // 100, hm % 100)
+            out[t] = {c: float(v) for c, v in zip(colonne, riga[2:])}
+    return out
+
+
 def ultimo_giorno(simbolo):
     ultimo = None
     for p in (file_1min(simbolo), file_recente(simbolo)):

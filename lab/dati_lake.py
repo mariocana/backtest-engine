@@ -108,8 +108,9 @@ def _scarica_uno(base: str, nome: str, p: Path) -> bool:
     return True
 
 
-def prepara(simbolo: str) -> list[dict]:
-    """Storico <SIM>_1min.csv (obbligatorio) e recente <SIM>_recent.csv (se c'è), aggiornati."""
+def prepara(simbolo: str, extra=()) -> list[dict]:
+    """Storico <SIM>_1min.csv (obbligatorio) e recente <SIM>_recent.csv (se c'è), aggiornati. extra: le serie in più
+    dichiarate dalla strategia (chiave `extra` dei dati del motore), file <SIM>_<nome>.csv, obbligatorie."""
     base = cartella() / "multicharts"
     base.mkdir(parents=True, exist_ok=True)
     url = os.environ.get("DATALAKE_URL")
@@ -123,4 +124,12 @@ def prepara(simbolo: str) -> list[dict]:
     if not out or out[0]["nome"] != f"{simbolo}_1min.csv":
         dove = f"su datalake ({url})" if url else f"in {base}"
         raise ErroreDati(f"mancano i dati di {simbolo}: {simbolo}_1min.csv non c'è {dove}")
+    for serie in extra:
+        nome = f"{simbolo}_{serie}.csv"
+        p = base / nome
+        if url:
+            _scarica(url, nome, p)
+        if not p.exists():
+            raise ErroreDati(f"la strategia chiede {nome}, che non c'è")
+        out.append(_locale(p))
     return out

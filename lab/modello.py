@@ -140,7 +140,7 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
     if not forza and prec is not None:
         from lab import dati_lake
         try:
-            ora = dati_lake.prepara(sim)
+            ora = dati_lake.prepara(sim, k["motore"].get("extra", ()))
         except dati_lake.ErroreDati as e:
             return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": f"dati: {e}"}
         if _VISTI.get(mid) == (_firma(ora), fino) or (prec["fino"] == fino and _firma(prec["impronta"]) == _firma(ora)):
