@@ -188,3 +188,31 @@ def test_i_numeri_della_panchina_per_micro(lab, monkeypatch):
     assert (p["slug"], p["mercato"], p["dal"], p["trade"], p["esito"]) == ("prova_run", "NQ", "2024-02-01", 2, "ok")
     assert "llr" not in p                                          # la panchina non promuove: niente test sequenziale
     assert p["netto"] == round(-2 * p["costo_micro"], 2)           # +1 e -1 punto: restano i costi
+
+
+def test_il_confronto_in_avanti_c_e_solo_per_chi_ha_un_oos_e_il_book_non_lo_vede(lab, monkeypatch):
+    """La panchina con un OOS ha il suo confronto (stesse righe, stessa tabella); senza OOS niente riga, e il confronto
+    della panchina non entra in elenco() che alimenta live e sentinella."""
+    from lab import dal_vivo
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 1))
+    _finto(monkeypatch, [T1])
+    modello.aggiorna(lab)
+    (mp,) = [m["modello_id"] for m in modello.panchina(lab)]
+    monkeypatch.setattr(impostazioni, "ultima", lambda c, t: {"versione": 1, "corpo": {"destinazioni": {}}})
+
+    def senza(*a, **k):
+        raise dal_vivo.SenzaBase("prova_run: nessun OOS di riferimento")
+    monkeypatch.setattr(dal_vivo, "calcola", senza)
+    assert dal_vivo.aggiorna(lab) == [] and dal_vivo.per_modelli(lab, [mp]) == {}
+
+    x = {"slug": "prova_run", "trade": 1, "stato": "rodaggio", "soglie": {"finestra_trade": 20}, "oos": {"nome_file": "o.xlsx"},
+         "riepilogo": {"vivo": {"netto": 5.0}}, "finestre": [{"n": 20, "vivo": 5.0, "percentile": 40.0}],
+         "finestra": {"n": 20}, "drawdown": {"attuale": 0.0}, "ventaglio": {"percentile": 55.0}}
+    monkeypatch.setattr(dal_vivo, "calcola", lambda *a, **k: dict(x))
+    assert dal_vivo.aggiorna(lab) == [{"slug": "prova_run", "stato": "rodaggio", "errore": None, "tipo": "panchina"}]
+    assert dal_vivo.aggiorna(lab) == []                                   # stesso giro, stesso perimetro: non si rifà
+    r = dal_vivo.per_modelli(lab, [mp])[mp]
+    assert r["stato"] == "rodaggio" and r["finestra"]["percentile"] == 40.0 and r["ventaglio"] == 55.0 and "dettagli" not in r
+    assert dal_vivo.per_modelli(lab, [mp], con_dettagli=True)[mp]["dettagli"]["oos"]["nome_file"] == "o.xlsx"
+    assert dal_vivo.per_modelli(lab, [mp + 99]) == {}
+    assert dal_vivo.elenco(lab)["strategie"] == []

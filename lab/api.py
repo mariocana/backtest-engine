@@ -569,7 +569,18 @@ def robustezza_leggi(slug: str, r: Numeri, c: Conn):
 def modello_panchina(r: Numeri, c: Conn):
     """Il modello in avanti per il Paperlab: le strategie con il python fuori dal book (tipo panchina) e quelle
     del book (tipo book), sui giorni nuovi, con la catena (idea o storico)."""
-    return {"strategie": modello.panchina(c, ("book", "panchina"))}
+    righe = modello.panchina(c, ("book", "panchina"))
+    conf = dal_vivo.per_modelli(c, [r["modello_id"] for r in righe])
+    return {"strategie": [{**r, "confronto": conf.get(r["modello_id"])} for r in righe]}
+
+
+@app.get("/api/modello/{modello_id}/confronto")
+def modello_confronto(modello_id: int, r: Numeri, c: Conn):
+    """In avanti contro il backtest di un modello (book o panchina) con un OOS: tutti i numeri, il ventaglio e le tabelle."""
+    x = dal_vivo.per_modelli(c, [modello_id], con_dettagli=True).get(modello_id)
+    if x is None:
+        raise HTTPException(404, "nessun confronto per questo modello: manca un OOS di riferimento")
+    return x
 
 
 @app.get("/api/modello/giro/{giro_id}/trade")

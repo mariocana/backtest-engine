@@ -20,6 +20,14 @@ del suo OOS, lo stesso della prova d'ingresso (ingressi._oos_e_is):
 
 I percorsi hanno un seme fisso (modello, giro, perimetro, book): lo stesso giro dà sempre gli stessi numeri.
 Tabella: lab/migrazioni/018_dal_vivo.sql. Si calcola dopo ogni giro del modello, e quando cambiano perimetro o book.
+
+**In avanti contro il backtest, anche fuori dal book** (15/12/2026): lo stesso confronto si calcola per ogni modello di
+panchina (strategie e idee) che ha un OOS di riferimento, cioè quello che `ingressi._oos_e_is` dà per il book:
+giudicato valido nel Lab, o il rappresentativo dello storico. Senza OOS non c'è confronto (niente riga, e il desk mette
+un trattino). Base comune, soglie e percorsi sono quelli del book: i costi della prop del book in vigore e le soglie
+`stati` della prop, che sono percentili dell'OOS della strategia stessa, quindi non dipendono dalla strategia. Le righe
+fuori dal book stanno nella stessa tabella (destinazione 'prop') ma `elenco` e `_attuali`, che leggono solo il book
+e alimentano la sentinella e i conti, non le vedono. I genomi del Paperlab non hanno OOS: nessun confronto.
 """
 from __future__ import annotations
 
@@ -27,6 +35,7 @@ import bisect
 import datetime as dt
 import hashlib
 import json
+import logging
 import random
 from collections import defaultdict
 
@@ -34,6 +43,7 @@ import psycopg
 
 from lab import impostazioni, ingressi, modello, simulatore, slippage, strategie
 
+log = logging.getLogger("lab.dal_vivo")
 FINESTRE = (10, 20, 30, 50, 100)
 PERCORSI_FINESTRE = 10_000
 PERCORSI_DRAWDOWN = 4_000
@@ -260,6 +270,18 @@ def _attuali(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
     return out
 
 
+def _in_panchina(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
+    """[(voce, modello_id, ultimo giro buono)] dei modelli di panchina (strategie e idee, uno per slug: il più nuovo)."""
+    out = []
+    for mid, slug, dal in conn.execute(
+            "SELECT DISTINCT ON (slug) id, slug, dal FROM modello WHERE tipo = 'panchina' "
+            "ORDER BY slug, dal DESC, codice_versione DESC, id DESC").fetchall():
+        g = modello._ultimo_giro(conn, mid, solo_buoni=True)
+        if g and g["al"]:
+            out.append(({"slug": slug, "dal": dal.isoformat(), "fino": None}, mid, g))
+    return out
+
+
 def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dict, bk: dict) -> dict:
     prop = (impostazioni.ultima(conn, "prop_eval") or {}).get("corpo", {}).get("programmi", {}).get(bk["corpo"]["prop"])
     if prop is None:
@@ -284,7 +306,7 @@ def aggiorna(conn: psycopg.Connection) -> list[dict]:
     if per is None or bk is None:
         return []
     fatti = []
-    for voce, mid, giro in _attuali(conn):
+    for fuori, (voce, mid, giro) in [(False, x) for x in _attuali(conn)] + [(True, x) for x in _in_panchina(conn)]:
         if conn.execute("SELECT 1 FROM stato_dal_vivo WHERE destinazione = 'prop' AND giro_id = %s AND "
                         "perimetro_versione = %s AND book_versione = %s",
                         (giro["id"], per["versione"], bk["versione"])).fetchone():
@@ -292,12 +314,20 @@ def aggiorna(conn: psycopg.Connection) -> list[dict]:
         try:
             d = calcola(conn, voce, mid, giro, per, bk)
         except SenzaBase as e:
+            if fuori:                       # fuori dal book senza OOS non c'è confronto: niente riga, un trattino
+                continue
             d = {"slug": voce["slug"], "errore": str(e), "trade": 0, "stato": None}
+        except Exception as e:              # noqa: BLE001 - un modello di panchina non ferma il book né gli altri
+            if not fuori:
+                raise
+            log.warning("in avanti contro il backtest, %s: %s", voce["slug"], e)
+            continue
         conn.execute("INSERT INTO stato_dal_vivo (destinazione, modello_id, giro_id, perimetro_versione, book_versione, "
                      "stato, trade, dettagli) VALUES ('prop',%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
                      (mid, giro["id"], per["versione"], bk["versione"], d.get("stato"), d.get("trade", 0),
                       json.dumps(d)))
-        fatti.append({"slug": voce["slug"], "stato": d.get("stato"), "errore": d.get("errore")})
+        fatti.append({"slug": voce["slug"], "stato": d.get("stato"), "errore": d.get("errore"),
+                      **({"tipo": "panchina"} if fuori else {})})
     return fatti
 
 
@@ -319,3 +349,37 @@ def elenco(conn: psycopg.Connection, destinazione: str = "prop") -> dict:
     soglie = (per["corpo"]["destinazioni"].get(destinazione) or {}).get("stati") if per else None
     return {"destinazione": destinazione, "perimetro_versione": per and per["versione"],
             "book_versione": bk and bk["versione"], "soglie": soglie, "strategie": out}
+
+
+def _riga(r: tuple) -> dict:
+    return {"id": r[0], "stato": r[1], "giro_id": r[2], "perimetro_versione": r[3], "book_versione": r[4],
+            "dettagli": r[5], "il": r[6].isoformat()}
+
+
+def per_modelli(conn: psycopg.Connection, mids: list[int], con_dettagli: bool = False) -> dict[int, dict]:
+    """Il confronto più recente di ogni modello (book o panchina) che ne ha uno: {modello_id: {stato, prima, il, ...}}.
+    Senza i dettagli solo i numeri per la tabella del Paperlab (stato, ultimi N trade, drawdown, ventaglio, sana);
+    chi non ha un OOS non c'è."""
+    out: dict[int, dict] = {}
+    for mid in mids:
+        righe = conn.execute("SELECT id, stato, giro_id, perimetro_versione, book_versione, dettagli, creato_il "
+                             "FROM stato_dal_vivo WHERE destinazione = 'prop' AND modello_id = %s "
+                             "ORDER BY id DESC LIMIT 2", (mid,)).fetchall()
+        if not righe:
+            continue
+        r = _riga(righe[0])
+        x = r.pop("dettagli")
+        if x.get("errore"):
+            continue
+        r["prima"] = righe[1][1] if len(righe) > 1 else None
+        if con_dettagli:
+            r["dettagli"] = x
+        else:
+            w = (x.get("finestra") or {}).get("n", 20)
+            r.update(trade=x["trade"], senza_soglie=x["soglie"] is None,
+                     finestra=next((f for f in x["finestre"] if f["n"] == w), None),
+                     drawdown=x["drawdown"], sana=x.get("sana"),
+                     ventaglio=(x.get("ventaglio") or {}).get("percentile"),
+                     oos=x["oos"]["nome_file"], netto=x["riepilogo"]["vivo"]["netto"])
+        out[mid] = r
+    return out
