@@ -15,6 +15,7 @@ del motore. Autore: lo storico.
 from __future__ import annotations
 
 import argparse
+import datetime as dt
 import json
 import sys
 
@@ -46,8 +47,11 @@ def prova(conn: psycopg.Connection, slug: str, testo: str, motore: dict) -> list
     righe = []
     for r in reps:
         mc = [t for t in r["trade"] if t["t_out"]]
+        al = mc[-1]["t_out"][:10]
+        if motore.get("notte"):      # chi tiene la notte puo' avere l'ultimo trade aperto oltre la fine del report:
+            al = (dt.date.fromisoformat(al) + dt.timedelta(days=10)).isoformat()   # il confronto taglia alla fine
         req = {"tipo": "replica", "codice": testo, "motore": motore, "parametri": {}, "nome": slug,
-               "dal": mc[0]["t_in"][:10], "al": mc[-1]["t_out"][:10], "s1_giorni": None,
+               "dal": mc[0]["t_in"][:10], "al": al, "s1_giorni": None,
                "memoria_max": run.MEMORIA_MAX}
         ris, _, _ = run.in_processo(req, motore["simbolo"], f"storico_{slug}_")
         if not ris.get("ok"):

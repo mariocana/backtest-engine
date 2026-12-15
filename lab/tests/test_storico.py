@@ -1,4 +1,6 @@
 """Fase 8: lo storico di lab.py nel Lab, sui file veri di multicharts (si salta se non ci sono)."""
+import datetime as dt
+
 import pytest
 
 from lab import catena, impostazioni, ingressi, run, storico
@@ -200,3 +202,17 @@ def test_python_del_motore_su_una_strategia_dello_storico(conn, monkeypatch):
         ["VWAP_S2_IS_filtrata.xlsx", "VWAP_S5_OOS_filtrata_2025-2026.xlsx"]
     with pytest.raises(st.Rifiutata, match="almeno il report MultiCharts IS"):
         ps.prova(conn, "vwap_fade", STRATEGIA, MOTORE)                               # nessun report
+
+    # chi tiene la notte: il motore gira 10 giorni oltre la fine del report, il confronto taglia alla fine
+    visti = []
+    def guarda(req, simbolo, prefisso):
+        visti.append((req["al"], req["motore"].get("notte", False)))
+        r = next(x for x in reps.values() if x["trade"][0]["t_in"][:10] == req["dal"])
+        return {"ok": True, "trade": [t for t in r["trade"] if t["t_out"]]}, None, []
+    monkeypatch.setattr(run, "in_processo", guarda)
+    ps.prova(conn, slug, STRATEGIA, MOTORE)
+    ps.prova(conn, slug, STRATEGIA, dict(MOTORE, notte=True))
+    fine = {r["nome_file"]: [t for t in r["trade"] if t["t_out"]][-1]["t_out"][:10] for r in reps.values()}
+    assert [a for a, n in visti if not n] == sorted(fine.values())
+    assert [a for a, n in visti if n] == [(dt.date.fromisoformat(f) + dt.timedelta(days=10)).isoformat()
+                                         for f in sorted(fine.values())]
