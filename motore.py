@@ -13,6 +13,9 @@
   dal prezzo d'ingresso) sono attivi gia' sulla barra d'ingresso, da quando l'ingresso a mercato e' eseguito
   all'apertura. Restano finche' la strategia non li cambia. Solo per gli ingressi a mercato: un ingresso a stop
   o limite dentro la barra li prende dalla barra dopo.
+- `chiusura` (15/12/2026): "this bar on close" di EasyLanguage. Eseguito subito, alla chiusura della barra in
+  cui la strategia lo mette, al suo close e con la sua ora (come lo timbra MC). Le uscite messe nella stessa
+  chiamata valgono dalla barra dopo, come SetStopLoss / SetProfitTarget.
 - Prezzi di stop e limite arrotondati al tick nel verso prudente: buy stop e sell limit in su,
   sell stop e buy limit in giu' (verificato sui report di Overnight Bias).
 - `esci_a_chiusura`: SetExitOnClose, flat alla chiusura dell'ultima barra della sessione. La sessione
@@ -239,6 +242,12 @@ class Motore:
                 self._barra(bar, ordini)
             ctx.i = i
             self.s.su_barra(ctx)
+            subito = [o for o in ctx.ordini if o.tipo == 'chiusura']     # this bar on close
+            if subito:
+                ctx.ordini = [o for o in ctx.ordini if o.tipo != 'chiusura']
+                if dal is None or bar.t >= dal:
+                    for o in subito:
+                        self._esegui(o, bar.t, bar.c)
             if dal is not None and bar.t < dal:
                 ctx.ordini = []
             ultima = i == n - 1 or self.barre[i + 1].ini - bar.t > self.pausa   # pausa dopo la barra, non fra le etichette

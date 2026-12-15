@@ -60,3 +60,35 @@ def test_senza_set_stop_loss_niente_uscite_speciali():
     barre = [_barra(0, (100, 100.5, 99.5, 100)), _barra(1, (100, 100, 90, 91)), _barra(2, (91, 92, 90, 91))]
     tr = Motore(barre, _Solo("mercato"), esci_a_chiusura=False).gira()
     assert [x.nome_out for x in tr] == ["FINE"]
+
+
+def test_alla_chiusura_della_barra_entra_al_suo_close_con_la_sua_ora():
+    """this bar on close (15/12/2026): ingresso e uscita al close e all'ora della barra del segnale; lo stop della
+    stessa chiamata vale dalla barra dopo."""
+    class _Chiusura:
+        p = {}
+
+        def su_barra(self, ctx):
+            if ctx.market_position == 0 and not ctx.chiusi:
+                ctx.buy("L", 1, tipo="chiusura")
+                ctx.sell("L-SL", ctx.b().c - 2, "stop")          # vale dalla barra dopo, con la posizione aperta
+            elif ctx.market_position == 1 and ctx.i == 2:
+                ctx.sell("X", tipo="chiusura")
+    barre = [_barra(0, (100, 100.5, 99.5, 100.25)),                  # entra qui a 100.25, timbrato barra 0
+             _barra(1, (100.25, 101, 99, 100.5)),                    # lo stop a 98.25 non scatta
+             _barra(2, (100.5, 102, 100, 101.75))]                   # esce qui a 101.75, timbrato barra 2
+    tr = Motore(barre, _Chiusura(), esci_a_chiusura=False).gira()
+    assert [(x.t_in, x.p_in, x.nome_out, x.t_out, x.p_out) for x in tr] == \
+        [(barre[0].t, 100.25, "X", barre[2].t, 101.75)]
+
+
+def test_alla_chiusura_prima_del_dal_non_esegue():
+    class _Sempre:
+        p = {}
+
+        def su_barra(self, ctx):
+            if ctx.market_position == 0:
+                ctx.buy("L", 1, tipo="chiusura")
+    barre = [_barra(0, (100, 100.5, 99.5, 100)), _barra(1, (100, 101, 99, 100.5))]
+    tr = Motore(barre, _Sempre(), esci_a_chiusura=False).gira(dal=barre[1].t)
+    assert [(x.t_in, x.p_in) for x in tr] == [(barre[1].t, 100.5)]
