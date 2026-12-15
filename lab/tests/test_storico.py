@@ -151,7 +151,8 @@ def test_i_numeri_li_vedono_mario_e_il_giudice(db_url, monkeypatch, conn):
 
 
 def test_python_del_motore_su_una_strategia_dello_storico(conn, monkeypatch):
-    """L'eccezione stretta: il python entra solo se replica tutti i report MC IS e OOS; tutto il resto resta chiuso."""
+    """L'eccezione stretta: il python entra solo se replica i report MC rappresentativi (IS, e OOS se c'è); tutto il
+    resto resta chiuso."""
     from lab import python_storico as ps
     from lab.tests.test_run import MOTORE, STRATEGIA
     _prepara(conn)
@@ -192,3 +193,10 @@ def test_python_del_motore_su_una_strategia_dello_storico(conn, monkeypatch):
     assert len(ev) == 1 and {r["nome_file"] for r in ev[0]["replica"]} == set(reps)
     assert all(r["ok"] and r["quota"] == 1.0 for r in ev[0]["replica"])
     assert catena.verifica(conn, "storico")["ok"]
+
+    # dal 15/12/2026: una variante sola (i rappresentativi) e l'IS da solo se l'OOS non c'è
+    assert [r["nome_file"] for r in ps._report_mc(conn, "nq_first5")] == ["F5_S2_IS_base.xlsx"]   # 6 IS, 0 OOS
+    assert [r["nome_file"] for r in ps._report_mc(conn, "vwap_pullback")] == \
+        ["VWAP_S2_IS_filtrata.xlsx", "VWAP_S5_OOS_filtrata_2025-2026.xlsx"]
+    with pytest.raises(st.Rifiutata, match="almeno il report MultiCharts IS"):
+        ps.prova(conn, "vwap_fade", STRATEGIA, MOTORE)                               # nessun report

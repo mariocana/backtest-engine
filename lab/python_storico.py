@@ -4,8 +4,11 @@
 
 Lo storico è un archivio: SPEC, EasyLanguage e report restano come sono e `carica_codice` lo rifiuta.
 L'eccezione, stretta, è il Python del motore, che serve al modello in avanti (PIANO-LIVE.md, fase 1). Entra
-solo se, girato nel processo separato delle run, ritrova i trade di TUTTI i report MultiCharts IS e OOS della
-strategia (non gli x10): almeno il 90% dei trade e il netto entro il 10%, come la replica (verdetti.confronta).
+solo se, girato nel processo separato delle run, ritrova i trade dei report MultiCharts rappresentativi della
+strategia, quelli che lab.py aveva giudicato (strategie.rappresentativi): l'IS sempre, l'OOS se c'è. Almeno il
+90% dei trade e il netto entro il 10%, come la replica (verdetti.confronta). Dal 15/12/2026 (Mario): una variante
+sola, quella dei rappresentativi, e l'IS da solo se la strategia non è arrivata all'OOS; prima servivano tutti i
+report MC IS e OOS, che con le varianti (A/B, base/filtrata, mercati diversi) un codice solo non può rifare.
 Si lega alla SPEC v1, quella dell'import; la voce "codice" della catena porta l'esito per report e il commit
 del motore. Autore: lo storico.
 """
@@ -24,10 +27,10 @@ AUTORE = storico.AUTORE
 
 
 def _report_mc(conn: psycopg.Connection, slug: str) -> list[dict]:
-    ids = [r[0] for r in conn.execute(
-        "SELECT id FROM report WHERE slug = %s AND fonte = 'mc' AND fase IN ('is', 'oos') "
-        "AND nome_file NOT ILIKE '%%x10%%' ORDER BY fase, id", (slug,))]
-    return [strategie.report(conn, i) for i in ids]
+    """I report rappresentativi IS e OOS (quelli che ci sono), solo se di MultiCharts."""
+    rapp = strategie.rappresentativi(conn, slug, strategie.eventi(conn, slug))
+    reps = [strategie.report(conn, rapp[f]) for f in ("is", "oos") if rapp.get(f)]
+    return [r for r in reps if r.get("fonte", "mc") == "mc"]
 
 
 def prova(conn: psycopg.Connection, slug: str, testo: str, motore: dict) -> list[dict]:
@@ -37,8 +40,8 @@ def prova(conn: psycopg.Connection, slug: str, testo: str, motore: dict) -> list
         raise Rifiutata(f"{slug} non è nello storico: il python si carica con carica_codice, come sempre")
     motore = strategie.controlla_python(testo, motore)
     reps = _report_mc(conn, slug)
-    if not {r["fase"] for r in reps} >= {"is", "oos"}:
-        raise Rifiutata(f"{slug}: servono i report MultiCharts IS e OOS per la replica, ci sono "
+    if "is" not in {r["fase"] for r in reps}:
+        raise Rifiutata(f"{slug}: serve almeno il report MultiCharts IS rappresentativo per la replica, ci sono "
                         f"{[r['nome_file'] for r in reps]}")
     righe = []
     for r in reps:
@@ -81,7 +84,8 @@ def attacca(conn: psycopg.Connection, slug: str, testo: str, nome_file: str, mot
                      (slug, n, nome_file, testo, h, json.dumps(motore), AUTORE))
         catena.aggiungi(conn, s["catena"], "codice", {
             "idea": slug, "linguaggio": "python", "versione": n, "sha256": h, "spec_versione": 1,
-            "eccezione": "python del motore su una strategia dello storico, con la replica di MultiCharts",
+            "eccezione": "python del motore su una strategia dello storico, con la replica di MultiCharts "
+                         "sui report rappresentativi",
             "commit_motore": run._commit_motore(), "motore": motore, "replica": righe})
     return strategie.codice(conn, slug, "python", n)
 
