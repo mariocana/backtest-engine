@@ -2,7 +2,7 @@
 
 Una versione non si modifica mai: per cambiare una soglia si salva la versione successiva, con una
 nota che dice perché. Chi giudica salva il numero di versione che ha usato, così un'idea vecchia resta
-giudicata con le regole del suo giorno (perimetro.yaml: "un perimetro cambiato vale per le idee nuove").
+giudicata con le regole del suo giorno (come diceva il vecchio perimetro.yaml: "un perimetro cambiato vale per le idee nuove").
 
 Ogni tipo è una catena di hash come `evento`. `salva` richiede `base_versione`, cioè la versione che
 chi scrive aveva davanti: se nel frattempo ne è arrivata un'altra, rifiuta invece di sovrascriverla.

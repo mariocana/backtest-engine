@@ -10,8 +10,6 @@ from lab.schemi import Perimetro
 
 @pytest.fixture
 def lab_dir():
-    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
-        pytest.skip("servono research-engine e multicharts accanto a backtest-engine")
     return TRADING_LAB
 
 

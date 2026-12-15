@@ -9,9 +9,6 @@ from lab import strategie as st
 from lab.semina import TRADING_LAB, semina
 from lab.tests.test_run import MOTORE, STRATEGIA
 
-pytestmark = pytest.mark.skipif(not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists(),
-                                reason="serve research-engine accanto a backtest-engine")
-
 
 @pytest.fixture
 def lab(conn):

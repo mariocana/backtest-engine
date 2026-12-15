@@ -1,6 +1,6 @@
 -- Fase 2: le impostazioni, versionate. Una versione non si modifica: si aggiunge la successiva.
 --
--- Cinque tipi: perimetro (research-engine/perimetro.yaml), pipeline_prop e pipeline_live (le soglie
+-- Cinque tipi: perimetro (seme: lab/semi/perimetro_v1_2026-11-30.yaml, già research-engine/perimetro.yaml), pipeline_prop e pipeline_live (le soglie
 -- dei giudici), prop_eval e prop_funded (multicharts/docs/prop_firms.ini e prop_funded.ini).
 --
 -- Ogni tipo è una catena come `evento`: `raw` è il record intero in JSON canonico, l'hash si

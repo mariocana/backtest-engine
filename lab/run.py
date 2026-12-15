@@ -11,7 +11,7 @@ solo Mario e il giudice.
 | is     | pipeline.finestre is_dal -> is_al          | legato a una SPEC bloccata   | Mario         |
 | oos    | oos_dal -> ultimo giorno completo          | legato a una SPEC bloccata   | Mario, giudice|
 
-Le regole, da misura.py, cli.py e perimetro.yaml:
+Le regole, da misura.py, cli.py e dal perimetro del Lab:
 - ogni run è uno sguardo ai dati e resta nella catena (voce `run`), anche se fallisce;
 - tetto mensile della misura (perimetro.misura.idee_al_mese_max): conta le idee la cui PRIMA misura
   cade nel mese, per catena; rimisurare un'idea non è uno sguardo nuovo;

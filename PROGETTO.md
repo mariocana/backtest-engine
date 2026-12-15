@@ -39,7 +39,7 @@ Il repo si divide in due.
 
 **Va nel lab** (stato e regole):
 - `registro/trials.jsonl`, che diventa la tabella `event`; le due catene si importano intatte, decisione (a) del 29/11;
-- `perimetro.yaml`, che diventa `settings_version` di tipo perimetro;
+- `perimetro.yaml` (30/11/2026, tolto da research-engine il 15/12/2026), che è diventato `settings_version` di tipo perimetro: oggi il perimetro che comanda è solo quello del Lab, il file resta come seme storico in `lab/semi/perimetro_v1_2026-11-30.yaml`;
 - `idee/<id>/` (hypothesis, critique, dossier, KILLED), che diventano `doc_version` ed eventi;
 - `misura.json`: la misura gira nel worker del lab, dove stanno i dati;
 - `registry.py` e `perimetro.py`, portati lato server così come sono.

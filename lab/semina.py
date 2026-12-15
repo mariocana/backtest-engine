@@ -4,7 +4,7 @@
 
 | tipo          | da dove                                                                    |
 |---------------|----------------------------------------------------------------------------|
-| perimetro     | research-engine/perimetro.yaml                                             |
+| perimetro     | lab/semi/perimetro_v1_2026-11-30.yaml (seme storico)                       |
 | prop_eval     | lab/semi/prop_firms.ini, letto come prop_sim.leggi_prop()                  |
 | prop_funded   | lab/semi/prop_funded.ini, letto come funded_sim.regole()                   |
 | pipeline_prop | le soglie nel codice dei giudici (SOGLIE_PROP qui sotto, verificate dai test)  |
@@ -152,12 +152,12 @@ def _commit(path: Path) -> str:
 def semi(lab: Path) -> list[tuple[str, dict, str, str, str | None]]:
     """(tipo, corpo, nota, origine, testo d'origine) nell'ordine giusto: prop_eval prima di pipeline_prop."""
     rel = lambda p: f"{p.relative_to(lab)} @ {_commit(p)}"
-    per = lab / "research-engine" / "perimetro.yaml"
+    per = SEMI / "perimetro_v1_2026-11-30.yaml"
     ev, fu, st, li = SEMI / "prop_firms.ini", SEMI / "prop_funded.ini", SEMI / "pipeline_status.json", SEMI / "pipeline_live.md"
     codice = [SEMI.parent / "giudici" / f for f in ("check_report.py", "gate_marginale.py")]
     return [
         ("perimetro", yaml.safe_load(per.read_text()),
-         "Prima versione: research-engine/perimetro.yaml. Storia nei commenti del file: errori standard prop "
+         "Prima versione: il perimetro.yaml del 30/11/2026 (oggi lab/semi/perimetro_v1_2026-11-30.yaml, seme storico). Storia nei commenti del file: errori standard prop "
          "da 3,0 a 2,229 il 18/11/2026, minimo $10 al giorno per micro tolto il 28/11/2026.",
          rel(per), per.read_text()),
         ("prop_eval", leggi_prop_eval(ev), "Prima versione: prop_firms.ini di multicharts.", rel(ev), ev.read_text()),

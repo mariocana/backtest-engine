@@ -61,8 +61,6 @@ def dati(tmp_path, monkeypatch):
 
 @pytest.fixture
 def lab(conn, dati):
-    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
-        pytest.skip("serve research-engine accanto a backtest-engine")
     semina(conn, TRADING_LAB)
     st.crea(conn, "prova_run", "Prova delle run", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "prova_run", "ipotesi", "## Regola eseguibile\nlong alle 9:30, fuori alle 14", "agente")

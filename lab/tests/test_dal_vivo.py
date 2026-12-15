@@ -104,7 +104,5 @@ def test_le_soglie_nel_perimetro():
 def test_i_perimetri_salvati_passano_ancora(conn):
     from lab import impostazioni
     from lab.semina import TRADING_LAB, semina
-    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
-        pytest.skip("serve research-engine accanto a backtest-engine")
     semina(conn, TRADING_LAB)
     assert impostazioni.modello(conn, "perimetro").destinazioni["prop"].stati is None

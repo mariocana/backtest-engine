@@ -21,8 +21,6 @@ TOK = {"mario": "m" * 40, "agente": "a" * 40, "giudice": "g" * 40}
 
 @pytest.fixture
 def lab_url(db_url, tmp_path, monkeypatch):
-    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
-        pytest.skip("serve research-engine accanto a backtest-engine")
     from lab import db
     with db.connetti(db_url) as c:
         db.migra(c)

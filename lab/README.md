@@ -45,7 +45,7 @@ Sono cinque tipi, ognuno validato dal suo schema in `lab/schemi.py`:
 
 | Tipo | Cosa | Prima versione da |
 |---|---|---|
-| `perimetro` | orizzonti, mercati, destinazioni, misura, costi (con `check_idea`, `check_measure` e `check_oos`) | `research-engine/perimetro.yaml` |
+| `perimetro` | orizzonti, mercati, destinazioni, misura, costi (con `check_idea`, `check_measure` e `check_oos`) | `lab/semi/perimetro_v1_2026-11-30.yaml` (seme storico) |
 | `pipeline_prop` | finestre, gate IS e OOS, via B, gate marginale, descrizione degli stage | il codice dei giudici e `pipeline_status.json` |
 | `pipeline_live` | la bozza: rischio, edge, fragilità, riserva, forward, scalini, spegnimento; `da_confermare` = i `?` | `lab/semi/pipeline_live.md` (era in multicharts/docs) |
 | `prop_eval` | le regole delle eval, una voce per programma | `lab/semi/prop_firms.ini` (era in multicharts/docs) |

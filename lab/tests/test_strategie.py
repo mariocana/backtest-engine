@@ -49,8 +49,6 @@ NEL_OOS = [(dt.datetime(2025, 2, 3, 9, 30), 21000.0, dt.datetime(2025, 2, 3, 15,
 
 @pytest.fixture
 def lab_dir():
-    if not (TRADING_LAB / "research-engine" / "perimetro.yaml").exists():
-        pytest.skip("serve research-engine accanto a backtest-engine")
     return TRADING_LAB
 
 
