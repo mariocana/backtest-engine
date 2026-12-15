@@ -22,7 +22,9 @@
   finisce quando dalla chiusura di una barra al primo minuto della successiva passano piu' di 30
   minuti: vale per ogni lunghezza di barra, anche 60 e 240 minuti all'orologio. Le strategie
   daily e swing lo spengono con `notte=True` nella loro riga di strategie/__init__.py.
-- P&L in punti; i dollari li fa `Trade.dollari` con valore del punto e commissione per lato.
+- P&L in punti; i dollari li fa `Trade.dollari` con valore del punto e commissione per lato: fissa in $ per
+  contratto (`comm_lato`, i future) e/o in percentuale del controvalore (`comm_pct`, 15/12/2026: i perpetual crypto,
+  dove la commissione è una quota del nozionale; 0,05 = 0,05% per lato).
 """
 import datetime as dt, math
 
@@ -46,8 +48,9 @@ class Trade:
     def punti(self):
         return (self.p_out - self.p_in) * self.lato
 
-    def dollari(self, punto, comm_lato):
-        return self.punti * punto * self.qta - 2 * comm_lato * self.qta
+    def dollari(self, punto, comm_lato, comm_pct=0.0):
+        pct = comm_pct / 100 * (self.p_in + self.p_out) * punto * self.qta if comm_pct else 0.0
+        return self.punti * punto * self.qta - 2 * comm_lato * self.qta - pct
 
     def __repr__(self):
         return 'Trade(%s %+d %s@%.2f -> %s %s@%.2f = %.2f pt)' % (
@@ -57,14 +60,14 @@ class Trade:
 class Contesto:
     """Quello che la strategia vede alla chiusura della barra i."""
 
-    def __init__(self, barre, punto, comm_lato):
+    def __init__(self, barre, punto, comm_lato, comm_pct=0.0):
         self.barre = barre
         self.i = 0
         self.pos = 0                 # contratti con segno
         self.trade = None            # trade aperto
         self.chiusi = []
         self.ordini = []
-        self.punto, self.comm_lato = punto, comm_lato
+        self.punto, self.comm_lato, self.comm_pct = punto, comm_lato, comm_pct
         self.stop_pts = self.target_pts = None      # SetStopLoss / SetProfitTarget, in punti
 
     # --- stato, nomi di EasyLanguage ---
@@ -84,7 +87,7 @@ class Contesto:
         """PositionProfit(n): P&L in $ del trade chiuso n posizioni fa, commissioni comprese."""
         if len(self.chiusi) < n:
             return 0.0
-        return self.chiusi[-n].dollari(self.punto, self.comm_lato)
+        return self.chiusi[-n].dollari(self.punto, self.comm_lato, self.comm_pct)
 
     def b(self, k=0):
         return self.barre[self.i - k]
@@ -116,9 +119,9 @@ def _percorso(o, h, l, c):
 
 class Motore:
     def __init__(self, barre, strategia, punto=20.0, comm_lato=0.0, tick=0.25, esci_a_chiusura=True,
-                 pausa_sessione=dt.timedelta(minutes=30), molt=1):
+                 pausa_sessione=dt.timedelta(minutes=30), molt=1, comm_pct=0.0):
         self.barre, self.s, self.tick, self.molt = barre, strategia, tick, molt
-        self.ctx = Contesto(barre, punto, comm_lato)
+        self.ctx = Contesto(barre, punto, comm_lato, comm_pct)
         self.esci_a_chiusura, self.pausa = esci_a_chiusura, pausa_sessione
 
     # --- esecuzione ---

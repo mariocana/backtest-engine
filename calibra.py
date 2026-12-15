@@ -21,7 +21,7 @@ def gira(nome, dal, al, **inp):
     caldo = dal - dt.timedelta(days=st['riscaldamento'])
     serie = [dati.barre(st['simbolo'], tf, caldo, al, st.get('ore', 0), st.get('sessione', False)) for tf in st['tf']]
     s = st['classe'](*serie[1:], **inp, **dati.argomenti_extra(st))
-    m = Motore(serie[0], s, punto=st['punto'], comm_lato=st['comm_lato'], tick=st.get('tick', 0.25),
+    m = Motore(serie[0], s, punto=st['punto'], comm_lato=st['comm_lato'], comm_pct=st.get('comm_pct', 0.0), tick=st.get('tick', 0.25),
                esci_a_chiusura=not st.get('notte', False))
     return m.gira(dt.datetime.combine(dal, dt.time(0, 0))), st
 
@@ -50,7 +50,7 @@ def main():
     comuni = [k for k in im if k in ip]
     stesso_prezzo_in = sum(abs(im[k].p_in - ip[k].p_in) < 1e-6 for k in comuni)
     stessa_uscita = sum(im[k].t_out == ip[k].t_out and abs(im[k].p_out - ip[k].p_out) < 1e-6 for k in comuni)
-    usd = lambda ts: sum(t.dollari(st['punto'], st['comm_lato']) for t in ts)
+    usd = lambda ts: sum(t.dollari(st['punto'], st['comm_lato'], st.get('comm_pct', 0.0)) for t in ts)
     net_mc, net_py = usd(mc), usd(py)
 
     print('%s · %s → %s · report %s' % (nome, dal, al, report))

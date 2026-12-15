@@ -14,7 +14,8 @@ from __future__ import annotations
 import re
 
 # la dimensione del tick del contratto intero; il valore del punto viene dal report ("Point Value") o dal motore
-TICK = {"NQ": 0.25, "ES": 0.25, "YM": 1.0, "RTY": 0.1, "GC": 0.1, "CL": 0.01, "EC": 0.00005, "BTC": 5.0}
+TICK = {"NQ": 0.25, "ES": 0.25, "YM": 1.0, "RTY": 0.1, "GC": 0.1, "CL": 0.01, "EC": 0.00005, "BTC": 5.0,
+        "BTCUSDT": 0.1}    # BTCUSDT: il perpetual di Binance (15/12/2026), 1 contratto = 1 BTC
 
 
 def simbolo(settings: dict) -> str:

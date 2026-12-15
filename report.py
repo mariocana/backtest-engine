@@ -24,7 +24,7 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
     wb.active.title = 'Strategy Analysis'
     wb.active.append(['Strategy Performance Summary'])
     wb.active.append([])
-    net = sum(t.dollari(punto, comm) for t in trades)
+    net = sum(t.dollari(punto, comm, st.get('comm_pct', 0.0)) for t in trades)
     wb.active.append(['', 'All Trades'])
     wb.active.append(['Net Profit', net])
     wb.active.append(['Total # of Trades', len(trades)])
@@ -37,7 +37,7 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
                'Drawdown ($)', 'Drawdown (%)'])
     cum = 0.0
     for n, t in enumerate(trades, 1):
-        pl = t.dollari(punto, comm)
+        pl = t.dollari(punto, comm, st.get('comm_pct', 0.0))
         cum += pl
         lato = 'Long' if t.lato > 0 else 'Short'
         lt.append([n, 2 * n - 1, 'Entry' + lato, t.nome_in, t.t_in, t.t_in, t.p_in, t.qta, pl, None, cum,
@@ -54,7 +54,12 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
     se.append(['Fonte', '%s, commit %s' % (FONTE, _sha())])
     se.append(['Finestra', '%s -> %s' % (dal, al)])
     se.append(['Symbol Name', '@' + st['simbolo']])
-    se.append(['Commission', '%g$ per Contract [Fixed %g$ per Contract]' % (comm, comm)])
+    pct = st.get('comm_pct', 0.0)
+    if pct:     # i perpetual (15/12/2026): % del controvalore per lato, come "% of Trade Value" di MultiCharts
+        se.append(['Commission', 'Percent %g%% of Trade Value per side' % pct
+                   + (' + %g$ per Contract' % comm if comm else '')])
+    else:
+        se.append(['Commission', '%g$ per Contract [Fixed %g$ per Contract]' % (comm, comm)])
     se.append(['Backtesting Assumptions', 'Fill Limit price or better (Classic mode)'])
     se.append(['Slippage', '0$ per Trade'])
     se.append(['Compression', compressione])

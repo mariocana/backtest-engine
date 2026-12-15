@@ -51,7 +51,7 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fin
     import dati
     s = st["classe"](*serie[1:], **inp, **dati.argomenti_extra(st))
     m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
-               esci_a_chiusura=not st.get("notte", False), molt=molt)
+               esci_a_chiusura=not st.get("notte", False), molt=molt, comm_pct=st.get("comm_pct", 0.0))
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
     return [t for t in tr if con_fine or t.nome_out != "FINE"], s.p
 
@@ -111,7 +111,7 @@ def esegui(req: dict, cartella: Path) -> dict:
             {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": t.qta, "p_in": t.p_in,
              "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out, "nome_out": t.nome_out}
             for t in trade]}
-    dollari = [t.dollari(m["punto"], m["comm_lato"]) for t in trade]
+    dollari = [t.dollari(m["punto"], m["comm_lato"], m.get("comm_pct", 0.0)) for t in trade]
     out = {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": []}
 
     if req["tipo"] == "meccanica":                  # come meccanica.py: niente che dica se guadagna
@@ -172,7 +172,7 @@ def _griglia(req: dict, st: dict, default: dict) -> dict:
         trade, _ = _gira(st, dal, al, p, serie=serie)
         anni, mesi, d_tot = {}, {}, []
         for t in trade:
-            d = t.dollari(m["punto"], m["comm_lato"]) - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
+            d = t.dollari(m["punto"], m["comm_lato"], m.get("comm_pct", 0.0)) - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
             q = (t.t_out or t.t_in)
             a = anni.setdefault(str(q.year), [0, 0.0, 0.0])
             a[0] += 1; a[1] += d; a[2] += d * d

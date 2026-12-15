@@ -102,3 +102,26 @@ def test_uptick_e_downtick_sommati_sui_minuti():
     b = aggrega([m(0, 3, 2), m(1, 4, 1), m(2, 1, 6), m(3, 2, 2), m(4, 5, 0)], 5)
     assert [(x.su, x.giu) for x in b] == [(15, 11)]
     assert [(x.su, x.giu) for x in aggrega([(t, 100, 101, 99, 100, 5)], 5)] == [(None, None)]
+
+
+def test_commissione_in_percentuale_del_controvalore():
+    """comm_pct (15/12/2026, i perpetual): % del controvalore per lato, entrata e uscita, oltre al fisso."""
+    from motore import Trade
+    t = Trade(1, 2, T0, 10000.0, "L")
+    t.t_out, t.p_out = T0, 11000.0
+    assert t.dollari(1.0, 0.0) == 2000.0
+    assert abs(t.dollari(1.0, 0.0, 0.05) - (2000.0 - 0.0005 * (10000 + 11000) * 2)) < 1e-9
+    assert abs(t.dollari(1.0, 1.5, 0.05) - (2000.0 - 6.0 - 21.0)) < 1e-9
+
+
+def test_report_scrive_la_commissione_in_percentuale(tmp_path):
+    """Con comm_pct il foglio Settings dice la percentuale: il preliminare della commissione non la legge come zero."""
+    import openpyxl, re, report
+    from motore import Trade
+    t = Trade(1, 2, T0, 10000.0, "S"); t.t_out, t.p_out, t.nome_in, t.nome_out = T0, 9900.0, "S", "X"
+    st = dict(simbolo="BTCUSDT", punto=1.0, comm_lato=0.0, comm_pct=0.05)
+    p = tmp_path / "r.xlsx"
+    report.scrivi(str(p), [t], st, {}, "prova", "5 Minutes", T0.date(), T0.date())
+    se = {r[0]: r[1] for r in openpyxl.load_workbook(p)["Settings"].iter_rows(values_only=True) if r and r[0]}
+    assert se["Commission"].startswith("Percent 0.05%")
+    assert not re.match(r'^\s*(0\$?|no commission)', se["Commission"], re.I)   # come check_report

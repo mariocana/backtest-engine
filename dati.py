@@ -61,7 +61,8 @@ def _leggi(p, d0, d1):
                 continue
             hm = int(riga[1])
             t = dt.datetime(d // 10000, d // 100 % 100, d % 100, hm // 100, hm % 100)
-            out.append((t, float(riga[2]), float(riga[3]), float(riga[4]), float(riga[5]), int(riga[6]),
+            v = riga[6]                      # intero negli export di MC, decimale nei perp crypto (BTC)
+            out.append((t, float(riga[2]), float(riga[3]), float(riga[4]), float(riga[5]), int(v) if v.isdigit() else float(v),
                         int(riga[iu]) if iu is not None else None, int(riga[idn]) if idn is not None else None))
     return out
 

@@ -509,6 +509,7 @@ class Motore(BaseModel):
     tf: list[int] = Field(min_length=1)
     punto: float = Field(gt=0)
     comm_lato: float = Field(ge=0)
+    comm_pct: float = Field(default=0, ge=0, le=1)   # % del controvalore per lato (perpetual crypto), oltre a comm_lato
     riscaldamento: int = Field(ge=0)
     tick: float = Field(default=0.25, gt=0)
     ore: int = 0

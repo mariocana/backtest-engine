@@ -76,7 +76,7 @@ def misura_strategia(nome, inp=None):
     dal, al = esegui.IS
     trade, parametri, reg = esegui.gira(nome, dal, al, inp or {})
     giorni = {b.t.date() for b in dati.barre(reg['simbolo'], reg['tf'][0], dal, al) if b.t.weekday() < 5}
-    m = misura([t.dollari(reg['punto'], reg['comm_lato']) for t in trade], len(giorni))
+    m = misura([t.dollari(reg['punto'], reg['comm_lato'], reg.get('comm_pct', 0.0)) for t in trade], len(giorni))
     m.update(strategia=nome, simbolo=reg['simbolo'], periodo=[dal.isoformat(), al.isoformat()],
              commissione_per_lato=reg['comm_lato'], parametri=parametri)
     return m
