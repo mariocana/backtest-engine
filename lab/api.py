@@ -567,8 +567,9 @@ def robustezza_leggi(slug: str, r: Numeri, c: Conn):
 
 @app.get("/api/modello/panchina")
 def modello_panchina(r: Numeri, c: Conn):
-    """La panchina del modello in avanti: le strategie con il python fuori dal book, sui giorni nuovi."""
-    return {"strategie": modello.panchina(c)}
+    """Il modello in avanti per il Paperlab: le strategie con il python fuori dal book (tipo panchina) e quelle
+    del book (tipo book), sui giorni nuovi, con la catena (idea o storico)."""
+    return {"strategie": modello.panchina(c, ("book", "panchina"))}
 
 
 @app.get("/api/modello/giro/{giro_id}/trade")

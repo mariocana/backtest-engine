@@ -159,6 +159,8 @@ def test_la_panchina_non_entra_nei_conti_ne_nel_dal_vivo_e_non_si_scontra_col_bo
     assert [m["modello_id"] for m in trade_reali._modelli(lab, ["prova_run"])["prova_run"]] == [mb]
     assert [mid for _, mid, _ in dal_vivo._attuali(lab)] == [mb]
     assert [x["modello_id"] for x in modello.panchina(lab)] == [mp]
+    assert sorted((x["tipo"], x["modello_id"]) for x in modello.panchina(lab, ("book", "panchina"))) == \
+        [("book", mb), ("panchina", mp)]
 
 
 def test_un_errore_della_panchina_non_ferma_il_book(lab, monkeypatch):

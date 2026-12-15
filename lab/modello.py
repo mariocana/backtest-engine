@@ -278,15 +278,16 @@ def elenco(conn: psycopg.Connection) -> list[dict]:
     return out
 
 
-def panchina(conn: psycopg.Connection) -> list[dict]:
-    """Per il desk: ogni strategia in panchina con l'ultimo giro buono del suo modello più nuovo e i numeri per 1
-    micro, al netto della commissione del micro e dello slippage del perimetro (come il Paperlab)."""
+def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) -> list[dict]:
+    """Per il desk: ogni strategia in panchina (con tipi=("book", "panchina") anche quelle del book) con l'ultimo
+    giro buono del suo modello più nuovo e i numeri per 1 micro, al netto della commissione del micro e dello
+    slippage del perimetro (come il Paperlab). catena dice se è un'idea (registro) o una strategia dello storico."""
     from lab import paperlab
     out = []
-    for mid, slug, dal, motore, titolo in conn.execute(
-            "SELECT DISTINCT ON (m.slug) m.id, m.slug, m.dal, m.motore, s.titolo "
-            "FROM modello m JOIN strategia s ON s.slug = m.slug WHERE m.tipo = 'panchina' "
-            "ORDER BY m.slug, m.dal DESC, m.codice_versione DESC, m.id DESC").fetchall():
+    for mid, slug, dal, motore, titolo, tipo, cat in conn.execute(
+            "SELECT DISTINCT ON (m.slug, m.tipo) m.id, m.slug, m.dal, m.motore, s.titolo, m.tipo, s.catena "
+            "FROM modello m JOIN strategia s ON s.slug = m.slug WHERE m.tipo = ANY(%s) "
+            "ORDER BY m.slug, m.tipo, m.dal DESC, m.codice_versione DESC, m.id DESC", (list(tipi),)).fetchall():
         ult = _ultimo_giro(conn, mid)
         buono = ult if ult and ult["esito"] != "errore" else _ultimo_giro(conn, mid, solo_buoni=True)
         mercato, punto = motore["simbolo"], float(motore.get("punto") or 0)
@@ -295,7 +296,8 @@ def panchina(conn: psycopg.Connection) -> list[dict]:
         dollari = [(t["t_out"], _punti(t) / (t["qta"] or 1) * punto / 10 - (costo or 0)) for t in tr]
         m = paperlab.metriche(dollari, buono and buono["al"])
         m.pop("llr", None)                    # niente test sequenziale: la panchina non promuove
-        out.append({"modello_id": mid, "slug": slug, "titolo": titolo, "mercato": mercato, "dal": dal.isoformat(),
+        out.append({"modello_id": mid, "slug": slug, "titolo": titolo, "tipo": tipo, "catena": cat,
+                    "mercato": mercato, "dal": dal.isoformat(),
                     "al": buono and buono["al"], "fino": (ult or {}).get("fino"), "esito": ult and ult["esito"],
                     "errore": ult and ult["errore"], "aperti": len((buono or {}).get("aperti") or []),
                     "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None, **m})
