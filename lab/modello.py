@@ -14,6 +14,12 @@ dal giorno in cui è entrata nel book. I suoi trade sono "il modello" contro cui
 - `replica` dice se il python ha una replica di MultiCharts registrata nel Lab (lab/python_storico.py). Il python
   di DPB, OBO e Gold pct1 è entrato con lo storico, calibrato fuori dal Lab: il modello lo dice invece di darlo
   per verificato.
+- **La panchina** (14/12/2026, migrazione 022): ogni altra strategia con il Python nel motore, uccise comprese, ha
+  un modello di tipo "panchina", solo per vedere che fa. Parte dal giorno dopo la sua entrata in panchina (solo
+  giorni nuovi, come i genomi del Paperlab: per le strategie mai arrivate all'OOS, partire prima sarebbe fare il loro
+  OOS fuori dal protocollo), o dall'uscita dal book; se entra nel book si ferma il giorno prima. Non decide niente:
+  il dal vivo e i trade reali dei conti leggono solo i modelli del book, e una strategia che va bene in panchina
+  riparte da s1 come idea nuova. I giri della panchina vengono dopo quelli del book, e un errore non li ferma.
 
 Tabelle: lab/migrazioni/017_modello.sql.
 """
@@ -24,6 +30,7 @@ import datetime as dt
 import json
 import logging
 import threading
+from zoneinfo import ZoneInfo
 
 import psycopg
 
@@ -55,6 +62,36 @@ def voci(conn: psycopg.Connection) -> list[dict]:
     return out + [{"slug": s, "dal": d, "fino": None} for s, d in aperte.items()]
 
 
+def _domani() -> dt.date:
+    """Il giorno dopo, a Chicago: una strategia che entra oggi in panchina conta dal giorno di sessione dopo."""
+    return dt.datetime.now(ZoneInfo("America/Chicago")).date() + dt.timedelta(days=1)
+
+
+def voci_panchina(conn: psycopg.Connection, book: list[dict] | None = None) -> list[dict]:
+    """[{slug, dal, fino, tipo: "panchina"}]: le strategie con il python fuori dal book in vigore. dal: quello del suo
+    modello di panchina se c'è (e da allora non è stata nel book), se no domani o l'uscita dal book, se dopo. Chi è
+    nel book e aveva una panchina prima: la panchina si ferma il giorno dell'ingresso."""
+    book = voci(conn) if book is None else book
+    out = []
+    for (slug,) in conn.execute("SELECT slug FROM strategia ORDER BY slug").fetchall():
+        try:
+            strategie.codice(conn, slug, "python")
+        except NonTrovata:
+            continue
+        sue = [v for v in book if v["slug"] == slug]
+        r = conn.execute("SELECT max(dal) FROM modello WHERE slug = %s AND tipo = 'panchina'", (slug,)).fetchone()
+        p = r[0].isoformat() if r and r[0] else None
+        ora = next((v for v in sue if v["fino"] is None), None)
+        if ora is not None:                                   # nel book: la panchina di prima si ferma
+            if p and p < ora["dal"]:
+                out.append({"slug": slug, "dal": p, "fino": ora["dal"], "tipo": "panchina"})
+            continue
+        if p is None or any(v["dal"] >= p for v in sue):      # nuova, o è stata nel book dopo l'ultima panchina
+            p = max([_domani().isoformat()] + [v["fino"] for v in sue])
+        out.append({"slug": slug, "dal": p, "fino": None, "tipo": "panchina"})
+    return out
+
+
 def replica(conn: psycopg.Connection, slug: str, versione: int) -> dict:
     for e in reversed(strategie.eventi(conn, slug)):
         if e.get("kind") == "codice" and e.get("linguaggio") == "python" and e.get("versione") == versione \
@@ -65,14 +102,14 @@ def replica(conn: psycopg.Connection, slug: str, versione: int) -> dict:
             "nota": "nessuna replica di MultiCharts registrata nel Lab per questo python (entrato con lo storico)"}
 
 
-def _modello(conn: psycopg.Connection, slug: str, k: dict, dal: str) -> int:
-    r = conn.execute("SELECT id FROM modello WHERE slug = %s AND codice_versione = %s AND dal = %s",
-                     (slug, k["versione"], dal)).fetchone()
+def _modello(conn: psycopg.Connection, slug: str, k: dict, dal: str, tipo: str = "book") -> int:
+    r = conn.execute("SELECT id FROM modello WHERE slug = %s AND codice_versione = %s AND dal = %s AND tipo = %s",
+                     (slug, k["versione"], dal, tipo)).fetchone()
     if r:
         return r[0]
     return conn.execute(
-        "INSERT INTO modello (slug, codice_versione, dal, motore, replica) VALUES (%s,%s,%s,%s,%s) RETURNING id",
-        (slug, k["versione"], dal, json.dumps(k["motore"]), json.dumps(replica(conn, slug, k["versione"])))
+        "INSERT INTO modello (slug, codice_versione, dal, motore, replica, tipo) VALUES (%s,%s,%s,%s,%s,%s) RETURNING id",
+        (slug, k["versione"], dal, json.dumps(k["motore"]), json.dumps(replica(conn, slug, k["versione"])), tipo)
     ).fetchone()[0]
 
 
@@ -123,28 +160,39 @@ def cambiati(prima: list[dict], ora: list[dict], al_prima: str) -> list[str]:
     return out
 
 
-def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
-    """Un giro di una voce. Ritorna {slug, giro_id|None, esito, motivo}."""
+def gira(conn: psycopg.Connection, voce: dict, forza: bool = False, dati: dict | None = None) -> dict:
+    """Un giro di una voce. Ritorna {slug, tipo, giro_id|None, esito, motivo}. dati: l'impronta dei dati per simbolo,
+    letta una volta per giro di tutte le voci."""
+    r = _gira(conn, voce, forza, {} if dati is None else dati)
+    return {"slug": voce["slug"], "tipo": voce.get("tipo", "book"), **r}
+
+
+def _gira(conn: psycopg.Connection, voce: dict, forza: bool, dati: dict) -> dict:
     slug = voce["slug"]
     try:
         k = strategie.codice(conn, slug, "python")
     except NonTrovata:
-        return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": "nessun python nel motore"}
-    mid = _modello(conn, slug, k, voce["dal"])
+        return {"giro_id": None, "esito": "saltato", "motivo": "nessun python nel motore"}
+    mid = _modello(conn, slug, k, voce["dal"], voce.get("tipo", "book"))
     sim = k["motore"]["simbolo"]
     fino = voce["fino"]
     al_max = (dt.date.fromisoformat(fino) - dt.timedelta(days=1)).isoformat() if fino else None
     prec = _ultimo_giro(conn, mid)
     if not forza and prec is not None and fino and prec["fino"] == fino and prec["al"] == al_max:
-        return {"slug": slug, "giro_id": prec["id"], "esito": "uguale", "motivo": "uscita dal book: modello chiuso"}
+        return {"giro_id": prec["id"], "esito": "uguale", "motivo": "uscita dal book: modello chiuso"}
     if not forza and prec is not None:
         from lab import dati_lake
-        try:
-            ora = dati_lake.prepara(sim, k["motore"].get("extra", ()))
-        except dati_lake.ErroreDati as e:
-            return {"slug": slug, "giro_id": None, "esito": "saltato", "motivo": f"dati: {e}"}
+        chiave = (sim, tuple(k["motore"].get("extra", ())))
+        if chiave not in dati:
+            try:
+                dati[chiave] = dati_lake.prepara(sim, k["motore"].get("extra", ()))
+            except dati_lake.ErroreDati as e:
+                dati[chiave] = e
+        ora = dati[chiave]
+        if isinstance(ora, Exception):
+            return {"giro_id": None, "esito": "saltato", "motivo": f"dati: {ora}"}
         if _VISTI.get(mid) == (_firma(ora), fino) or (prec["fino"] == fino and _firma(prec["impronta"]) == _firma(ora)):
-            return {"slug": slug, "giro_id": prec["id"], "esito": "uguale", "motivo": "dati e book come prima"}
+            return {"giro_id": prec["id"], "esito": "uguale", "motivo": "dati e book come prima"}
 
     req = {"tipo": "modello", "codice": k["testo"], "motore": k["motore"], "parametri": {}, "nome": slug,
            "dal": voce["dal"], "al": al_max, "s1_giorni": None, "memoria_max": run.MEMORIA_MAX}
@@ -156,13 +204,13 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
             if not forza and prec and prec["esito"] == "errore" and prec["fino"] == fino \
                     and prec["errore"] == str(ris.get("errore"))[:4000]:
                 _VISTI[mid] = visto                    # lo stesso errore sui dati nuovi: non si riscrive
-                return {"slug": slug, "giro_id": prec["id"], "esito": "errore", "motivo": ris.get("errore")}
+                return {"giro_id": prec["id"], "esito": "errore", "motivo": ris.get("errore")}
             (gid,) = conn.execute(
                 "INSERT INTO modello_giro (modello_id, fino, impronta, commit_motore, esito, errore) "
                 "VALUES (%s,%s,%s,%s,'errore',%s) RETURNING id",
                 (mid, fino, json.dumps(impronta), commit, str(ris.get("errore"))[:4000])).fetchone()
             _VISTI[mid] = visto
-            return {"slug": slug, "giro_id": gid, "esito": "errore", "motivo": ris.get("errore")}
+            return {"giro_id": gid, "esito": "errore", "motivo": ris.get("errore")}
         chiusi = [t for t in ris["trade"] if t["t_out"]]
         buono = _ultimo_giro(conn, mid, solo_buoni=True)
         prima = trade(conn, buono["id"]) if buono else []
@@ -171,7 +219,7 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
         if buono and not diff and buono["al"] == ris["al"] and buono["fino"] == fino and prec["esito"] != "errore" \
                 and _sig(prima) == _sig(chiusi) and _sig(buono["aperti"]) == _sig(aperti):
             _VISTI[mid] = visto                        # dati nuovi (il recente di oggi), stessi trade: niente giro
-            return {"slug": slug, "giro_id": buono["id"], "esito": "uguale", "motivo": "dati nuovi, stessi trade"}
+            return {"giro_id": buono["id"], "esito": "uguale", "motivo": "dati nuovi, stessi trade"}
         (gid,) = conn.execute(
             "INSERT INTO modello_giro (modello_id, fino, al, impronta, commit_motore, esito, trade, punti, aperti, "
             "cambiati) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
@@ -187,16 +235,27 @@ def gira(conn: psycopg.Connection, voce: dict, forza: bool = False) -> dict:
     _VISTI[mid] = visto
     if diff:
         log.warning("modello %s: %d trade del passato cambiati", slug, len(diff))
-    return {"slug": slug, "giro_id": gid, "esito": "cambiato" if diff else "ok", "motivo": None}
+    return {"giro_id": gid, "esito": "cambiato" if diff else "ok", "motivo": None}
 
 
 def aggiorna(conn: psycopg.Connection, forza: bool = False) -> list[dict]:
-    """Tutte le voci del book. Un giro alla volta (advisory lock): se un altro processo sta girando, niente."""
+    """Tutte le voci del book, poi quelle della panchina. Un giro alla volta (advisory lock): se un altro processo
+    sta girando, niente. Un errore di una voce della panchina non ferma le altre."""
     (preso,) = conn.execute("SELECT pg_try_advisory_lock(%s)", (BLOCCO,)).fetchone()
     if not preso:
         return [{"slug": None, "giro_id": None, "esito": "saltato", "motivo": "un altro giro è in corso"}]
     try:
-        return [gira(conn, v, forza) for v in voci(conn)]
+        dati: dict = {}
+        book = voci(conn)
+        out = [gira(conn, v, forza, dati) for v in book]
+        for v in voci_panchina(conn, book):
+            try:
+                out.append(gira(conn, v, forza, dati))
+            except Exception as e:                       # noqa: BLE001 - la panchina non ferma il book né le altre
+                log.warning("modello di panchina %s: %s", v["slug"], e)
+                out.append({"slug": v["slug"], "tipo": "panchina", "giro_id": None, "esito": "errore",
+                            "motivo": f"{type(e).__name__}: {e}"})
+        return out
     finally:
         conn.execute("SELECT pg_advisory_unlock(%s)", (BLOCCO,))
 
@@ -204,8 +263,8 @@ def aggiorna(conn: psycopg.Connection, forza: bool = False) -> list[dict]:
 def elenco(conn: psycopg.Connection) -> list[dict]:
     """Per l'API: ogni modello con il suo ultimo giro (e l'ultimo buono, se l'ultimo è un errore)."""
     out = []
-    for mid, slug, ver, dal, rep, creato in conn.execute(
-            "SELECT id, slug, codice_versione, dal, replica, creato_il FROM modello ORDER BY slug, id"):
+    for mid, slug, ver, dal, rep, creato, tipo in conn.execute(
+            "SELECT id, slug, codice_versione, dal, replica, creato_il, tipo FROM modello ORDER BY slug, id"):
         ult = conn.execute(
             "SELECT id, fino, al, esito, errore, trade, punti, aperti, cambiati, commit_motore, creato_il "
             "FROM modello_giro WHERE modello_id = %s ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
@@ -214,8 +273,32 @@ def elenco(conn: psycopg.Connection) -> list[dict]:
             "esito": ult[3], "errore": ult[4], "trade": ult[5], "punti": float(ult[6]), "aperti": ult[7],
             "cambiati": ult[8], "commit_motore": ult[9], "il": ult[10].isoformat()}
         buono = _ultimo_giro(conn, mid, solo_buoni=True)
-        out.append({"id": mid, "slug": slug, "codice_versione": ver, "dal": dal.isoformat(), "replica": rep,
+        out.append({"id": mid, "slug": slug, "tipo": tipo, "codice_versione": ver, "dal": dal.isoformat(), "replica": rep,
                     "creato_il": creato.isoformat(), "ultimo_giro": g, "ultimo_buono": buono and buono["id"]})
+    return out
+
+
+def panchina(conn: psycopg.Connection) -> list[dict]:
+    """Per il desk: ogni strategia in panchina con l'ultimo giro buono del suo modello più nuovo e i numeri per 1
+    micro, al netto della commissione del micro e dello slippage del perimetro (come il Paperlab)."""
+    from lab import paperlab
+    out = []
+    for mid, slug, dal, motore, titolo in conn.execute(
+            "SELECT DISTINCT ON (m.slug) m.id, m.slug, m.dal, m.motore, s.titolo "
+            "FROM modello m JOIN strategia s ON s.slug = m.slug WHERE m.tipo = 'panchina' "
+            "ORDER BY m.slug, m.dal DESC, m.codice_versione DESC, m.id DESC").fetchall():
+        ult = _ultimo_giro(conn, mid)
+        buono = ult if ult and ult["esito"] != "errore" else _ultimo_giro(conn, mid, solo_buoni=True)
+        mercato, punto = motore["simbolo"], float(motore.get("punto") or 0)
+        costo = paperlab.costo_micro(conn, mercato) if mercato in paperlab.MERCATI else None
+        tr = trade(conn, buono["id"]) if buono else []
+        dollari = [(t["t_out"], _punti(t) / (t["qta"] or 1) * punto / 10 - (costo or 0)) for t in tr]
+        m = paperlab.metriche(dollari, buono and buono["al"])
+        m.pop("llr", None)                    # niente test sequenziale: la panchina non promuove
+        out.append({"modello_id": mid, "slug": slug, "titolo": titolo, "mercato": mercato, "dal": dal.isoformat(),
+                    "al": buono and buono["al"], "fino": (ult or {}).get("fino"), "esito": ult and ult["esito"],
+                    "errore": ult and ult["errore"], "aperti": len((buono or {}).get("aperti") or []),
+                    "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None, **m})
     return out
 
 

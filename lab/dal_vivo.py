@@ -249,7 +249,8 @@ def _attuali(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
     for v in modello.voci(conn):
         if v["fino"] is not None:
             continue
-        r = conn.execute("SELECT id FROM modello WHERE slug = %s AND dal = %s ORDER BY codice_versione DESC LIMIT 1",
+        r = conn.execute("SELECT id FROM modello WHERE slug = %s AND dal = %s AND tipo = 'book' "
+                         "ORDER BY codice_versione DESC LIMIT 1",
                          (v["slug"], v["dal"])).fetchone()
         if r is None:
             continue

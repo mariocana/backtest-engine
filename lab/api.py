@@ -544,7 +544,7 @@ def sentinella_stato(r: Annotated[str, Depends(solo_mario)], c: Conn):
 
 @app.get("/api/modello")
 def modello_elenco(r: Numeri, c: Conn):
-    """Il modello in avanti: ogni strategia del book con il suo ultimo giro."""
+    """Il modello in avanti: ogni strategia del book (e della panchina, tipo) con il suo ultimo giro."""
     return {"modelli": modello.elenco(c), "thread": modello._ULTIMO}
 
 
@@ -563,6 +563,12 @@ def robustezza_leggi(slug: str, r: Numeri, c: Conn):
         return _esegui(robustezza.calcola, c, slug)
     except robustezza.SenzaIS as e:
         raise HTTPException(404, str(e)) from None
+
+
+@app.get("/api/modello/panchina")
+def modello_panchina(r: Numeri, c: Conn):
+    """La panchina del modello in avanti: le strategie con il python fuori dal book, sui giorni nuovi."""
+    return {"strategie": modello.panchina(c)}
 
 
 @app.get("/api/modello/giro/{giro_id}/trade")

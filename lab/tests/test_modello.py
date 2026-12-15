@@ -88,7 +88,7 @@ def test_chi_esce_dal_book_si_ferma_e_chi_non_ha_python_si_salta(lab):
     _book(lab, "2024-01-20", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 1)
     assert modello.voci(lab) == [{"slug": "prova_run", "dal": "2024-01-10", "fino": "2024-01-20"},
                                  {"slug": "prova_due", "dal": "2024-01-20", "fino": None}]
-    r = {x["slug"]: x for x in modello.aggiorna(lab)}
+    r = {x["slug"]: x for x in modello.aggiorna(lab) if x["tipo"] == "book"}
     assert r["prova_run"]["esito"] == "ok"
     assert r["prova_due"]["esito"] == "saltato" and "python" in r["prova_due"]["motivo"]
     gid, _, al, _, _, _, fino = _giri(lab, "prova_run")[0]
@@ -113,3 +113,76 @@ def test_la_posizione_aperta_resta_fuori_dai_trade(lab, monkeypatch):
     monkeypatch.setattr(run, "in_processo", lambda req, sim, pref: ({"ok": False, "errore": "bug"}, None, []))
     assert modello.aggiorna(lab, forza=True)[0]["esito"] == "errore"
     assert modello.elenco(lab)[0]["ultimo_buono"] == gid             # l'errore non cancella l'ultimo buono
+
+
+def _finto(monkeypatch, trade=()):
+    monkeypatch.setattr(run, "in_processo", lambda req, sim, pref: (
+        {"ok": True, "al": "2024-02-28", "trade": [dict(t) for t in trade], "aperti": []}, [{"nome": "NQ_1min.csv"}], []))
+
+
+T1 = {"t_in": "2024-02-05T09:30:00", "lato": 1, "qta": 1, "p_in": 100.0, "t_out": "2024-02-05T14:00:00",
+      "p_out": 101.0, "nome_out": "P.X"}
+
+
+def test_la_panchina_parte_da_domani_e_dall_uscita_dal_book(lab, monkeypatch):
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 1))
+    assert modello.voci_panchina(lab) == [{"slug": "prova_run", "dal": "2024-02-01", "fino": None, "tipo": "panchina"}]
+    _finto(monkeypatch, [T1])
+    r = modello.aggiorna(lab)
+    assert [(x["slug"], x["tipo"], x["esito"]) for x in r] == [("prova_run", "panchina", "ok")]
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 3, 1))      # il giorno dopo: la panchina resta
+    assert modello.voci_panchina(lab)[0]["dal"] == "2024-02-01"
+    # entra nel book: la panchina si ferma il giorno dell'ingresso, e il book ha un modello suo
+    _book(lab, "2024-02-10", [{"slug": "prova_run", "micro": 1}], 0)
+    assert modello.voci_panchina(lab) == [{"slug": "prova_run", "dal": "2024-02-01", "fino": "2024-02-10", "tipo": "panchina"}]
+    # esce dal book: la panchina riparte dall'uscita (dopo domani) o da domani (dopo l'uscita)
+    st.crea(lab, "prova_due", "Seconda prova", "user", "intraday", "NQ")
+    _book(lab, "2024-02-20", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 1)
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 15))
+    assert modello.voci_panchina(lab)[0]["dal"] == "2024-02-20"
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 25))
+    assert modello.voci_panchina(lab)[0]["dal"] == "2024-02-25"
+
+
+def test_la_panchina_non_entra_nei_conti_ne_nel_dal_vivo_e_non_si_scontra_col_book(lab, monkeypatch):
+    from lab import dal_vivo, trade_reali
+    _book(lab, "2024-02-01", [{"slug": "prova_run", "micro": 1}], 0)
+    _book(lab, "2024-02-10", [{"slug": "prova_run", "micro": 1}], 1)
+    _finto(monkeypatch, [T1])
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 1))
+    modello.aggiorna(lab)
+    # una panchina con lo stesso slug e lo stesso dal del modello del book: due righe, non una
+    k = st.codice(lab, "prova_run", "python")
+    mb = modello._modello(lab, "prova_run", k, "2024-02-01")
+    mp = modello._modello(lab, "prova_run", k, "2024-02-01", "panchina")
+    assert mb != mp and modello._modello(lab, "prova_run", k, "2024-02-01", "panchina") == mp
+    assert [m["modello_id"] for m in trade_reali._modelli(lab, ["prova_run"])["prova_run"]] == [mb]
+    assert [mid for _, mid, _ in dal_vivo._attuali(lab)] == [mb]
+    assert [x["modello_id"] for x in modello.panchina(lab)] == [mp]
+
+
+def test_un_errore_della_panchina_non_ferma_il_book(lab, monkeypatch):
+    st.crea(lab, "prova_due", "Seconda prova", "user", "intraday", "NQ")
+    _book(lab, "2024-02-01", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 0)
+    vero = modello._gira
+
+    def rotto(conn, voce, forza, dati):
+        if voce.get("tipo") == "panchina":
+            raise RuntimeError("una strategia vecchia che non gira")
+        return vero(conn, voce, forza, dati)
+    monkeypatch.setattr(modello, "_gira", rotto)
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 1))
+    r = modello.aggiorna(lab)
+    assert [(x["slug"], x["tipo"], x["esito"]) for x in r] == [("prova_due", "book", "saltato"),
+                                                               ("prova_run", "panchina", "errore")]
+    assert "non gira" in r[1]["motivo"]
+
+
+def test_i_numeri_della_panchina_per_micro(lab, monkeypatch):
+    monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 1))
+    _finto(monkeypatch, [T1, T1 | {"t_in": "2024-02-06T09:30:00", "t_out": "2024-02-06T14:00:00", "p_out": 99.0}])
+    modello.aggiorna(lab)
+    (p,) = modello.panchina(lab)
+    assert (p["slug"], p["mercato"], p["dal"], p["trade"], p["esito"]) == ("prova_run", "NQ", "2024-02-01", 2, "ok")
+    assert "llr" not in p                                          # la panchina non promuove: niente test sequenziale
+    assert p["netto"] == round(-2 * p["costo_micro"], 2)           # +1 e -1 punto: restano i costi

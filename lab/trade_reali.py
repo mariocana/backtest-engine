@@ -172,7 +172,7 @@ def _modelli(conn: psycopg.Connection, slugs: list[str]) -> dict[str, list[dict]
     solo il python più nuovo: quello vecchio resta nella tabella con l'ultimo giro fermo, e conterebbe due volte."""
     out: dict[str, list[dict]] = {}
     for mid, slug, dal, motore in conn.execute(
-            "SELECT DISTINCT ON (slug, dal) id, slug, dal, motore FROM modello WHERE slug = ANY(%s) "
+            "SELECT DISTINCT ON (slug, dal) id, slug, dal, motore FROM modello WHERE slug = ANY(%s) AND tipo = 'book' "
             "ORDER BY slug, dal, codice_versione DESC, id DESC", (slugs,)):
         g = conn.execute("SELECT id, al, fino FROM modello_giro WHERE modello_id = %s AND esito <> 'errore' "
                          "ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
