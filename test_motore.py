@@ -92,3 +92,13 @@ def test_alla_chiusura_prima_del_dal_non_esegue():
     barre = [_barra(0, (100, 100.5, 99.5, 100)), _barra(1, (100, 101, 99, 100.5))]
     tr = Motore(barre, _Sempre(), esci_a_chiusura=False).gira(dal=barre[1].t)
     assert [(x.t_in, x.p_in) for x in tr] == [(barre[1].t, 100.5)]
+
+
+def test_uptick_e_downtick_sommati_sui_minuti():
+    """UpTicks / DownTicks di EasyLanguage (15/12/2026): la barra somma quelli dei suoi minuti; None se mancano."""
+    from dati import aggrega
+    t = dt.datetime(2024, 1, 8, 9, 1)
+    m = lambda k, su, giu: (t + dt.timedelta(minutes=k), 100, 101, 99, 100, 5, su, giu)
+    b = aggrega([m(0, 3, 2), m(1, 4, 1), m(2, 1, 6), m(3, 2, 2), m(4, 5, 0)], 5)
+    assert [(x.su, x.giu) for x in b] == [(15, 11)]
+    assert [(x.su, x.giu) for x in aggrega([(t, 100, 101, 99, 100, 5)], 5)] == [(None, None)]

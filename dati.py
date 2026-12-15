@@ -7,7 +7,8 @@ di chiusura, confini allineati all'orologio (1701-1705 -> barra delle 17:05). Co
 confini partono invece dall'apertura della sessione presa dai dati (la prima barra dopo una pausa di
 piu' di 30 minuti, arrotondata all'ora intera), come MultiCharts costruisce le barre dalla sessione: a 4 ore 17-21, 21-01, ...,
 13-16, con l'ultima barra tagliata alla chiusura. Ogni barra tiene le sue barre da 1 minuto per il Bar
-Magnifier.
+Magnifier. Uptick e downtick (colonne `upticks`, `downticks` dell'export, 15/12/2026) diventano `su` e `giu` della
+barra, sommati sui minuti come UpTicks e DownTicks di EasyLanguage; None se il file non li ha.
 
 Percorso dei dati: variabile DATALAKE_DATA, default `datalake/data` di questo stesso repository.
 Cache delle barre lette in backtest-engine/.cache (ignorata da git): si rifa' quando il CSV cambia.
@@ -20,11 +21,12 @@ CACHE = os.path.join(os.path.dirname(os.path.abspath(__file__)), '.cache')
 
 
 class Barra:
-    __slots__ = ('t', 'o', 'h', 'l', 'c', 'v', 'sub', 'ini')
+    __slots__ = ('t', 'o', 'h', 'l', 'c', 'v', 'sub', 'ini', 'su', 'giu')
 
-    def __init__(self, t, o, h, l, c, v, sub, ini=None):
+    def __init__(self, t, o, h, l, c, v, sub, ini=None, su=None, giu=None):
         self.t, self.o, self.h, self.l, self.c, self.v, self.sub = t, o, h, l, c, v, sub
         self.ini = t if ini is None else ini       # chiusura del primo minuto: la pausa prima della barra
+        self.su, self.giu = su, giu                # UpTicks, DownTicks (None se l'export non li ha)
 
     @property
     def data(self):
@@ -50,19 +52,22 @@ def _leggi(p, d0, d1):
     out = []
     with open(p, newline='') as f:
         r = csv.reader(f)
-        next(r)
+        testa = next(r)
+        iu = testa.index('upticks') if 'upticks' in testa else None
+        idn = testa.index('downticks') if 'downticks' in testa else None
         for riga in r:
             d = int(riga[0])
             if d < d0 or d > d1:
                 continue
             hm = int(riga[1])
             t = dt.datetime(d // 10000, d // 100 % 100, d % 100, hm // 100, hm % 100)
-            out.append((t, float(riga[2]), float(riga[3]), float(riga[4]), float(riga[5]), int(riga[6])))
+            out.append((t, float(riga[2]), float(riga[3]), float(riga[4]), float(riga[5]), int(riga[6]),
+                        int(riga[iu]) if iu is not None else None, int(riga[idn]) if idn is not None else None))
     return out
 
 
 def minuti(simbolo, dal, al):
-    """Barre da 1 minuto fra dal e al (date, inclusi): (datetime chiusura, o, h, l, c, volume).
+    """Barre da 1 minuto fra dal e al (date, inclusi): (datetime chiusura, o, h, l, c, volume, upticks, downticks).
 
     Storico `<SIMBOLO>_1min.csv` piu' il recente `<SIMBOLO>_recent.csv` (workspace sempre aperto,
     ultimi giorni): dove si sovrappongono vince il recente. Se sulla sovrapposizione i prezzi non
@@ -106,7 +111,8 @@ def aggrega(mins, tf, sessione=False):
     out, cur, chiave = [], None, None
     apertura = prec = None
     passo = dt.timedelta(minutes=tf)
-    for t, o, h, l, c, v in mins:
+    for t, o, h, l, c, v, *ticks in mins:
+        su, giu = (ticks + [None, None])[:2]
         nuova = sessione and (prec is None or t - prec > PAUSA)
         if sessione:
             if nuova:                                # dall'ora intera: un primo minuto alle 17:03 conta dalle 17:00
@@ -122,13 +128,18 @@ def aggrega(mins, tf, sessione=False):
                 if nuova and cur.t > prec:              # ultima barra della sessione, tagliata
                     cur.t = prec
                 out.append(cur)
-            cur = Barra(k, o, h, l, c, v, [(o, h, l, c)], t)
+            cur = Barra(k, o, h, l, c, v, [(o, h, l, c)], t, su, giu)
             chiave = k
         else:
             cur.h = max(cur.h, h)
             cur.l = min(cur.l, l)
             cur.c = c
             cur.v += v
+            if cur.su is not None and su is not None:
+                cur.su += su
+                cur.giu += giu
+            else:
+                cur.su = cur.giu = None
             cur.sub.append((o, h, l, c))
         prec = t
     if cur:                                      # l'ultima dei dati puo' essere a meta': resta all'ora piena
@@ -145,7 +156,7 @@ def barre(simbolo, tf, dal, al, ore=0, sessione=False):
         if os.path.exists(p):
             st = os.stat(p)
             firma.append('%d_%d' % (int(st.st_mtime), st.st_size))
-    nome = 'b2_%s_%d_%s_%s_%s%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '',
+    nome = 'b3_%s_%d_%s_%s_%s%s%s.pkl' % (simbolo, tf, dal, al, '_'.join(firma), '_h%d' % ore if ore else '',
                                        '_s' if sessione else '')
     cp = os.path.join(CACHE, nome)
     if os.path.exists(cp):
