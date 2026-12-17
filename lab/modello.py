@@ -4,6 +4,9 @@ dal giorno in cui è entrata nel book. I suoi trade sono "il modello" contro cui
 - Le voci vengono dalla storia del book: un modello per (strategia, versione del python, ingresso nel book).
   L'ingresso è `attivo_dal` (o `deciso_il`) della prima versione del book che la contiene; se una versione
   successiva la toglie, il modello si ferma il giorno prima di quella versione. Il Lab non salva il book: lo legge.
+  Dal 17/12/2026 ogni prop ha il suo book: il modello è uno per strategia (i trade in punti non dipendono dalla
+  prop) e copre i periodi in cui la strategia sta in almeno un book; il dal vivo di ogni prop guarda i trade dal
+  giorno in cui è entrata nel *suo* book, con i costi della *sua* prop.
 - Un giro rifà tutto da `dal` (con il riscaldamento della strategia) all'ultimo giorno completo dei dati, nel
   processo separato delle run (run.in_processo, tipo "modello"), con i parametri di default del codice.
 - Si rifà solo quando cambiano i dati della strategia (l'impronta del datalake) o il punto di arrivo: lo fa il
@@ -45,21 +48,47 @@ _VISTI: dict[int, tuple] = {}                     # modello -> (impronta, fino) 
                                                   # rifà finché i dati non cambiano, anche se non ha scritto niente
 
 
+def voci_per_prop(conn: psycopg.Connection) -> dict[str, list[dict]]:
+    """{prop: [{slug, dal, fino}]} dalla storia del book di ogni prop, in ordine di versione. fino: la data della
+    versione che l'ha tolta (si ferma il giorno prima), None se è nel book in vigore di quella prop."""
+    out = {}
+    for prop in impostazioni.chiavi(conn, "book"):
+        aperte: dict[str, str] = {}
+        voci_prop = []
+        for r in impostazioni.storia(conn, "book", prop):
+            corpo = impostazioni.versione(conn, "book", r["versione"], chiave=prop)["corpo"]
+            d = str(corpo.get("attivo_dal") or corpo["deciso_il"])
+            dentro = [v["slug"] for v in corpo["strategie"]]
+            for s in list(aperte):
+                if s not in dentro:
+                    voci_prop.append({"slug": s, "dal": aperte.pop(s), "fino": d})
+            for s in dentro:
+                aperte.setdefault(s, d)
+        out[prop] = voci_prop + [{"slug": s, "dal": d, "fino": None} for s, d in aperte.items()]
+    return out
+
+
 def voci(conn: psycopg.Connection) -> list[dict]:
-    """[{slug, dal, fino}] dalla storia del book, in ordine di versione. fino: la data della versione che l'ha
-    tolta (il modello si ferma il giorno prima), None se è nel book in vigore."""
-    aperte: dict[str, str] = {}
+    """[{slug, dal, fino}] di tutti i book: il modello di una strategia è uno solo, qualunque sia la prop (i trade in
+    punti sono gli stessi), e copre i periodi in cui sta in almeno un book. Due periodi che si toccano o si
+    sovrappongono (una strategia in due book) fanno un modello solo, dal primo giorno. Con un book solo è la storia
+    di quel book."""
+    per_slug: dict[str, list[tuple[str, str | None]]] = {}
+    for vs in voci_per_prop(conn).values():
+        for v in vs:
+            per_slug.setdefault(v["slug"], []).append((v["dal"], v["fino"]))
     out = []
-    for r in impostazioni.storia(conn, "book"):
-        corpo = impostazioni.versione(conn, "book", r["versione"])["corpo"]
-        d = str(corpo.get("attivo_dal") or corpo["deciso_il"])
-        dentro = [v["slug"] for v in corpo["strategie"]]
-        for s in list(aperte):
-            if s not in dentro:
-                out.append({"slug": s, "dal": aperte.pop(s), "fino": d})
-        for s in dentro:
-            aperte.setdefault(s, d)
-    return out + [{"slug": s, "dal": d, "fino": None} for s, d in aperte.items()]
+    for slug, periodi in per_slug.items():
+        periodi.sort()
+        dal, fino = periodi[0]
+        for d, f in periodi[1:]:
+            if fino is None or d <= fino:                      # si toccano o si sovrappongono: un periodo solo
+                fino = None if (fino is None or f is None) else max(fino, f)
+            else:
+                out.append({"slug": slug, "dal": dal, "fino": fino})
+                dal, fino = d, f
+        out.append({"slug": slug, "dal": dal, "fino": fino})
+    return sorted(out, key=lambda v: (v["fino"] is None, v["fino"] or "", v["dal"], v["slug"]))
 
 
 def _domani() -> dt.date:
@@ -280,10 +309,15 @@ def elenco(conn: psycopg.Connection) -> list[dict]:
 
 def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) -> list[dict]:
     """Per il desk: ogni strategia in panchina (con tipi=("book", "panchina") anche quelle del book) con l'ultimo
-    giro buono del suo modello più nuovo e i numeri per 1 micro, al netto della commissione del micro e dello
-    slippage del perimetro (come il Paperlab). catena dice se è un'idea (registro) o una strategia dello storico."""
+    giro buono del suo modello più nuovo e i numeri per 1 micro, al netto della commissione del micro (commissioni_base)
+    e dello slippage del perimetro (come il Paperlab); `props`: le prop che la hanno nel book in vigore. catena dice se è un'idea (registro) o una strategia dello storico."""
     from lab import paperlab
     out = []
+    nei_book = {}                                  # slug -> le prop che lo hanno nel book in vigore
+    for prop, vs in voci_per_prop(conn).items():
+        for v in vs:
+            if v["fino"] is None:
+                nei_book.setdefault(v["slug"], []).append(prop)
     for mid, slug, dal, motore, titolo, tipo, cat in conn.execute(
             "SELECT DISTINCT ON (m.slug, m.tipo) m.id, m.slug, m.dal, m.motore, s.titolo, m.tipo, s.catena "
             "FROM modello m JOIN strategia s ON s.slug = m.slug WHERE m.tipo = ANY(%s) "
@@ -300,6 +334,7 @@ def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) ->
                     "mercato": mercato, "dal": dal.isoformat(),
                     "al": buono and buono["al"], "fino": (ult or {}).get("fino"), "esito": ult and ult["esito"],
                     "errore": ult and ult["errore"], "aperti": len((buono or {}).get("aperti") or []),
+                    "props": nei_book.get(slug, []) if tipo == "book" else [],
                     "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None, **m})
     return out
 

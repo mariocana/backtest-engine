@@ -1,25 +1,21 @@
-"""Le destinazioni: dove gira una versione (02/12/2026, decisione di Mario).
+"""Le destinazioni: dove gira una versione. Dal 17/12/2026 questo modulo serve solo il live.
 
-Una strategia finisce all'OOS e non ha uno stato di giudizio. Ogni destinazione (prop: il book di una prop; live:
-il portafoglio) dà a ogni versione viva, con un OOS, uno stato suo, calcolato e mai scritto a mano:
+La prop non ha più prove d'ingresso, stati delle versioni ed esclusioni: ogni prop ha il suo book (impostazione
+`book`, una catena per prop) e Mario lo cambia da Simulatore → Prop. Le prove prop già scritte restano nella tabella
+`ingresso` come storia (`prove` e `prova` le leggono ancora); niente se ne scrive di nuove.
 
-    esclusa      Mario l'ha esclusa per questa destinazione (con una nota; si riammette)
-    attiva       è nel book in vigore (per il live: nel portafoglio, quando ci sarà)
-    pronta       l'ultima prova d'ingresso, contro il book in vigore, passa
-    non entra    l'ultima prova d'ingresso, contro il book in vigore, non passa
-    da riprovare l'ultima prova è contro un book vecchio, o viene da lab.py
+Per il live (portafoglio, lab/live.py) resta lo schema di prima: ogni versione viva, con un OOS, ha uno stato suo,
+calcolato e mai scritto a mano:
+
+    esclusa      Mario l'ha esclusa per il live (con una nota; si riammette)
+    attiva       è nel portafoglio live
+    pronta       l'ultima prova d'ingresso, contro il portafoglio in vigore, passa
+    non entra    l'ultima prova d'ingresso, contro il portafoglio in vigore, non passa
+    da riprovare l'ultima prova è contro un portafoglio vecchio
     da provare   nessuna prova
 
-La prova d'ingresso (prop) è il calcolo della verifica prop: passa da sola con la via A, oppure se aggiunta al book
-in vigore ne alza il pass rate fuori campione (gate marginale) con il trade peggiore dell'IS entro il limite per
-micro. Le soglie sono quelle di verifica_prop; la prop è quella del book; i costi di ogni versione vengono dal suo
-report e dalla prop (come nel simulatore), più lo slippage del perimetro. Prima del calcolo, la soglia sull'OOS del
-perimetro (07/12/2026): l'OOS sotto i suoi minimi per la destinazione non entra. Una prova per versione e per versione del book: rifarla contro lo stesso
-book finché passa non si può. Accanto, il contatore: quante simulazioni avevano già incluso la versione.
-
-Le simulazioni restano libere e non decidono niente. Il book si cambia in Impostazioni: una versione nuova che entra
-senza una prova passata contro il book di partenza vuole una `deroga` (blocco morbido, lab/impostazioni.py).
-Il live ha lo stesso schema, ma finché verifica_live è una bozza la prova d'ingresso live non si fa.
+Qui stanno anche gli arnesi che usano altri moduli: `_oos_e_is` (l'OOS e l'IS di riferimento di una versione),
+`_misura_report` e `_soglia_oos` (le soglie del perimetro su IS e OOS, con lo slippage).
 """
 from __future__ import annotations
 
@@ -27,10 +23,12 @@ import json
 
 import psycopg
 
-from lab import catena, giudice, impostazioni, simulatore, slippage, strategie, verdetti
+from lab import catena, impostazioni, slippage, strategie, verdetti
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 DESTINAZIONI = ("prop", "live")
+PROP_SENZA_PROVE = ("per la prop non ci sono più prove d'ingresso, stati delle versioni ed esclusioni (17/12/2026): "
+                    "ogni prop ha il suo book, si cambia da Simulatore → Prop. Le prove di prima restano come storia")
 STATI = ("esclusa", "attiva", "pronta", "non entra", "da riprovare", "da provare")
 _COLS = ("id, destinazione, slug, book_versione, storico, esito, via, micro, opzioni, metriche, avvisi, output, "
          "verifica_versione, prop_eval_versione, giudici, simulazioni_prima, nota, autore, creata_il")
@@ -76,10 +74,6 @@ def simulazioni_con(conn: psycopg.Connection, slug: str, destinazione: str = "pr
     (n,) = conn.execute(f"SELECT count(*) FROM simulazione WHERE richiesta->'strategie' @> %s::jsonb AND {modo}",
                         (json.dumps([{"slug": slug}]),)).fetchone()
     return n
-
-
-def _book(conn: psycopg.Connection) -> dict | None:
-    return impostazioni.ultima(conn, "book")
 
 
 def _oos_e_is(conn: psycopg.Connection, slug: str) -> tuple[int | None, int | None]:
@@ -136,8 +130,10 @@ def _soglia_oos(conn: psycopg.Connection, per_v: int | None, oos: int, is_: int,
 # ---------------------------------------------------------------- scrittura
 
 def escludi(conn: psycopg.Connection, destinazione: str, slug: str, attiva: bool, nota: str, autore: str) -> dict:
-    """Esclude una versione da una destinazione (o la riammette): una riga nuova, con la nota."""
+    """Esclude una versione da una destinazione (o la riammette): una riga nuova, con la nota. Solo per il live."""
     _dest(destinazione)
+    if destinazione == "prop":
+        raise Rifiutata(PROP_SENZA_PROVE)
     if not (nota or "").strip():
         raise Rifiutata("serve una nota: perché la escludi (o la riammetti)")
     with conn.transaction():
@@ -156,103 +152,12 @@ def escludi(conn: psycopg.Connection, destinazione: str, slug: str, attiva: bool
 
 def prova_ingresso(conn: psycopg.Connection, destinazione: str, slug: str, autore: str, micro: float = 1.0,
                    dal: str | None = None, al: str | None = None) -> dict:
-    """La prova d'ingresso di una versione contro il book in vigore. Si fa una volta per versione del book."""
+    """La prova d'ingresso live (lab/live.py). Per la prop non c'è più (17/12/2026): il book si cambia da Prop."""
     _dest(destinazione)
-    if destinazione == "live":                         # il portafoglio live (fase 7): lab/live.py
-        from lab import live
-        return live.prova(conn, slug, autore, micro)
-    if micro <= 0:
-        raise Rifiutata("micro della versione: maggiore di zero")
-    with conn.transaction():
-        strategie._lock(conn, slug)
-        s = strategie.strategia(conn, slug)
-        st = strategie.stato(conn, slug)
-        if st["uccisa"]:
-            raise Rifiutata(f"{slug} è uccisa: non entra da nessuna parte")
-        if st["ferma"]:
-            raise Rifiutata(f"{slug} è ferma (replica in MultiCharts non ok: {', '.join(st['ferma'])}): prima si "
-                            "capisce la differenza")
-        if (e := esclusione(conn, destinazione, slug)) and e["attiva"]:
-            raise Rifiutata(f"{slug} è esclusa dalla prop ({e['nota']}): riammettila prima")
-        bk = _book(conn)
-        if bk is None:
-            raise Rifiutata("nessun book: salvalo prima in Impostazioni")
-        corpo = bk["corpo"]
-        if any(v["slug"] == slug for v in corpo["strategie"]):
-            raise Rifiutata(f"{slug} è già nel book v{bk['versione']}")
-        if conn.execute("SELECT 1 FROM ingresso WHERE destinazione = %s AND slug = %s AND book_versione = %s "
-                        "AND NOT storico", (destinazione, slug, bk["versione"])).fetchone():
-            raise Doppione(f"{slug} ha già una prova d'ingresso contro il book v{bk['versione']}: si riprova quando "
-                           "il book cambia")
-        oos, is_ = _oos_e_is(conn, slug)
-        if oos is None or is_ is None:
-            raise Rifiutata(f"{slug}: servono l'IS e l'OOS giudicati validi (la costruzione finisce all'OOS)")
-        pe = impostazioni.ultima(conn, "prop_eval")
-        vp = impostazioni.ultima(conn, "verifica_prop")
-        if pe is None or vp is None:
-            raise Rifiutata("nessuna verifica_prop o prop_eval: lancia prima lab.semina")
-        prop = pe["corpo"]["programmi"].get(corpo["prop"])
-        if prop is None:
-            raise Rifiutata(f"la prop del book {corpo['prop']!r} non è in prop_eval")
-        # la soglia sull'OOS e lo slippage, dal perimetro in vigore
-        per_v, tick_di = simulatore.tick_perimetro(conn)
-        soglia_oos = _soglia_oos(conn, per_v, oos, is_, tick_di, destinazione)
-        if soglia_oos["mancano"]:
-            raise Rifiutata(f"{slug}: l'OOS non supera le soglie del perimetro v{per_v} per la {destinazione}: "
-                            + "; ".join(soglia_oos["mancano"]))
-        # le soglie di verifica_prop, sulla prop del book
-        modello = impostazioni.modello(conn, "verifica_prop", vp["versione"])
-        modello = modello.model_copy(update={"gate_marginale": modello.gate_marginale.model_copy(
-            update={"prop": corpo["prop"]})})
-        avvisi: list[str] = []
-
-        slip_micro: dict[int, tuple[float, float]] = {}       # report -> (slippage del micro, tick per lato)
-
-        def parte(rid: int, m: float) -> tuple:
-            rep = strategie.report(conn, rid, con_trade=False)
-            tick = tick_di(slippage.simbolo(rep["settings"]))
-            c_rep, c_mic, avv, slip = simulatore._costi(rep["settings"], prop, tick)
-            if avv and avv not in avvisi:
-                avvisi.append(avv)
-            slip_micro[rid] = slip, tick
-            return rep["nome_file"], strategie.xlsx(conn, rid)[1], float(m), c_rep, c_mic
-
-        libro, usati = [], []
-        for v in corpo["strategie"]:                    # nel book: l'OOS giudicato, o l'ultimo caricato
-            o = _oos_e_is(conn, v["slug"])[0] or strategie.rappresentativi(conn, v["slug"],
-                                                                          strategie.eventi(conn, v["slug"])).get("oos")
-            if o is None:
-                raise Rifiutata(f"il book ha {v['slug']}, che non ha un OOS")
-            libro.append(parte(o, v["micro"]))
-            usati.append({"slug": v["slug"], "report_id": o, "micro": v["micro"]})
-        cand = parte(oos, micro)
-        if strategie.report(conn, oos, con_trade=False)["fonte"] == "motore":
-            avvisi.append("OOS dal motore Python: il report definitivo è la replica in MultiCharts")
-        is_rep = strategie.report(conn, is_, con_trade=False)
-        try:
-            r = giudice.giudica_prop((is_rep["nome_file"], strategie.xlsx(conn, is_)[1]), cand, libro, modello,
-                                     pe["corpo"], dal, al)
-        except giudice.ErroreGiudizio as e:
-            raise Rifiutata(str(e)) from None
-        if r["script_dice"] is not None and r["script_dice"] != r["metriche"]["book_esito"]:
-            avvisi.append(f"con le sue costanti gate_marginale direbbe {r['script_dice']}: le soglie di verifica_prop "
-                          f"v{vp['versione']} sono diverse da quelle del codice")
-        sims = simulazioni_con(conn, slug, destinazione)
-        opzioni = {"micro": micro, "dal": dal, "al": al, "prop": corpo["prop"], "oos_report_id": oos,
-                   "is_report_id": is_, "book": usati,
-                   "costi": {"report_rt": cand[3], "micro_rt": cand[4], "slippage_micro_rt": slip_micro[oos][0],
-                             "slippage_tick_per_lato": slip_micro[oos][1], "perimetro_versione": per_v},
-                   "soglia_oos": soglia_oos}
-        (iid,) = conn.execute(
-            "INSERT INTO ingresso (destinazione, slug, book_versione, esito, via, micro, opzioni, metriche, avvisi, "
-            "output, verifica_versione, prop_eval_versione, giudici, simulazioni_prima, autore) "
-            "VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-            (destinazione, slug, bk["versione"], r["esito_script"], r["via"], micro, json.dumps(opzioni),
-             json.dumps(r["metriche"]), json.dumps(avvisi), r["output"], vp["versione"], pe["versione"],
-             json.dumps(giudice.sha_giudici()), sims, autore)).fetchone()
-        catena.aggiungi(conn, s["catena"], "ingresso", {"idea": slug, "destinazione": destinazione, "ingresso_id": iid,
-                                                       "book_versione": bk["versione"], "esito": r["esito_script"]})
-    return prova(conn, iid)
+    if destinazione == "prop":
+        raise Rifiutata(PROP_SENZA_PROVE)
+    from lab import live
+    return live.prova(conn, slug, autore, micro)
 
 
 # ---------------------------------------------------------------- lo stato per destinazione
@@ -272,9 +177,12 @@ def _stato(destinazione: str, slug: str, bk: dict | None, escl: dict | None, ult
 
 
 def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
-    """Le versioni vive con un OOS, ognuna con il suo stato per la destinazione, l'ultima prova e il contatore."""
+    """Le versioni vive con un OOS, ognuna con il suo stato per la destinazione, l'ultima prova e il contatore.
+    Solo per il live: la prop non ha più stati delle versioni (17/12/2026)."""
     _dest(destinazione)
-    bk = _book(conn) if destinazione == "prop" else impostazioni.ultima(conn, "portafoglio_live")
+    if destinazione == "prop":
+        raise Rifiutata(PROP_SENZA_PROVE)
+    bk = impostazioni.ultima(conn, "portafoglio_live")
     nel_book = {v["slug"]: v for v in (bk["corpo"]["strategie"] if bk else [])}
     tutte = prove(conn, destinazione)
     ultima = {}
@@ -283,7 +191,7 @@ def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
     out = []
     for s in strategie.elenco(conn):
         if s["catena"] == "prova" or (s["uccisa"] and s["slug"] not in nel_book):
-            continue                                    # un'uccisa nel book resta in vista, per toglierla
+            continue                                    # un'uccisa nel portafoglio resta in vista, per toglierla
         oos, _ = _oos_e_is(conn, s["slug"])
         if oos is None and s["slug"] not in nel_book:
             continue
@@ -299,7 +207,6 @@ def versioni(conn: psycopg.Connection, destinazione: str) -> dict:
                     "simulazioni": simulazioni_con(conn, s["slug"], destinazione)})
     vl = impostazioni.ultima(conn, "verifica_live")
     return {"destinazione": destinazione, "stati": STATI,
-            "book": ({"versione": bk["versione"], "prop": bk["corpo"]["prop"]} if destinazione == "prop" else
-                     {"versione": bk["versione"], "conto": bk["corpo"]["conto"]}) if bk else None,
-            "prova_possibile": destinazione == "prop" or not (vl is None or vl["corpo"].get("bozza")),
+            "book": {"versione": bk["versione"], "conto": bk["corpo"]["conto"]} if bk else None,
+            "prova_possibile": not (vl is None or vl["corpo"].get("bozza")),
             "versioni": out}

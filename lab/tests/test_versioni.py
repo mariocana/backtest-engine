@@ -56,7 +56,7 @@ def test_la_scheda_si_aggiunge(lab):
 
 
 def test_il_book(lab):
-    b = impostazioni.ultima(lab, "book")
+    b = impostazioni.ultima(lab, "book", "lucidflex_50k")
     assert b["versione"] == 1 and b["corpo"]["prop"] == "lucidflex_50k"
     assert [(x["slug"], x["micro"]) for x in b["corpo"]["strategie"]] == [
         ("drift_pullback", 1), ("gold_asian_range_pct1", 1), ("overnight_bias_orb", 1)]
@@ -66,11 +66,11 @@ def test_il_book(lab):
     corpo = b["corpo"] | {"strategie": b["corpo"]["strategie"] + [{"slug": "drift_pullback", "micro": 2}]}
     with pytest.raises(impostazioni.Invalida, match="una volta"):
         impostazioni.salva(lab, "book", corpo, "prova", "mario", 1)
+    # senza blocco morbido (17/12/2026): una versione nuova entra senza prova d'ingresso né deroga
     corpo = b["corpo"] | {"strategie": b["corpo"]["strategie"] + [{"slug": "vaultbreak_v8", "micro": 1}]}
-    with pytest.raises(impostazioni.SenzaProva, match="vaultbreak_v8"):          # il blocco morbido
-        impostazioni.salva(lab, "book", corpo, "VaultBreak v8 dentro", "mario", 1)
-    corpo["strategie"][-1]["deroga"] = "prova"
     assert impostazioni.salva(lab, "book", corpo, "VaultBreak v8 dentro", "mario", 1)["versione"] == 2
+    with pytest.raises(impostazioni.Invalida, match="deroga"):                  # il campo non c'è più
+        impostazioni.normalizza("book", corpo | {"strategie": [x | {"deroga": "x"} for x in corpo["strategie"]]})
 
 
 def test_api(lab, db_url, monkeypatch):
@@ -88,4 +88,4 @@ def test_api(lab, db_url, monkeypatch):
         assert r.status_code == 200 and r.json()["grafico"]["sessione"] == "Globex 30 min" and r.json()["grafico"]["fuso"] is None
         el = c.get("/api/strategie", headers={"Authorization": f"Bearer {M}"}).json()["strategie"]
         assert {x["slug"]: x["versione"]["strategia"] for x in el}["gold_asian_range_pct1"] == "gold_asian_range"
-        assert c.get("/api/impostazioni/book", headers={"Authorization": f"Bearer {M}"}).json()["versione"] == 1
+        assert c.get("/api/impostazioni/book?chiave=lucidflex_50k", headers={"Authorization": f"Bearer {M}"}).json()["versione"] == 1

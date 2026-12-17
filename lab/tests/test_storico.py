@@ -3,7 +3,7 @@ import datetime as dt
 
 import pytest
 
-from lab import catena, impostazioni, ingressi, run, storico
+from lab import catena, impostazioni, run, storico, verifica_book
 from lab import strategie as st
 from lab import verdetti as vd
 from lab.importa import leggi
@@ -117,7 +117,7 @@ def test_import_stato_archivio_e_book(conn):
         vd.verbale(conn, vd.giudica(conn, "obo", fase, rep, "giudice", **kw)["id"], "giudice")
     impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
                                       "strategie": [{"slug": "drift_pullback", "micro": 2}]}, "DPB", "mario", 0)
-    gb = ingressi.prova_ingresso(conn, "prop", "obo", "mario")
+    gb = verifica_book.calcola(conn, "obo", "lucidflex_50k")
     assert gb["opzioni"]["book"][0]["report_id"] == oos_dpb["id"]
     m = gb["metriche"]["book"]
     assert (gb["esito"], gb["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \

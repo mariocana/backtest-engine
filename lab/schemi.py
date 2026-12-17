@@ -573,21 +573,13 @@ class PortafoglioLive(Rigido):
 class VoceBook(Rigido):
     slug: str = Field(description="la versione della strategia (una riga del Lab)")
     micro: float = Field(gt=0)
-    deroga: str | None = Field(default=None, description="entrata senza una prova d'ingresso passata: perché "
-                               "(blocco morbido, 02/12/2026); resta scritta sulla voce")
-
-    @model_serializer(mode="wrap")
-    def _senza_deroga_vuota(self, h):
-        d = h(self)
-        if not (d.get("deroga") or "").strip():
-            d.pop("deroga", None)
-        return d
 
 
 class Book(Rigido):
-    """Il book in vigore su una prop: le versioni che ci girano e quanti micro ciascuna. Una decisione di Mario;
-    il gate marginale e il simulatore lo leggono da qui, la scheda Conti lo confronta con i conti."""
-    prop: str = Field(description="una chiave di prop_eval")
+    """Il book in vigore su una prop: le versioni che ci girano e quanti micro ciascuna. Una decisione di Mario, una
+    catena di versioni per ogni prop (dal 17/12/2026); la scheda Conti lo confronta con i conti, il dal vivo
+    e il modello in avanti ne leggono le voci. Nessuna prova d'ingresso, nessuna deroga."""
+    prop: str = Field(description="una chiave di prop_eval: la chiave della catena di versioni")
     deciso_il: date
     attivo_dal: date | None = None
     strategie: list[VoceBook] = Field(min_length=1)
@@ -602,6 +594,26 @@ class Book(Rigido):
         return self
 
 
+# ---------------------------------------------------------------- le commissioni di base
+
+class CommissioniBase(Rigido):
+    """I costi del micro (andata e ritorno) per chi non sta in un book: i seed del Paperlab, la panchina e il modello
+    in avanti, il confronto in avanti contro il backtest fuori dal book, il live. Dentro un book valgono i costi della
+    prop di quel book (prop_eval). Stessa forma dei costi di una prop: comm_micro_rt (MNQ e gli altri micro senza una
+    voce propria) e comm_rt per simbolo (MGC, ...)."""
+    comm_micro_rt: float = Field(ge=0)
+    comm_rt: dict[str, float] = Field(default_factory=dict, description="altri micro, per simbolo: MGC, ...")
+    fonte: str = ""
+
+    @field_validator("comm_rt")
+    @classmethod
+    def _simboli(cls, v):
+        cattivi = [k for k in v if not re.fullmatch(r"[A-Z0-9]+", k)]
+        if cattivi:
+            raise ValueError(f"simboli non validi (maiuscole e cifre): {cattivi}")
+        return v
+
+
 # ---------------------------------------------------------------- registro dei tipi
 
 TIPI: dict[str, type[Rigido]] = {
@@ -614,6 +626,7 @@ TIPI: dict[str, type[Rigido]] = {
     "pipeline_prop": PipelineProp,
     "pipeline_live": PipelineLive,
     "book": Book,
+    "commissioni_base": CommissioniBase,
     "portafoglio_live": PortafoglioLive,
 }
 # superati dalla pipeline generale: restano leggibili (i report e i giudizi di prima puntano lì), niente versioni nuove

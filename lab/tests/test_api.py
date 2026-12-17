@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo", "019_griglia", "020_portafoglio_live", "021_paperlab", "022_modello_panchina"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo", "019_griglia", "020_portafoglio_live", "021_paperlab", "022_modello_panchina", "023_book_per_prop"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -101,7 +101,7 @@ def test_impostazioni_elenco_e_lettura(seminato):
     el = seminato.get("/api/impostazioni", headers=h(AGENTE)).json()["impostazioni"]
     assert {i["tipo"]: i["versione"] for i in el} == {t: 1 for t in
                                                       ("perimetro", "pipeline", "verifica_prop", "verifica_live",
-                                                       "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded")} | {
+                                                       "pipeline_prop", "pipeline_live", "prop_eval", "prop_funded", "commissioni_base")} | {
         "book": None, "portafoglio_live": None}         # book e portafoglio non si seminano: li decide Mario
     assert {i["tipo"] for i in el if i["superata_da"]} == {"pipeline_prop", "pipeline_live"}
     per = seminato.get("/api/impostazioni/perimetro", headers=h(AGENTE)).json()

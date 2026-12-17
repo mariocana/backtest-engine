@@ -5,7 +5,9 @@ import pytest
 from lab import impostazioni, ingressi, live
 from lab.impostazioni import Invalida, SenzaProva
 from lab.strategie import Doppione, Rifiutata
-from lab.tests.test_ingressi import lab, pytestmark, stati  # noqa: F401  (fixture e salto senza i report)
+from lab.tests.test_ingressi import lab, serve_archivio, stati  # noqa: F401  (fixture e salto senza i report)
+
+pytestmark = serve_archivio
 
 VERIFICA = {
     "bozza": False,

@@ -200,6 +200,9 @@ def derivati(pp: dict, pl: dict) -> list[tuple[str, dict, str]]:
     ]
 
 
+COMMISSIONI_DA = "lucidflex_50k"
+
+
 def semina(conn, lab: Path = TRADING_LAB) -> list[str]:
     fatte = []
     for tipo, corpo, nota, origine, testo in semi(lab):
@@ -215,6 +218,19 @@ def semina(conn, lab: Path = TRADING_LAB) -> list[str]:
         impostazioni.salva(conn, tipo, corpo, nota, autore="semina", base_versione=0,
                            origine=f"pipeline_prop v{pp['versione']}, pipeline_live v{pl['versione']}")
         fatte.append(tipo)
+    # 17/12/2026: i costi di base, finché Mario non li cambia, sono quelli di lucidflex_50k in prop_eval
+    pe = impostazioni.ultima(conn, "prop_eval")
+    if impostazioni.ultima(conn, "commissioni_base") is None and pe is not None \
+            and COMMISSIONI_DA in pe["corpo"]["programmi"]:
+        lf = pe["corpo"]["programmi"][COMMISSIONI_DA]
+        impostazioni.salva(conn, "commissioni_base", {
+            "comm_micro_rt": lf["comm_micro_rt"], "comm_rt": lf.get("comm_rt") or {},
+            "fonte": f"i costi di {COMMISSIONI_DA} in prop_eval v{pe['versione']}"},
+            f"Prima versione (17/12/2026): i costi del micro di {COMMISSIONI_DA}. Li usano il seed del Paperlab, la "
+            "panchina e il modello in avanti, il confronto in avanti fuori dal book e il live; dentro un book "
+            "valgono i costi della prop di quel book.", autore="semina", base_versione=0,
+            origine=f"prop_eval v{pe['versione']}")
+        fatte.append("commissioni_base")
     return fatte
 
 
@@ -227,6 +243,9 @@ def main(argv: list[str] | None = None) -> None:
         db.migra(c)
         fatte = semina(c, a.trading_lab)
         for tipo in impostazioni.TIPI:
+            if tipo in impostazioni.CON_CHIAVE:         # una catena per prop: non si semina, lo decide Mario
+                print(f"{tipo:14} {', '.join(f'{k} v{u['versione']}' for k, u in impostazioni.libri(c).items()) or '-'}")
+                continue
             u = impostazioni.ultima(c, tipo)
             print(f"{tipo:14} v{u['versione'] if u else '-'}  {'seminata ora' if tipo in fatte else 'già presente'}"
                   f"  {u['origine'] if u else ''}")

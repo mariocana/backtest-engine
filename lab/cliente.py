@@ -29,11 +29,12 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   report <slug> <s1|is|oos> <file.xlsx> --spec N    carica un report di MultiCharts (solo mario)
   giudica <slug> s1|is|oos <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
                                                     la costruzione: s1 la meccanica (passa / bug), is e oos validi
-  destinazione [prop|live]                          (solo mario) ogni versione con il suo stato: esclusa, attiva,
-                                                    pronta, non entra, da riprovare, da provare
-  prova <slug> [--micro M] [--dal D --al D]         (solo mario) la prova d'ingresso contro il book in vigore
-  prove [--slug S] [--id N]                         (solo mario) le prove d'ingresso; --id: il testo di una
-  escludi <slug> --nota TESTO [--riammetti]         (solo mario) per la prop no (o di nuovo sì); --live per il live
+  book [PROP]                                       (solo mario) le prop con il loro book; con PROP il book con il t IS e OOS
+  destinazione [live]                               (solo mario) ogni versione con il suo stato per il live: esclusa,
+                                                    attiva, pronta, non entra, da riprovare, da provare (la prop non ne ha più)
+  prova <slug> --live [--micro M]                   (solo mario) la prova d'ingresso live; per la prop non c'è più
+  prove [--slug S] [--id N] [--live]                (solo mario) le prove d'ingresso; per la prop sono la storia
+  escludi <slug> --nota TESTO [--riammetti] --live  (solo mario) esclude dal live (o di nuovo sì)
   conti [prop|live]                                 (solo mario) i conti: pass rate, soldi, dal vivo
   conto <id>                                        (solo mario) l'ultima versione, la storia e i file
   conto-file <id> <file>                            (solo mario) carica un file nel conto (dashboard, ordini, log...)
@@ -43,7 +44,8 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
   uccidi <slug> --passo critic|measure|user --motivo TESTO
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
-  impostazione <tipo> [--versione N]                perimetro, pipeline, verifica_prop, verifica_live, prop_eval, prop_funded, book
+  impostazione <tipo> [--versione N] [--chiave PROP]   perimetro, pipeline, verifica_prop, verifica_live, prop_eval,
+                                                    prop_funded, commissioni_base, book (una catena per prop: --chiave)
   verifica                                          le catene di hash
   regole                                            le regole in vigore: versioni, costruzione, prove d'ingresso, prop
   simula --strat SLUG[:REPORT_ID][=0,1,2] ... [--micro 2/1/1,1/1/1] [--prop a,b] [--dal D] [--al D]
@@ -491,11 +493,11 @@ def c_annota(a):
 def c_destinazione(a):
     r = get(a, f"/destinazioni/{a.dest}")
     b = r["book"]
-    righe = [f"{a.dest}: " + (f"book v{b['versione']} su {b['prop']}" if b else "nessun book" if a.dest == "prop" else "il portafoglio (non ancora)")
+    righe = [f"{a.dest}: " + (f"portafoglio v{b['versione']}" if b else "il portafoglio (non ancora)")
              + ("" if r["prova_possibile"] else " · la prova d'ingresso non si fa ancora"), ""]
     for v in sorted(r["versioni"], key=lambda x: (r["stati"].index(x["stato"]), x["slug"])):
         u = v["ultima_prova"]
-        prova = (f"prova #{u['id']} {u['esito']}" + (f" (book v{u['book_versione']})" if u["book_versione"] else
+        prova = (f"prova #{u['id']} {u['esito']}" + (f" (portafoglio v{u['book_versione']})" if u["book_versione"] else
                  " (lab.py)")) if u else ""
         extra = [f"{v['micro']:g} micro" if v["micro"] else "", f"DEROGA: {v['deroga']}" if v["deroga"] else "",
                  f"esclusa: {v['esclusione']['nota']}" if v["esclusione"] else "", prova,
@@ -508,7 +510,7 @@ def c_prova(a):
     r = post(a, f"/destinazioni/{'live' if a.live else 'prop'}/{q(a.slug)}/prova",
              {"micro": a.micro, "dal": a.dal, "al": a.al})
     _stampa(a, r, r["output"] + "\n" + "\n".join(f"avviso: {x}" for x in r["avvisi"])
-            + f"\nprova d'ingresso #{r['id']}: {r['esito']} contro il book v{r['book_versione']} "
+            + f"\nprova d'ingresso #{r['id']}: {r['esito']} contro il portafoglio v{r['book_versione']} "
             f"(dopo {r['simulazioni_prima']} simulazioni con la versione)")
 
 
@@ -588,8 +590,27 @@ def c_conto_file(a):
     _stampa(a, r, f"{a.id}: file #{r['id']} {r['nome']} ({r['tipo']})")
 
 
+def c_book(a):
+    if not a.prop:
+        r = get(a, "/book")
+        return _stampa(a, r, "\n".join(f"{p['prop']:24} " + (f"book v{p['book']['versione']}: {p['book']['strategie']} versioni, "
+                                                            f"{p['book']['micro']:g} micro" if p["book"] else "nessun book")
+                                       for p in r["prop"]))
+    r = get(a, f"/book/{a.prop}")
+    s = r["soglie"]
+    righe = [f"{r['nome']} ({r['prop']}): " + (f"book v{r['versione']}" if r["versione"] else "nessun book"),
+             f"soglie del perimetro v{r['perimetro_versione']}: t IS ≥ {s['t_min']}, t OOS ≥ {s['oos_t_min']}"]
+    for x in r["strategie"]:
+        f = lambda t, sotto: "—" if t is None else f"{t:.2f}" + (" (SOTTO)" if sotto else "")
+        righe.append(f"{x['slug']:32} {x['micro']:g} micro · t IS {f(x['t_is'], x['sotto_is'])} · t OOS {f(x['t_oos'], x['sotto_oos'])}")
+    _stampa(a, r, "\n".join(righe))
+
+
 def c_impostazione(a):
-    r = get(a, f"/impostazioni/{a.tipo}" + (f"?versione={a.versione}" if a.versione else ""))
+    q_ = [f"versione={a.versione}"] if a.versione else []
+    if a.chiave:
+        q_.append(f"chiave={q(a.chiave)}")
+    r = get(a, f"/impostazioni/{a.tipo}" + ("?" + "&".join(q_) if q_ else ""))
     _stampa(a, r, f"{a.tipo} v{r['versione']} ({r['autore']}, {r['creata_il'][:10]}): {r['nota']}\n"
                   + json.dumps(r["corpo"], ensure_ascii=False, indent=2))
 
@@ -647,7 +668,8 @@ def parser() -> argparse.ArgumentParser:
         A("--attendi", action="store_true"))
     cmd("simulazione", c_simulazione, A("id", type=int), A("--attendi", action="store_true"))
     cmd("simulazioni", c_simulazioni)
-    cmd("destinazione", c_destinazione, A("dest", nargs="?", default="prop", choices=["prop", "live"]))
+    cmd("book", c_book, A("prop", nargs="?"))
+    cmd("destinazione", c_destinazione, A("dest", nargs="?", default="live", choices=["prop", "live"]))
     cmd("prova", c_prova, A("slug"), A("--micro", type=float, default=1.0), A("--dal"), A("--al"),
         A("--live", action="store_true"))
     cmd("prove", c_prove, A("--slug"), A("--id", type=int), A("--live", action="store_true"))
@@ -657,7 +679,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("conto", c_conto, A("id"))
     cmd("conto-file", c_conto_file, A("id"), A("file"))
     cmd("sentinella", c_sentinella)
-    cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int))
+    cmd("impostazione", c_impostazione, A("tipo"), A("--versione", type=int), A("--chiave"))
     cmd("verifica", c_verifica)
     cmd("regole", c_regole)
     return ap

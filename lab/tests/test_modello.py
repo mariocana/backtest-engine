@@ -85,7 +85,7 @@ def test_dati_nuovi_allungano_il_modello_e_un_passato_diverso_si_vede(lab, dati)
 def test_chi_esce_dal_book_si_ferma_e_chi_non_ha_python_si_salta(lab):
     st.crea(lab, "prova_due", "Seconda prova", "user", "intraday", "NQ")
     _book(lab, "2024-01-10", [{"slug": "prova_run", "micro": 1}], 0)
-    _book(lab, "2024-01-20", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 1)
+    _book(lab, "2024-01-20", [{"slug": "prova_due", "micro": 1}], 1)
     assert modello.voci(lab) == [{"slug": "prova_run", "dal": "2024-01-10", "fino": "2024-01-20"},
                                  {"slug": "prova_due", "dal": "2024-01-20", "fino": None}]
     r = {x["slug"]: x for x in modello.aggiorna(lab) if x["tipo"] == "book"}
@@ -137,7 +137,7 @@ def test_la_panchina_parte_da_domani_e_dall_uscita_dal_book(lab, monkeypatch):
     assert modello.voci_panchina(lab) == [{"slug": "prova_run", "dal": "2024-02-01", "fino": "2024-02-10", "tipo": "panchina"}]
     # esce dal book: la panchina riparte dall'uscita (dopo domani) o da domani (dopo l'uscita)
     st.crea(lab, "prova_due", "Seconda prova", "user", "intraday", "NQ")
-    _book(lab, "2024-02-20", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 1)
+    _book(lab, "2024-02-20", [{"slug": "prova_due", "micro": 1}], 1)
     monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 15))
     assert modello.voci_panchina(lab)[0]["dal"] == "2024-02-20"
     monkeypatch.setattr(modello, "_domani", lambda: dt.date(2024, 2, 25))
@@ -157,7 +157,7 @@ def test_la_panchina_non_entra_nei_conti_ne_nel_dal_vivo_e_non_si_scontra_col_bo
     mp = modello._modello(lab, "prova_run", k, "2024-02-01", "panchina")
     assert mb != mp and modello._modello(lab, "prova_run", k, "2024-02-01", "panchina") == mp
     assert [m["modello_id"] for m in trade_reali._modelli(lab, ["prova_run"])["prova_run"]] == [mb]
-    assert [mid for _, mid, _ in dal_vivo._attuali(lab)] == [mb]
+    assert [mid for _, _, mid, _ in dal_vivo._attuali(lab)] == [mb]
     assert [x["modello_id"] for x in modello.panchina(lab)] == [mp]
     assert sorted((x["tipo"], x["modello_id"]) for x in modello.panchina(lab, ("book", "panchina"))) == \
         [("book", mb), ("panchina", mp)]
@@ -165,7 +165,7 @@ def test_la_panchina_non_entra_nei_conti_ne_nel_dal_vivo_e_non_si_scontra_col_bo
 
 def test_un_errore_della_panchina_non_ferma_il_book(lab, monkeypatch):
     st.crea(lab, "prova_due", "Seconda prova", "user", "intraday", "NQ")
-    _book(lab, "2024-02-01", [{"slug": "prova_due", "micro": 1, "deroga": "prova"}], 0)
+    _book(lab, "2024-02-01", [{"slug": "prova_due", "micro": 1}], 0)
     vero = modello._gira
 
     def rotto(conn, voce, forza, dati):
@@ -198,7 +198,7 @@ def test_il_confronto_in_avanti_c_e_solo_per_chi_ha_un_oos_e_il_book_non_lo_vede
     _finto(monkeypatch, [T1])
     modello.aggiorna(lab)
     (mp,) = [m["modello_id"] for m in modello.panchina(lab)]
-    monkeypatch.setattr(impostazioni, "ultima", lambda c, t: {"versione": 1, "corpo": {"destinazioni": {}}})
+    monkeypatch.setattr(impostazioni, "ultima", lambda c, t, k=None: {"versione": 1, "corpo": {"destinazioni": {}}})
 
     def senza(*a, **k):
         raise dal_vivo.SenzaBase("prova_run: nessun OOS di riferimento")
@@ -209,7 +209,7 @@ def test_il_confronto_in_avanti_c_e_solo_per_chi_ha_un_oos_e_il_book_non_lo_vede
          "riepilogo": {"vivo": {"netto": 5.0}}, "finestre": [{"n": 20, "vivo": 5.0, "percentile": 40.0}],
          "finestra": {"n": 20}, "drawdown": {"attuale": 0.0}, "ventaglio": {"percentile": 55.0}}
     monkeypatch.setattr(dal_vivo, "calcola", lambda *a, **k: dict(x))
-    assert dal_vivo.aggiorna(lab) == [{"slug": "prova_run", "stato": "rodaggio", "errore": None, "tipo": "panchina"}]
+    assert dal_vivo.aggiorna(lab) == [{"slug": "prova_run", "prop": "", "stato": "rodaggio", "errore": None, "tipo": "panchina"}]
     assert dal_vivo.aggiorna(lab) == []                                   # stesso giro, stesso perimetro: non si rifà
     r = dal_vivo.per_modelli(lab, [mp])[mp]
     assert r["stato"] == "rodaggio" and r["finestra"]["percentile"] == 40.0 and r["ventaglio"] == 55.0 and "dettagli" not in r

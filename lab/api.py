@@ -12,15 +12,20 @@ Fase 2, impostazioni versionate (perimetro, pipeline, verifiche, prop_eval, prop
     GET  /api/impostazioni/{tipo}/versioni    la storia
     GET  /api/impostazioni/{tipo}/diff        cosa cambia fra due versioni (?da=&a=, default l'ultima e quella prima)
     POST /api/impostazioni/{tipo}             solo Mario: {corpo, nota, base_versione} -> la versione successiva
+    Il book ha una catena per prop: GET/diff/versioni vogliono ?chiave=<prop>; POST la prende da corpo.prop
+    (base_versione: l'ultima di quella prop, 0 per il primo book). GET /api/impostazioni lo elenca con `libri`.
+    GET  /api/book                            solo mario: le prop di prop_eval, ognuna con il suo book o nessuno
+    GET  /api/book/{prop}                     solo mario: il book della prop, con il t IS e OOS di ogni voce e le soglie
 
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/regole                                          le regole in vigore: versioni, regole fisse, soglie, prop
     GET  /api/strategie                                       elenco con passo, uccisa, ferma e i numeri (?catena=)
     PUT  /api/strategie/{slug}/versione {nome?, sessione?, fuso?, nota?}   solo mario: la scheda della versione
-    GET  /api/destinazioni/{prop|live}                       solo mario: le versioni con lo stato per destinazione
-    GET  /api/destinazioni/{dest}/prove[?slug=]              solo mario: le prove d'ingresso (GET .../prove/{id}: il testo)
-    POST /api/destinazioni/{dest}/{slug}/prova {micro?, dal?, al?}   solo mario: la prova d'ingresso contro il book
-    POST /api/destinazioni/{dest}/{slug}/esclusione {esclusa, nota}  solo mario: esclude o riammette
+    GET  /api/destinazioni/live                              solo mario: le versioni con lo stato per il live
+    GET  /api/destinazioni/{dest}/prove[?slug=]              solo mario: le prove d'ingresso (GET .../prove/{id}: il testo;
+                                                             per la prop sono la sola storia, dal 17/12/2026 niente di nuovo)
+    POST /api/destinazioni/live/{slug}/prova {micro?}        solo mario: la prova d'ingresso live (per la prop: 422)
+    POST /api/destinazioni/live/{slug}/esclusione {esclusa, nota}  solo mario: esclude o riammette (per la prop: 422)
     GET  /api/conti[?destinazione=prop|live]                 solo mario: i conti, con i totali
     GET  /api/conti/{id}                                     solo mario: le versioni e i file
     GET  /api/conti/{id}/file/{file_id}                      solo mario: un file (dashboard, ordini, log, report)
@@ -36,7 +41,8 @@ Dal 02/12/2026 una strategia non ha uno stato di giudizio (niente VALIDATED, LIV
 costruzione finisce all'OOS; dove gira lo dicono i tab Prop e Live.
 Strategie e versioni (01/12/2026): una riga del Lab è una VERSIONE; la STRATEGIA è la radice della sua famiglia
 (madre). Elenco e dettaglio hanno `versione`: strategia, nome, grafico (simbolo, timeframe, sessione, fuso) e input.
-Il book di una prop è l'impostazione `book` (prop, deciso_il, attivo_dal, strategie: [{slug, micro}]).
+Il book di una prop è l'impostazione `book` (prop, deciso_il, attivo_dal, strategie: [{slug, micro}]): una catena
+di versioni per ogni prop, a scelta di Mario.
 
 Il simulatore delle prop (mario e giudice; lab/simulatore.py, in background come le run):
     POST /api/simulazioni {strategie: [{slug, report_id?, micro?}], micro?, prop?, dal?, al?, n_sim?,
@@ -111,7 +117,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti
+from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -234,6 +240,13 @@ def eventi(r: Ruolo, c: Conn,
 Tipo = Annotated[str, Path(description=" | ".join(TIPI))]
 
 
+def _chiave(tipo: str, chiave: str | None) -> str | None:
+    """La prop per i tipi con una catena per prop (book); per gli altri nessuna."""
+    if tipo in impostazioni.CON_CHIAVE and not chiave:
+        raise HTTPException(422, {"errore": "chiave", "dettagli": f"{tipo}: serve ?chiave=<prop> (una catena per prop)"})
+    return chiave if tipo in impostazioni.CON_CHIAVE else None
+
+
 def _tipo(tipo: str) -> str:
     if tipo not in TIPI:
         raise HTTPException(404, f"tipo sconosciuto: {tipo!r}; i tipi sono {sorted(TIPI)}")
@@ -264,6 +277,13 @@ Numeri = Annotated[str, Depends(permessi("mario", "giudice"))]        # report e
 def impostazioni_tutte(r: Ruolo, c: Conn):
     out = []
     for t in TIPI:
+        if t in impostazioni.CON_CHIAVE:           # una catena per prop: l'elenco delle prop con la loro ultima versione
+            libri = impostazioni.libri(c)
+            ult = max(libri.values(), key=lambda u: u["creata_il"], default=None)
+            out.append({"tipo": t, "versione": None, "libri": {k: u["versione"] for k, u in libri.items()},
+                        "creata_il": ult["creata_il"] if ult else None, "autore": ult["autore"] if ult else None,
+                        "nota": ult["nota"] if ult else None, "superata_da": None})
+            continue
         u = impostazioni.ultima(c, t)
         out.append({"tipo": t, "versione": u["versione"] if u else None,
                     "creata_il": u["creata_il"] if u else None, "autore": u["autore"] if u else None,
@@ -273,34 +293,36 @@ def impostazioni_tutte(r: Ruolo, c: Conn):
 
 @app.get("/api/impostazioni/{tipo}")
 def impostazione(r: Ruolo, c: Conn, tipo: Tipo, versione: Annotated[int | None, Query(ge=1)] = None,
-                 testo: bool = False):
+                 testo: bool = False, chiave: str | None = None):
     _tipo(tipo)
+    k = _chiave(tipo, chiave)
     if versione is None:
-        u = impostazioni.ultima(c, tipo)
-        rec = impostazioni.versione(c, tipo, u["versione"], con_testo=testo) if u else None
+        u = impostazioni.ultima(c, tipo, k)
+        rec = impostazioni.versione(c, tipo, u["versione"], con_testo=testo, chiave=k) if u else None
     else:
-        rec = impostazioni.versione(c, tipo, versione, con_testo=testo)
+        rec = impostazioni.versione(c, tipo, versione, con_testo=testo, chiave=k)
     if rec is None:
         raise HTTPException(404, f"{tipo}: nessuna versione" + (f" {versione}" if versione else ""))
     return rec
 
 
 @app.get("/api/impostazioni/{tipo}/versioni")
-def impostazione_versioni(r: Ruolo, c: Conn, tipo: Tipo):
-    return {"tipo": _tipo(tipo), "versioni": impostazioni.storia(c, tipo)}
+def impostazione_versioni(r: Ruolo, c: Conn, tipo: Tipo, chiave: str | None = None):
+    return {"tipo": _tipo(tipo), "versioni": impostazioni.storia(c, tipo, _chiave(tipo, chiave))}
 
 
 @app.get("/api/impostazioni/{tipo}/diff")
 def impostazione_diff(r: Ruolo, c: Conn, tipo: Tipo, da: Annotated[int | None, Query(ge=1)] = None,
-                      a: Annotated[int | None, Query(ge=1)] = None):
+                      a: Annotated[int | None, Query(ge=1)] = None, chiave: str | None = None):
     _tipo(tipo)
-    u = impostazioni.ultima(c, tipo)
+    k = _chiave(tipo, chiave)
+    u = impostazioni.ultima(c, tipo, k)
     if u is None:
         raise HTTPException(404, f"{tipo}: nessuna versione")
     a = a or u["versione"]
     da = da if da is not None else a - 1                  # da = 0: la prima versione contro il vuoto
-    vb = impostazioni.versione(c, tipo, a)
-    va = impostazioni.versione(c, tipo, da) if da >= 1 else None
+    vb = impostazioni.versione(c, tipo, a, chiave=k)
+    va = impostazioni.versione(c, tipo, da, chiave=k) if da >= 1 else None
     if vb is None or (da >= 1 and va is None):
         raise HTTPException(404, f"{tipo}: versione inesistente")
     return {"tipo": tipo, "da": da or None, "a": a,
@@ -326,6 +348,18 @@ def impostazione_salva(r: Annotated[str, Depends(solo_mario)], c: Conn, tipo: Ti
         raise HTTPException(422, {"errore": "riferimento", "dettagli": str(e)}) from None
     except (impostazioni.Conflitto, impostazioni.NessunCambiamento, impostazioni.CatenaRotta) as e:
         raise HTTPException(409, {"errore": type(e).__name__, "dettagli": str(e)}) from None
+
+
+# ---------------------------------------------------------------- i book delle prop (17/12/2026)
+
+@app.get("/api/book")
+def book_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn):
+    return _esegui(book.elenco, c)
+
+
+@app.get("/api/book/{prop}")
+def book_prop(r: Annotated[str, Depends(solo_mario)], c: Conn, prop: str):
+    return _esegui(book.vista, c, prop)
 
 
 # ---------------------------------------------------------------- strategie (fase 3)
@@ -550,7 +584,7 @@ def modello_elenco(r: Numeri, c: Conn):
 
 @app.get("/api/dal-vivo/{destinazione}")
 def dal_vivo_elenco(destinazione: str, r: Numeri, c: Conn):
-    """Il dal vivo contro il backtest (fase 3): lo stato e i numeri di ogni strategia del book in vigore."""
+    """Il dal vivo contro il backtest (fase 3): lo stato e i numeri di ogni strategia nel book di ogni prop."""
     if destinazione != "prop":
         raise HTTPException(404, "per ora solo la prop: il portafoglio live non c'è ancora")
     return dal_vivo.elenco(c, destinazione)

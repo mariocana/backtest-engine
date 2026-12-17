@@ -17,7 +17,7 @@ Python nel motore (lab/paperlab_genoma.py) su NQ, ES, GC e CL, e li fa girare in
   e la finestra del paper. L'idea la crea Mario (o /lab) e riparte da s1; COLLEGA mette sull'idea il numero di
   genomi provati, che entra nel k della famiglia (lab/verdetti.k_famiglia). I trade in paper non vanno mai in
   report, modello, dal vivo, simulatore o prove d'ingresso.
-- I trade sono per 1 contratto, crudi; le metriche sono per 1 micro con la commissione del micro della prop del book
+- I trade sono per 1 contratto, crudi; le metriche sono per 1 micro con la commissione del micro di commissioni_base
   e lo slippage del perimetro.
 
 Tabelle: lab/migrazioni/021_paperlab.sql. Il giro gira nel processo separato delle run (tipo "paperlab").
@@ -193,14 +193,15 @@ def incrocio(rng: random.Random, a: dict, b: dict) -> dict:
 # ---------------------------------------------------------------- i conti, puri
 
 def costo_micro(conn: psycopg.Connection, mercato: str) -> float:
-    """Commissione del micro della prop del book + slippage del perimetro (andata e ritorno), per 1 micro."""
+    """Commissione del micro da commissioni_base + slippage del perimetro (andata e ritorno), per 1 micro. Senza
+    commissioni_base (nessuna semina) la commissione del mercato."""
     m = MERCATI[mercato]
-    bk, pe = impostazioni.ultima(conn, "book"), impostazioni.ultima(conn, "prop_eval")
+    cb = impostazioni.ultima(conn, "commissioni_base")
     comm = 2 * m["comm_lato"] / 10
-    if bk and pe and bk["corpo"]["prop"] in pe["corpo"]["programmi"]:
-        prop = pe["corpo"]["programmi"][bk["corpo"]["prop"]]
+    if cb:
         micro = simulatore.MICRO_DI.get(mercato)
-        comm = (prop.get("comm_rt") or {}).get(micro, prop["comm_micro_rt"]) if micro else prop["comm_micro_rt"]
+        comm = (cb["corpo"].get("comm_rt") or {}).get(micro, cb["corpo"]["comm_micro_rt"]) if micro \
+            else cb["corpo"]["comm_micro_rt"]
     _, tick_di = simulatore.tick_perimetro(conn)
     return round(comm + 2 * (tick_di(mercato) or 0) * m["tick"] * m["punto"] / 10, 4)
 

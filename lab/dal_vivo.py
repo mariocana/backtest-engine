@@ -1,10 +1,10 @@
 """Il dal vivo contro il backtest (fase 3 del piano del live, decisione f del 09/12/2026).
 
-Per ogni strategia del book in vigore, i trade del modello in avanti (lab/modello.py) contro i percorsi ricampionati
+Per ogni strategia del book di ogni prop (dal 17/12/2026 ogni prop ha il suo book), i trade del modello in avanti (lab/modello.py) contro i percorsi ricampionati
 del suo OOS, lo stesso della prova d'ingresso (ingressi._oos_e_is):
 
 - **Base comune, per 1 micro:** i costi della prop del book e lo slippage del perimetro, come il simulatore
-  (simulatore._costi). OOS di MultiCharts: (profitto per contratto + commissione del report) / 10 − costo del micro.
+  (simulatore._costi). Fuori dai book (panchina): i costi di `commissioni_base`. OOS di MultiCharts: (profitto per contratto + commissione del report) / 10 − costo del micro.
   Modello: punti × valore del punto / 10 − costo del micro.
 - **Ultimi N trade** (10, 20, 30, 50, 100, solo se ci sono): la somma dal vivo contro le somme di N trade consecutivi
   dei percorsi (blocchi di `blocco_trade` trade consecutivi dell'OOS), con il 5°, la mediana, il 95° e il percentile.
@@ -24,10 +24,10 @@ Tabella: lab/migrazioni/018_dal_vivo.sql. Si calcola dopo ogni giro del modello,
 **In avanti contro il backtest, anche fuori dal book** (15/12/2026): lo stesso confronto si calcola per ogni modello di
 panchina (strategie e idee) che ha un OOS di riferimento, cioè quello che `ingressi._oos_e_is` dà per il book:
 giudicato valido nel Lab, o il rappresentativo dello storico. Senza OOS non c'è confronto (niente riga, e il desk mette
-un trattino). Base comune, soglie e percorsi sono quelli del book: i costi della prop del book in vigore e le soglie
+un trattino). Base comune, soglie e percorsi sono quelli del book, ma i costi sono quelli di `commissioni_base` e le soglie
 `stati` della prop, che sono percentili dell'OOS della strategia stessa, quindi non dipendono dalla strategia. Le righe
-fuori dal book stanno nella stessa tabella (destinazione 'prop') ma `elenco` e `_attuali`, che leggono solo il book
-e alimentano la sentinella e i conti, non le vedono. I genomi del Paperlab non hanno OOS: nessun confronto.
+fuori dal book stanno nella stessa tabella (destinazione 'prop', colonna `prop` vuota, in `book_versione` la versione
+di commissioni_base) ma `elenco` e `_attuali`, che leggono solo i book e alimentano i conti, non le vedono. I genomi del Paperlab non hanno OOS: nessun confronto.
 """
 from __future__ import annotations
 
@@ -54,7 +54,7 @@ QUANTILI_VENTAGLIO = (5, 25, 50, 75, 95)
 
 
 class SenzaBase(Exception):
-    """Manca qualcosa per il confronto (OOS, prop del book, costi)."""
+    """Manca qualcosa per il confronto (OOS, costi della prop o commissioni_base)."""
 
 
 # ------------------------------------------------------------------ statistica
@@ -253,20 +253,23 @@ def base(conn: psycopg.Connection, slug: str, prop: dict, tick_di) -> dict:
             "giorni_oos": giorni, "costo_micro": c_mic, "avviso": avviso}
 
 
-def _attuali(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
-    """[(voce, modello_id, ultimo giro buono)] delle strategie nel book in vigore."""
+def _attuali(conn: psycopg.Connection) -> list[tuple[str, dict, int, dict]]:
+    """[(prop, voce, modello_id, ultimo giro buono)] delle strategie nel book in vigore di ogni prop. Il modello è uno
+    per strategia (copre tutti i book): la voce dice da quando la strategia sta nel book di quella prop."""
     out = []
-    for v in modello.voci(conn):
-        if v["fino"] is not None:
-            continue
-        r = conn.execute("SELECT id FROM modello WHERE slug = %s AND dal = %s AND tipo = 'book' "
-                         "ORDER BY codice_versione DESC LIMIT 1",
-                         (v["slug"], v["dal"])).fetchone()
-        if r is None:
-            continue
-        g = modello._ultimo_giro(conn, r[0], solo_buoni=True)
-        if g and g["al"]:
-            out.append((v, r[0], g))
+    aperti = {v["slug"]: v["dal"] for v in modello.voci(conn) if v["fino"] is None}
+    for prop, vs in modello.voci_per_prop(conn).items():
+        for v in vs:
+            if v["fino"] is not None or v["slug"] not in aperti:
+                continue
+            r = conn.execute("SELECT id FROM modello WHERE slug = %s AND dal = %s AND tipo = 'book' "
+                             "ORDER BY codice_versione DESC LIMIT 1",
+                             (v["slug"], aperti[v["slug"]])).fetchone()
+            if r is None:
+                continue
+            g = modello._ultimo_giro(conn, r[0], solo_buoni=True)
+            if g and g["al"]:
+                out.append((prop, v, r[0], g))
     return out
 
 
@@ -282,78 +285,106 @@ def _in_panchina(conn: psycopg.Connection) -> list[tuple[dict, int, dict]]:
     return out
 
 
-def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dict, bk: dict) -> dict:
-    prop = (impostazioni.ultima(conn, "prop_eval") or {}).get("corpo", {}).get("programmi", {}).get(bk["corpo"]["prop"])
-    if prop is None:
-        raise SenzaBase(f"la prop del book {bk['corpo']['prop']!r} non è in prop_eval")
+def _costi_di(conn: psycopg.Connection, prop: str) -> tuple[dict, str]:
+    """(i costi del micro, da dove vengono). Dentro un book: quelli della prop del book (prop_eval). Fuori da un
+    book (prop ''): commissioni_base."""
+    if prop:
+        p = (impostazioni.ultima(conn, "prop_eval") or {}).get("corpo", {}).get("programmi", {}).get(prop)
+        if p is None:
+            raise SenzaBase(f"la prop del book {prop!r} non è in prop_eval")
+        return p, f"la prop {prop}"
+    cb = impostazioni.ultima(conn, "commissioni_base")
+    if cb is None:
+        raise SenzaBase("mancano le commissioni_base (impostazione): lancia lab.semina")
+    return cb["corpo"], "commissioni_base"
+
+
+def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dict, prop: str,
+            versione: int, bk: dict | None = None) -> dict:
+    """Il confronto di una strategia. prop: la prop del book che la contiene ('' fuori dai book); versione: quella del
+    book di quella prop, o di commissioni_base fuori dai book. bk: il corpo del book (per i micro)."""
+    costi, _da = _costi_di(conn, prop)
     pm = impostazioni.modello(conn, "perimetro", per["versione"])
-    b = base(conn, voce["slug"], prop, pm.slippage)
+    b = base(conn, voce["slug"], costi, pm.slippage)
     punto = conn.execute("SELECT motore->>'punto' FROM modello WHERE id = %s", (mid,)).fetchone()[0]
-    tr = sorted(modello.trade(conn, giro["id"]), key=lambda t: t["t_out"])
+    # il modello di una strategia in due book parte dal primo: il dal vivo di una prop conta da quando è nel suo
+    tr = sorted((t for t in modello.trade(conn, giro["id"]) if t["t_out"][:10] >= voce["dal"]),
+                key=lambda t: t["t_out"])
     vivo = [(t["t_out"], t["punti"] / (t["qta"] or 1) * float(punto) / 10 - b["costo_micro"]) for t in tr]
     st = (per["corpo"]["destinazioni"].get("prop") or {}).get("stati")
     giorni = _feriali(dt.date.fromisoformat(voce["dal"]), dt.date.fromisoformat(giro["al"]))
-    out = confronta(vivo, b["oos"], giorni, b["giorni_oos"], st, _seme(mid, giro["id"], per["versione"], bk["versione"]))
+    # il seme non ha la prop: lo stesso giro e la stessa versione danno gli stessi percorsi, come prima dei book per prop
+    out = confronta(vivo, b["oos"], giorni, b["giorni_oos"], st, _seme(mid, giro["id"], per["versione"], versione))
     out.update(slug=voce["slug"], dal=voce["dal"], al=giro["al"], oos={k: b[k] for k in (
-        "report_id", "nome_file", "fonte", "costo_micro", "avviso")}, prop=bk["corpo"]["prop"],
-        micro_nel_book=next((x["micro"] for x in bk["corpo"]["strategie"] if x["slug"] == voce["slug"]), None))
+        "report_id", "nome_file", "fonte", "costo_micro", "avviso")}, prop=prop,
+        costi_da=_da, micro_nel_book=next((x["micro"] for x in (bk or {}).get("strategie", [])
+                                           if x["slug"] == voce["slug"]), None))
     return out
 
 
 def aggiorna(conn: psycopg.Connection) -> list[dict]:
-    """Gli stati mancanti per (giro, perimetro, book) delle strategie del book in vigore."""
-    per, bk = impostazioni.ultima(conn, "perimetro"), impostazioni.ultima(conn, "book")
-    if per is None or bk is None:
+    """Gli stati mancanti per (giro, perimetro, prop, versione del book) delle strategie nel book di ogni prop; fuori dai
+    book (panchina), per (giro, perimetro, versione di commissioni_base)."""
+    per = impostazioni.ultima(conn, "perimetro")
+    if per is None:
         return []
+    libri = impostazioni.libri(conn)
+    cb = impostazioni.ultima(conn, "commissioni_base")
+    lavori = [(prop, libri[prop]["versione"], libri[prop]["corpo"], x, False) for prop, *x in _attuali(conn)]
+    if cb is not None:
+        lavori += [("", cb["versione"], None, list(x), True) for x in _in_panchina(conn)]
     fatti = []
-    for fuori, (voce, mid, giro) in [(False, x) for x in _attuali(conn)] + [(True, x) for x in _in_panchina(conn)]:
+    for prop, versione, bk, (voce, mid, giro), fuori in lavori:
         if conn.execute("SELECT 1 FROM stato_dal_vivo WHERE destinazione = 'prop' AND giro_id = %s AND "
-                        "perimetro_versione = %s AND book_versione = %s",
-                        (giro["id"], per["versione"], bk["versione"])).fetchone():
+                        "perimetro_versione = %s AND prop = %s AND book_versione = %s",
+                        (giro["id"], per["versione"], prop, versione)).fetchone():
             continue
         try:
-            d = calcola(conn, voce, mid, giro, per, bk)
+            d = calcola(conn, voce, mid, giro, per, prop, versione, bk)
         except SenzaBase as e:
             if fuori:                       # fuori dal book senza OOS non c'è confronto: niente riga, un trattino
                 continue
-            d = {"slug": voce["slug"], "errore": str(e), "trade": 0, "stato": None}
+            d = {"slug": voce["slug"], "errore": str(e), "trade": 0, "stato": None, "prop": prop}
         except Exception as e:              # noqa: BLE001 - un modello di panchina non ferma il book né gli altri
             if not fuori:
                 raise
             log.warning("in avanti contro il backtest, %s: %s", voce["slug"], e)
             continue
-        conn.execute("INSERT INTO stato_dal_vivo (destinazione, modello_id, giro_id, perimetro_versione, book_versione, "
-                     "stato, trade, dettagli) VALUES ('prop',%s,%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
-                     (mid, giro["id"], per["versione"], bk["versione"], d.get("stato"), d.get("trade", 0),
+        conn.execute("INSERT INTO stato_dal_vivo (destinazione, modello_id, giro_id, perimetro_versione, prop, "
+                     "book_versione, stato, trade, dettagli) VALUES ('prop',%s,%s,%s,%s,%s,%s,%s,%s) "
+                     "ON CONFLICT DO NOTHING",
+                     (mid, giro["id"], per["versione"], prop, versione, d.get("stato"), d.get("trade", 0),
                       json.dumps(d)))
-        fatti.append({"slug": voce["slug"], "stato": d.get("stato"), "errore": d.get("errore"),
+        fatti.append({"slug": voce["slug"], "prop": prop, "stato": d.get("stato"), "errore": d.get("errore"),
                       **({"tipo": "panchina"} if fuori else {})})
     return fatti
 
 
 def elenco(conn: psycopg.Connection, destinazione: str = "prop") -> dict:
-    """L'ultimo stato di ogni strategia del book in vigore, con i dettagli, e quello di prima (se è cambiato)."""
-    per, bk = impostazioni.ultima(conn, "perimetro"), impostazioni.ultima(conn, "book")
+    """L'ultimo stato di ogni strategia nel book di ogni prop (una riga per strategia e prop), con i dettagli, e quello
+    di prima (se è cambiato)."""
+    per = impostazioni.ultima(conn, "perimetro")
     out = []
-    for voce, mid, giro in _attuali(conn):
+    for prop, voce, mid, giro in _attuali(conn):
         righe = conn.execute("SELECT id, stato, perimetro_versione, book_versione, giro_id, dettagli, creato_il "
-                             "FROM stato_dal_vivo WHERE destinazione = %s AND modello_id = %s ORDER BY id DESC LIMIT 2",
-                             (destinazione, mid)).fetchall()
+                             "FROM stato_dal_vivo WHERE destinazione = %s AND modello_id = %s AND prop = %s "
+                             "ORDER BY id DESC LIMIT 2", (destinazione, mid, prop)).fetchall()
         if not righe:
-            out.append({"slug": voce["slug"], "dal": voce["dal"], "stato": None, "dettagli": None})
+            out.append({"slug": voce["slug"], "prop": prop, "dal": voce["dal"], "stato": None, "dettagli": None})
             continue
         r = righe[0]
-        out.append({"slug": voce["slug"], "dal": voce["dal"], "id": r[0], "stato": r[1], "perimetro_versione": r[2],
-                    "book_versione": r[3], "giro_id": r[4], "dettagli": r[5], "il": r[6].isoformat(),
-                    "prima": righe[1][1] if len(righe) > 1 else None})
+        out.append({"slug": voce["slug"], "prop": prop, "dal": voce["dal"], "id": r[0], "stato": r[1],
+                    "perimetro_versione": r[2], "book_versione": r[3], "giro_id": r[4], "dettagli": r[5],
+                    "il": r[6].isoformat(), "prima": righe[1][1] if len(righe) > 1 else None})
     soglie = (per["corpo"]["destinazioni"].get(destinazione) or {}).get("stati") if per else None
     return {"destinazione": destinazione, "perimetro_versione": per and per["versione"],
-            "book_versione": bk and bk["versione"], "soglie": soglie, "strategie": out}
+            "libri": {k: v["versione"] for k, v in impostazioni.libri(conn).items()},
+            "soglie": soglie, "strategie": out}
 
 
 def _riga(r: tuple) -> dict:
     return {"id": r[0], "stato": r[1], "giro_id": r[2], "perimetro_versione": r[3], "book_versione": r[4],
-            "dettagli": r[5], "il": r[6].isoformat()}
+            "dettagli": r[5], "il": r[6].isoformat(), "prop": r[7]}
 
 
 def per_modelli(conn: psycopg.Connection, mids: list[int], con_dettagli: bool = False) -> dict[int, dict]:
@@ -362,16 +393,16 @@ def per_modelli(conn: psycopg.Connection, mids: list[int], con_dettagli: bool = 
     chi non ha un OOS non c'è."""
     out: dict[int, dict] = {}
     for mid in mids:
-        righe = conn.execute("SELECT id, stato, giro_id, perimetro_versione, book_versione, dettagli, creato_il "
+        righe = conn.execute("SELECT id, stato, giro_id, perimetro_versione, book_versione, dettagli, creato_il, prop "
                              "FROM stato_dal_vivo WHERE destinazione = 'prop' AND modello_id = %s "
-                             "ORDER BY id DESC LIMIT 2", (mid,)).fetchall()
+                             "ORDER BY id DESC LIMIT 40", (mid,)).fetchall()
         if not righe:
             continue
         r = _riga(righe[0])
         x = r.pop("dettagli")
         if x.get("errore"):
             continue
-        r["prima"] = righe[1][1] if len(righe) > 1 else None
+        r["prima"] = next((x[1] for x in righe[1:] if x[7] == righe[0][7]), None)     # lo stato di prima, della stessa prop
         if con_dettagli:
             r["dettagli"] = x
         else:

@@ -14,7 +14,7 @@ con le soglie di verifica_live (non bozza) e del perimetro. Decisioni di Mario d
 - **la robustezza** della fase 6 è informativa, come nel tab della versione;
 - **il forward** non si misura finché non ci sono i conti (fase 2): lo dice un avviso.
 
-Il P&L per micro usa il costo del micro della prop del book (prop_eval) più lo slippage del perimetro, come la
+Il P&L per micro usa il costo del micro di commissioni_base più lo slippage del perimetro, come la
 fase 3: le commissioni del proprio broker il Lab non le conosce.
 """
 from __future__ import annotations
@@ -142,14 +142,15 @@ def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float]
 
 
 def ultimo_dal_vivo(conn, slug: str, destinazione: str) -> dict | None:
-    """L'ultimo stato dal vivo della versione, solo se è nel book in vigore: una versione uscita dal book non ha più un
-    dal vivo che si aggiorna, e il suo ultimo stato non vale."""
+    """L'ultimo stato dal vivo della versione, solo se è nel book di una prop: una versione uscita dai book non ha più
+    un dal vivo che si aggiorna, e il suo ultimo stato non vale. In più book, quello calcolato più di recente."""
     from lab import dal_vivo
-    x = next((v for v in dal_vivo.elenco(conn, destinazione)["strategie"] if v["slug"] == slug), None)
+    x = max((v for v in dal_vivo.elenco(conn, destinazione)["strategie"] if v["slug"] == slug and v.get("il")),
+            key=lambda v: v["il"], default=None)
     if x is None or x["stato"] is None:
         return None
     return {"stato": x["stato"], "trade": x.get("dettagli", {}).get("trade") if x.get("dettagli") else None,
-            "il": x.get("il"), "book_versione": x.get("book_versione")}
+            "il": x.get("il"), "book_versione": x.get("book_versione"), "prop": x.get("prop")}
 
 
 def frazione(vl: dict, scalino: int) -> float:
@@ -191,11 +192,10 @@ def prova(conn: psycopg.Connection, slug: str, autore: str, micro: float = 1.0) 
         if soglia_oos["mancano"]:
             raise Rifiutata(f"{slug}: IS e OOS non superano le soglie del perimetro v{per_v} per il live: "
                             + "; ".join(soglia_oos["mancano"]))
-        bk = impostazioni.ultima(conn, "book")
-        pe = impostazioni.ultima(conn, "prop_eval")
-        if bk is None or pe is None or bk["corpo"]["prop"] not in pe["corpo"]["programmi"]:
-            raise Rifiutata("serve il book e la sua prop in prop_eval: il costo del micro viene da lì")
-        prop = pe["corpo"]["programmi"][bk["corpo"]["prop"]]
+        cb = impostazioni.ultima(conn, "commissioni_base")
+        if cb is None:
+            raise Rifiutata("servono le commissioni_base (impostazione): il costo del micro viene da lì. Lancia lab.semina")
+        prop = cb["corpo"]
         avvisi = []
 
         # 1. lo spessore dell'edge, sull'IS
@@ -251,13 +251,13 @@ def prova(conn: psycopg.Connection, slug: str, autore: str, micro: float = 1.0) 
         output = _testo(slug, esito, metriche, conto)
         sims = ingressi.simulazioni_con(conn, slug, "live")
         opzioni = {"micro": micro, "oos_report_id": oos, "is_report_id": is_, "portafoglio": usati,
-                   "prop_costi": bk["corpo"]["prop"], "perimetro_versione": per_v}
+                   "costi_da": f"commissioni_base v{cb['versione']}", "perimetro_versione": per_v}
         (iid,) = conn.execute(
             "INSERT INTO ingresso (destinazione, slug, book_versione, esito, via, micro, opzioni, metriche, avvisi, "
             "output, verifica_versione, prop_eval_versione, giudici, simulazioni_prima, autore) "
             "VALUES ('live',%s,%s,%s,NULL,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
             (slug, pv, esito, micro, json.dumps(opzioni), json.dumps(_pulisci(metriche)), json.dumps(avvisi), output,
-             vl["versione"], pe["versione"], json.dumps(giudice.sha_giudici()), sims, autore)).fetchone()
+             vl["versione"], None, json.dumps(giudice.sha_giudici()), sims, autore)).fetchone()
         catena.aggiungi(conn, s["catena"], "ingresso", {"idea": slug, "destinazione": "live", "ingresso_id": iid,
                                                        "book_versione": pv, "esito": esito})
     return ingressi.prova(conn, iid)

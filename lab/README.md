@@ -11,9 +11,10 @@ scritto *superato*. Oggi il Lab è così:
   se i preliminari tornano, nessuna soglia di edge; l'OOS si guarda una volta). Le versioni di una strategia sono le
   righe della stessa famiglia. Una strategia non ha uno stato di giudizio: restano il passo, i verdetti s1/IS/OOS,
   i numeri; la uccide solo Mario.
-- **Le destinazioni** (tab Prop e Live del desk): per ogni versione uno stato calcolato (esclusa, attiva, pronta,
-  non entra, da riprovare, da provare) dalla **prova d'ingresso** contro il book in vigore e dalle esclusioni. Il
-  book è l'impostazione `book`: una versione nuova ci entra con una prova passata o una deroga.
+- **I book delle prop** (tab Prop del desk, dal 17/12/2026): ogni prop di `prop_eval` può avere il suo book,
+  l'impostazione `book` con una catena di versioni per prop; si cambia senza prove né deroghe («Un book per ogni
+  prop»). **Le destinazioni** per il live (tab Live): per ogni versione uno stato calcolato (esclusa, attiva,
+  pronta, non entra, da riprovare, da provare) dalla **prova d'ingresso** contro il portafoglio e dalle esclusioni.
 - **Il simulatore** delle prop: combinazioni di versioni, micro e prop; non decide niente, si conta.
 - **I conti** (eval, funded, live): nel Lab, versionati, con i file; catena `conti`, solo Mario.
 - **La sentinella** (`live-sentinel`, sul VPS): il Lab le manda le regole dei conti aperti e ne importa il diario;
@@ -522,6 +523,12 @@ DEBUNKED (uccisa).
 
 ## Le destinazioni: prova d'ingresso, esclusioni, blocco morbido (02/12/2026)
 
+> **Dal 17/12/2026 questa sezione vale solo per il live.** La prop non ha più prove d'ingresso, stati delle
+> versioni, esclusioni né blocco morbido: ogni prop ha il suo book (sezione «Un book per ogni prop», in fondo). Le
+> prove prop già scritte restano nella tabella `ingresso` come storia (`GET .../prove` le legge ancora); le altre
+> API della prop rispondono 422. Il calcolo di via A e gate marginale è in `lab/verifica_book.py`, senza scrivere
+> niente, per la fase 2.
+
 `lab/ingressi.py`, migrazione 012. Ogni destinazione (`prop`: il book di una prop; `live`: il portafoglio) dà a
 ogni versione viva con un OOS uno **stato suo, calcolato** (mai scritto a mano), in quest'ordine:
 - `esclusa`: Mario l'ha esclusa per quella destinazione, con una nota (tabella `esclusione`, vale l'ultima riga;
@@ -827,4 +834,32 @@ LAB_PG_BIN=~/.pgtools/lib/python3.12/site-packages/pgserver/pginstall/bin uv run
   tabella. Esiti, stati e limiti nel docstring.
 - **API (solo Mario):** `GET /api/conti/{id}/trade`.
 - **Conti di prova:** `prova: true` nel corpo del conto (un demo): guardato dalla sentinella, fuori da `totali`.
+
+## Un book per ogni prop (17/12/2026)
+
+Decisione di Mario: oggi un book solo valeva per tutte le prop; ora **ogni prop ha il suo book**, creato solo per le
+prop che sceglie (le altre: «nessun book»). Ogni chiave di `prop_eval` è una prop, varianti comprese; una strategia può
+stare in più book.
+
+- **`impostazione.chiave`** (migrazione `023_book_per_prop.sql`): colonna *generata* dal corpo (per `book` è
+  `corpo.prop`, per gli altri tipi `''`), nella chiave primaria e nei vincoli di hash e prev. Una catena firmata per
+  prop, ognuna da v1, con il suo `base_versione`. Nessun UPDATE: il `raw` firmato delle versioni 1 e 2 (lucidflex_50k)
+  non cambia e `verifica()` passa su tutte le catene (`verifica(conn, "book")` senza chiave le controlla tutte).
+  `run` punta alla versione con la chiave (`impostazione_chiave`, sempre `''`). API: `GET /api/impostazioni/book?chiave=<prop>`
+  (anche `/versioni` e `/diff`), `POST` la prende da `corpo.prop`; `GET /api/impostazioni` elenca `libri`.
+- **Niente prove, stati, esclusioni, blocco morbido né deroga per la prop:** `VoceBook` è `{slug, micro}`; le funzioni
+  e le API della prop rispondono 422 (`ingressi.PROP_SENZA_PROVE`). Restano le tabelle `ingresso` ed `esclusione`.
+- **`lab/book.py`:** `GET /api/book` (le prop di `prop_eval` con il loro book) e `GET /api/book/{prop}`: le voci con
+  il **t dell'IS e dell'OOS** (`misura.misura` sui trade del report, per 1 contratto, con lo slippage del perimetro) e
+  le soglie del perimetro in vigore per la destinazione prop (`t_min`, `oos_t_min`): rosso nel desk se sotto. Client:
+  `book [PROP]`.
+- **`commissioni_base`** (nuova impostazione versionata, seme: i costi di `lucidflex_50k`, `lab.semina`): i costi del
+  micro per chi non sta in un book: seed del Paperlab, panchina e modello in avanti, in avanti contro il backtest fuori
+  dal book, live. Dentro un book valgono i costi della prop di quel book.
+- **Modello e dal vivo:** il modello in avanti resta uno per strategia (i trade in punti non dipendono dalla prop) e
+  copre i periodi in cui sta in almeno un book (`modello.voci`; `voci_per_prop` per ogni prop). `stato_dal_vivo.prop`
+  (`''` = fuori dai book, con in `book_versione` la versione di `commissioni_base`): il dal vivo di ogni prop conta i
+  trade dal giorno in cui la strategia è entrata nel *suo* book, con i costi della *sua* prop; il seme dei percorsi
+  non ha la prop.
+- **Conti:** un conto prop ricorda la versione del book della *sua* prop (`book_versione` nel corpo).
 

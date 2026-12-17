@@ -8,7 +8,7 @@ import openpyxl
 import pytest
 
 from lab import archivio
-from lab import catena, impostazioni, ingressi, strategie as st, verdetti as vd
+from lab import catena, impostazioni, ingressi, strategie as st, verdetti as vd, verifica_book
 from lab.semina import TRADING_LAB, semina
 
 MC = TRADING_LAB / "multicharts" / "strategies"
@@ -101,13 +101,11 @@ def test_la_verifica_prop_e_la_prova_d_ingresso(obo):
     _costruisci(conn, ids)
     assert ingressi._oos_e_is(conn, "obo") == (oos, ids["OBO_S2_IS_2020-2024.xlsx"])
     with pytest.raises(st.Rifiutata, match="nessun book"):
-        ingressi.prova_ingresso(conn, "prop", "obo", "mario")
+        verifica_book.calcola(conn, "obo", "lucidflex_50k")
     s = st.stato(conn, "obo")
     assert s["uccisa"] is None and s["cimitero"] is None and set(s["verdetti"]) == {"s1", "is", "oos"}
     st.uccidi(conn, "obo", "user", "non va bene per la prop, il live è lontano", "mario")
     assert st.stato(conn, "obo")["uccisa"]["passo"] == "user"
-    with pytest.raises(st.Rifiutata, match="uccisa"):
-        ingressi.prova_ingresso(conn, "prop", "obo", "mario")
 
 
 def test_l_esito_e_quello_dello_script(obo):
@@ -203,15 +201,15 @@ def test_obo_entra_nel_book_di_dpb(obo):
     _costruisci(conn, ids)
     impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
                                       "strategie": [{"slug": "dpb", "micro": 2}]}, "DPB da solo", "mario", 0)
-    gp = ingressi.prova_ingresso(conn, "prop", "obo", "mario")
-    assert gp["opzioni"]["book"] == [{"slug": "dpb", "report_id": dpb, "micro": 2}] and gp["opzioni"]["oos_report_id"] == oos
+    gp = verifica_book.calcola(conn, "obo", "lucidflex_50k")
+    assert gp["opzioni"]["book"] == [{"slug": "dpb", "report_id": dpb, "micro": 2}] and gp["opzioni"]["book_versione"] == 1 and gp["opzioni"]["oos_report_id"] == oos
     m = gp["metriche"]["book"]
     assert (gp["esito"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
         ("passa", "book", 3.2, 6.7, -1104.0)   # feriali (8/12/2026); il verdetto storico, a soli giorni con trade: 2.9 e 6.5
     assert gp["metriche"]["via_a"] is False and gp["metriche"]["trade_peggiore_ok"]
     assert gp["prop_eval_versione"] == 1 and gp["avvisi"] == []
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
-    assert {v["slug"]: v["stato"] for v in ingressi.versioni(conn, "prop")["versioni"]} == {"dpb": "attiva", "obo": "pronta"}
+    assert ingressi.prove(conn, "prop") == []                               # niente scritto: solo il calcolo
     assert set(st.stato(conn, "obo")["verdetti"]) == {"s1", "is", "oos"}    # la prova non è un verdetto
 
 
@@ -288,5 +286,3 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     assert r2["esito"] == "non ok" and r2["quota"] == 1.0 and abs(r2["scarto"]) > 0.10
     s = st.stato(conn, "sintetica")
     assert s["repliche"] == {"oos": "ok", "s1": "non ok"} and s["ferma"] == ["s1"]
-    with pytest.raises(st.Rifiutata, match="ferma"):                    # niente prova d'ingresso da ferma
-        ingressi.prova_ingresso(conn, "prop", "sintetica", "mario")

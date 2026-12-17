@@ -45,7 +45,8 @@ class RiferimentoMancante(ErroreImpostazioni):
 
 
 class SenzaProva(RiferimentoMancante):
-    """Il blocco morbido: una versione entra nel book senza prova d'ingresso passata e senza deroga."""
+    """Il blocco morbido: una versione entra nel portafoglio live senza prova d'ingresso passata e senza deroga.
+    (Per il book delle prop non c'è più dal 17/12/2026.)"""
 
 
 class CatenaRotta(ErroreImpostazioni):
@@ -84,42 +85,73 @@ def _record(r: tuple, con_testo: bool = False) -> dict:
     return out
 
 
-def _righe(conn: psycopg.Connection, tipo: str) -> list[tuple]:
-    return conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s ORDER BY versione",
-                        (tipo,)).fetchall()
+def _chiave(tipo: str, chiave: str | None) -> str:
+    """La catena dentro il tipo: per `book` è la prop (una catena per prop, ognuna da v1), per gli altri tipi ''."""
+    if tipo in CON_CHIAVE:
+        if not chiave:
+            raise ErroreImpostazioni(f"{tipo}: serve la prop (la chiave della catena)")
+        return chiave
+    if chiave:
+        raise ErroreImpostazioni(f"{tipo} non ha una chiave per prop")
+    return ""
 
 
-def ultima(conn: psycopg.Connection, tipo: str) -> dict | None:
+def _righe(conn: psycopg.Connection, tipo: str, chiave: str = "") -> list[tuple]:
+    return conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s AND chiave = %s ORDER BY versione",
+                        (tipo, chiave)).fetchall()
+
+
+def chiavi(conn: psycopg.Connection, tipo: str) -> list[str]:
+    """Le catene che esistono di un tipo con chiave: le prop che hanno un book."""
     _tipo(tipo)
-    r = conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s ORDER BY versione DESC LIMIT 1",
-                     (tipo,)).fetchone()
+    return [r[0] for r in conn.execute("SELECT DISTINCT chiave FROM impostazione WHERE tipo = %s ORDER BY chiave",
+                                       (tipo,))]
+
+
+def ultima(conn: psycopg.Connection, tipo: str, chiave: str | None = None) -> dict | None:
+    _tipo(tipo)
+    r = conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s AND chiave = %s "
+                     "ORDER BY versione DESC LIMIT 1", (tipo, _chiave(tipo, chiave))).fetchone()
     return _record(r) if r else None
 
 
-def versione(conn: psycopg.Connection, tipo: str, n: int, con_testo: bool = False) -> dict | None:
+def versione(conn: psycopg.Connection, tipo: str, n: int, con_testo: bool = False,
+             chiave: str | None = None) -> dict | None:
     _tipo(tipo)
-    r = conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s AND versione = %s",
-                     (tipo, n)).fetchone()
+    r = conn.execute(f"SELECT {_COLONNE} FROM impostazione WHERE tipo = %s AND chiave = %s AND versione = %s",
+                     (tipo, _chiave(tipo, chiave), n)).fetchone()
     return _record(r, con_testo) if r else None
 
 
-def storia(conn: psycopg.Connection, tipo: str) -> list[dict]:
+def storia(conn: psycopg.Connection, tipo: str, chiave: str | None = None) -> list[dict]:
     _tipo(tipo)
-    return [{k: v for k, v in _record(r).items() if k != "corpo"} for r in _righe(conn, tipo)]
+    return [{k: v for k, v in _record(r).items() if k != "corpo"} for r in _righe(conn, tipo, _chiave(tipo, chiave))]
 
 
-def modello(conn: psycopg.Connection, tipo: str, n: int | None = None):
+def libri(conn: psycopg.Connection) -> dict[str, dict]:
+    """{prop: l'ultima versione del suo book}, per le prop che ne hanno uno."""
+    return {k: ultima(conn, "book", k) for k in chiavi(conn, "book")}
+
+
+def modello(conn: psycopg.Connection, tipo: str, n: int | None = None, chiave: str | None = None):
     """L'impostazione come oggetto dello schema (es. Perimetro.check_idea): per i giudici."""
-    rec = versione(conn, tipo, n) if n is not None else ultima(conn, tipo)
+    rec = versione(conn, tipo, n, chiave=chiave) if n is not None else ultima(conn, tipo, chiave)
     if rec is None:
         raise ErroreImpostazioni(f"nessuna versione di {tipo}" + (f" numero {n}" if n is not None else ""))
     return TIPI[tipo].model_validate(rec["corpo"])
 
 
-def verifica(conn: psycopg.Connection, tipo: str) -> dict:
-    """Rifà i conti dal `raw` e controlla che colonne e testo d'origine coincidano."""
+def verifica(conn: psycopg.Connection, tipo: str, chiave: str | None = None) -> dict:
+    """Rifà i conti dal `raw` e controlla che colonne e testo d'origine coincidano. Per un tipo con chiave, senza
+    chiave, controlla la catena di ogni prop."""
     _tipo(tipo)
-    rr = _righe(conn, tipo)
+    if tipo in CON_CHIAVE and not chiave:
+        ks = chiavi(conn, tipo)
+        tutte = [verifica(conn, tipo, k) for k in ks]
+        errori = [f"{k}: {x['errore']}" for k, x in zip(ks, tutte) if not x["ok"]]
+        return {"tipo": tipo, "versioni": sum(x["versioni"] for x in tutte), "ok": not errori,
+                "errore": "; ".join(errori) or None}
+    rr = _righe(conn, tipo, _chiave(tipo, chiave))
     prev = GENESIS
     try:
         for i, (t, n, corpo, nota, autore, creata_il, origine, testo, p, h, raw) in enumerate(rr, 1):
@@ -142,6 +174,7 @@ def verifica(conn: psycopg.Connection, tipo: str) -> dict:
 
 
 CON_GATE_MARGINALE = ("pipeline_prop", "verifica_prop")      # puntano a una prop di prop_eval
+CON_CHIAVE = ("book",)                                         # una catena per prop: la chiave è corpo.prop
 
 
 def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
@@ -161,20 +194,6 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
         for v in corpo["strategie"]:
             if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v["slug"],)).fetchone():
                 raise RiferimentoMancante(f"book: {v['slug']!r} non è una versione del Lab")
-        # il blocco morbido (02/12/2026): una versione nuova nel book vuole una prova d'ingresso passata contro il
-        # book di partenza, oppure una deroga scritta (l'entrata senza criterio resta segnata sulla voce)
-        prima = ultima(conn, "book")
-        if prima is not None:
-            dentro = {v["slug"] for v in prima["corpo"]["strategie"]}
-            for v in corpo["strategie"]:
-                if v["slug"] in dentro or v.get("deroga"):
-                    continue
-                if not conn.execute("SELECT 1 FROM ingresso WHERE destinazione = 'prop' AND slug = %s AND "
-                                    "book_versione = %s AND esito = 'passa' AND NOT storico",
-                                    (v["slug"], prima["versione"])).fetchone():
-                    raise SenzaProva(f"book: {v['slug']} entra senza una prova d'ingresso passata contro il book "
-                                     f"v{prima['versione']}. Falla dal tab Prop, oppure scrivi una deroga sulla voce "
-                                     "(perché entra lo stesso)")
     elif tipo == "portafoglio_live":
         for v in corpo["strategie"]:
             if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v["slug"],)).fetchone():
@@ -205,16 +224,17 @@ def _riferimenti(conn: psycopg.Connection, tipo: str, corpo: dict) -> None:
                 raise RiferimentoMancante(f"{t} v{pp['versione']} usa la prop "
                                           f"{pp['corpo']['gate_marginale']['prop']!r} nel gate marginale: "
                                           f"cambia prima {t}")
-        bk = ultima(conn, "book")
-        if bk is not None and bk["corpo"]["prop"] not in corpo["programmi"]:
-            raise RiferimentoMancante(f"il book v{bk['versione']} gira sulla prop {bk['corpo']['prop']!r}: "
-                                      "cambia prima il book")
+        for prop, bk in libri(conn).items():
+            if prop not in corpo["programmi"]:
+                raise RiferimentoMancante(f"il book v{bk['versione']} gira sulla prop {prop!r}: cambia prima il book")
 
 
 def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: str, base_versione: int,
           origine: str | None = None, origine_testo: str | None = None) -> dict:
     """Aggiunge la versione base_versione + 1. Rifiuta se il corpo non rispetta lo schema, se nel
-    frattempo è arrivata un'altra versione, se non cambia niente o se rompe un riferimento."""
+    frattempo è arrivata un'altra versione, se non cambia niente o se rompe un riferimento.
+    Per il book la catena è quella della prop del corpo: base_versione è l'ultima versione di quella prop
+    (0 per il primo book della prop)."""
     _tipo(tipo)
     if tipo in SUPERATI and base_versione > 0:
         raise RiferimentoMancante(f"{tipo} è superata dalla pipeline generale: le soglie nuove vanno in "
@@ -222,12 +242,13 @@ def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: s
     if not nota or not nota.strip():
         raise Invalida([{"loc": ["nota"], "msg": "serve una nota: perché cambia"}])
     norm = normalizza(tipo, corpo)
+    chiave = norm["prop"] if tipo in CON_CHIAVE else None
     with conn.transaction():
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (_LOCK_BASE + sorted(TIPI).index(tipo),))
-        stato = verifica(conn, tipo)
+        stato = verifica(conn, tipo, chiave)
         if not stato["ok"]:
             raise CatenaRotta(f"{tipo}: catena rotta, non si allunga: {stato['errore']}")
-        cur = ultima(conn, tipo)
+        cur = ultima(conn, tipo, chiave)
         n_cur = cur["versione"] if cur else 0
         if base_versione != n_cur:
             raise Conflitto(f"{tipo}: hai modificato la v{base_versione}, ma l'ultima è la v{n_cur}: rileggila")
@@ -243,7 +264,7 @@ def salva(conn: psycopg.Connection, tipo: str, corpo: dict, nota: str, autore: s
             (tipo, rec["versione"], json.dumps(norm), rec["nota"], autore,
              datetime.fromisoformat(rec["creata_il"]), origine, origine_testo, rec["prev"], rec["hash"],
              json.dumps(rec, sort_keys=True)))
-    return versione(conn, tipo, rec["versione"])
+    return versione(conn, tipo, rec["versione"], chiave=chiave)
 
 
 def _piatto(x, prefisso: str = "") -> dict:
