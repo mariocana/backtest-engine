@@ -213,6 +213,102 @@ def test_obo_entra_nel_book_di_dpb(obo):
     assert set(st.stato(conn, "obo")["verdetti"]) == {"s1", "is", "oos"}    # la prova non è un verdetto
 
 
+def _dpb_nel_libro(conn, ids):
+    dpb_oos = MC / "DriftPullback" / "reports" / "DPB_S5_OOS_2025-2026.xlsx"
+    if not archivio.esiste(dpb_oos):
+        pytest.skip("manca l'OOS di DriftPullback")
+    st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
+    st.scrivi_documento(conn, "dpb", "spec", "regole", "agente")
+    st.blocca_spec(conn, "dpb", 1)
+    st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")
+    _costruisci(conn, ids)
+    impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
+                                      "strategie": [{"slug": "dpb", "micro": 2}]}, "DPB da solo", "mario", 0)
+
+
+def test_via_a_come_checklist_con_le_soglie_del_lab(obo):
+    """La via A è sempre visibile: IS e OOS contro verifica_prop, trade peggiore contro il suo massimo. Senza IS e OOS
+    giudicati non c'è, e dice cosa manca. Nessun valore scritto nel codice: i nomi dei criteri portano le soglie."""
+    conn, ids = obo
+    a = verifica_book.via_a(conn, "obo")
+    assert a["disponibile"] is False and a["mancano"] == ["IS", "OOS"] and a["is"] is None
+    _costruisci(conn, ids)
+    a = verifica_book.via_a(conn, "obo")
+    vp = impostazioni.ultima(conn, "verifica_prop")["corpo"]
+    assert a["disponibile"] and a["verifica_versione"] == 1
+    crit = {c["id"]: c for c in a["is"]["criteri"]}
+    assert crit["t"]["nome"].startswith("t >= ") and crit["t"]["valore"] > 0 and set(crit) == {"t", "wr", "rr"}
+    assert crit["wr"]["ok"] is False and crit["rr"]["ok"] is False and a["via_a"] is False   # WR 53,8% e R:R 1,45
+    assert [c["id"] for c in a["oos"]["criteri"]][:3] == ["t", "wr", "rr"]
+    assert a["trade_peggiore"]["max"] == vp["trade_peggiore_per_micro_max"]
+    assert a["trade_peggiore"]["ok"] == (a["trade_peggiore"]["valore"] <= a["trade_peggiore"]["max"])
+
+
+def test_misura_contro_il_book_conta_e_inverte(obo):
+    """Il gate marginale contro il book di una prop, solo informativo: gli stessi numeri del golden, una riga per
+    misura (il contatore è per strategia + prop + versione del book), e se la strategia è già nel book la misura è
+    inversa: book senza di lei contro book con lei, stessi numeri. Nessuna prova, nessuno stato, nessun verdetto."""
+    conn, ids = obo
+    with pytest.raises(st.Rifiutata, match="nessun book per lucidflex_50k"):
+        verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
+    _dpb_nel_libro(conn, ids)
+    assert verifica_book.misure(conn, "obo") == [
+        {"prop": "lucidflex_50k", "nome": "LucidFlex 50k DLL 40%", "book_versione": 1, "nel_book": False, "volte": 0,
+         "volte_tutte_le_versioni": 0, "ultima": None}]
+    r = verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
+    assert (r["esito"], r["inversa"], r["volte"], r["book_versione"]) == ("passa", False, 1, 1)
+    assert (r["delta_iid_pp"], r["delta_contiguo_pp"], r["giornata_peggiore"]) == (3.2, 6.7, -1104.0)
+    assert set(r["probabilita"]) == {"senza", "con"} and set(r["probabilita"]["con"]) == {"iid", "contiguo"}
+    assert round(r["probabilita"]["con"]["iid"] - r["probabilita"]["senza"]["iid"], 1) == 3.2
+    assert r["n_sim"] == impostazioni.ultima(conn, "verifica_prop")["corpo"]["gate_marginale"]["n_sim"] and r["dll"] > 0
+    assert all("ok" in c for c in r["criteri"]) and r["criteri"][-1]["nome"].startswith("trade peggiore")
+    assert verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")["volte"] == 2
+    # una versione nuova del book riparte da zero, la storia resta
+    impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-12-01",
+                                      "strategie": [{"slug": "dpb", "micro": 2}, {"slug": "obo", "micro": 1}]},
+                       "OBO dentro", "mario", 1)
+    m = verifica_book.misure(conn, "obo", "lucidflex_50k")[0]
+    assert (m["book_versione"], m["nel_book"], m["volte"], m["volte_tutte_le_versioni"]) == (2, True, 0, 2)
+    assert m["ultima"] is None                       # l'ultima è quella contro il book in vigore, che è nuovo
+    inv = verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
+    assert (inv["inversa"], inv["volte"], inv["book_versione"], inv["micro"]) == (True, 1, 2, 1.0)
+    assert [b["slug"] for b in inv["book"]] == ["dpb"]
+    assert (inv["delta_iid_pp"], inv["delta_contiguo_pp"]) == (3.2, 6.7)
+    assert ingressi.prove(conn, "prop") == [] and set(st.stato(conn, "obo")["verdetti"]) == {"s1", "is", "oos"}
+    assert catena.verifica(conn, "registro")["ok"] and impostazioni.verifica(conn, "book")["ok"]
+
+
+def test_misura_inversa_serve_un_altro_nel_book(obo):
+    conn, ids = obo
+    _costruisci(conn, ids)
+    impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
+                                      "strategie": [{"slug": "obo", "micro": 1}]}, "OBO solo", "mario", 0)
+    with pytest.raises(st.Rifiutata, match="unica del book"):
+        verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
+    assert verifica_book.misure(conn, "obo")[0]["volte"] == 0
+
+
+def test_api_verifica_e_misura_book(obo, db_url, monkeypatch):
+    from fastapi.testclient import TestClient
+    conn, ids = obo
+    _dpb_nel_libro(conn, ids)
+    for k, v in (("DATABASE_URL", db_url), ("LAB_TOKEN_MARIO", "m" * 32), ("LAB_TOKEN_AGENTE", "a" * 32), ("LAB_WORKER", "0")):
+        monkeypatch.setenv(k, v)
+    from lab.api import app
+    hm, ha = {"Authorization": "Bearer " + "m" * 32}, {"Authorization": "Bearer " + "a" * 32}
+    with TestClient(app) as c:
+        assert c.get("/api/strategie/obo/verifica-book", headers=ha).status_code == 403
+        assert c.post("/api/strategie/obo/misura-book", json={"prop": "lucidflex_50k"}, headers=ha).status_code == 403
+        assert c.get("/api/strategie/nessuna/verifica-book", headers=hm).status_code == 404
+        g = c.get("/api/strategie/obo/verifica-book", headers=hm).json()
+        assert g["via_a"]["via_a"] is False and g["book"][0]["volte"] == 0
+        assert c.post("/api/strategie/obo/misura-book", json={"prop": "apex_50k_eod"}, headers=hm).status_code == 422
+        r = c.post("/api/strategie/obo/misura-book", json={"prop": "lucidflex_50k"}, headers=hm)
+        assert r.status_code == 201 and r.json()["volte"] == 1 and r.json()["esito"] == "passa"
+        g = c.get("/api/strategie/obo/verifica-book", headers=hm).json()
+        assert g["book"][0]["volte"] == 1 and g["book"][0]["ultima"]["delta_iid_pp"] == 3.2
+
+
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     """Tutto col motore su dati sintetici con deriva al rialzo: s1, is, l'OOS come passo di pipeline, la replica."""
     from lab import run

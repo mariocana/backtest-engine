@@ -17,6 +17,12 @@ Fase 2, impostazioni versionate (perimetro, pipeline, verifiche, prop_eval, prop
     GET  /api/book                            solo mario: le prop di prop_eval, ognuna con il suo book o nessuno
     GET  /api/book/{prop}                     solo mario: il book della prop, con il t IS e OOS di ogni voce e le soglie
 
+La pagina della strategia, solo informativa (17/12/2026, nessuno stato e nessuna prova d'ingresso):
+    GET  /api/strategie/{slug}/verifica-book   solo mario: la via A come checklist (soglie di verifica_prop) e, per ogni
+                                               prop con un book, quante volte la strategia è stata misurata contro di lui
+    POST /api/strategie/{slug}/misura-book {prop, micro?, dal?, al?}   solo mario: il gate marginale contro il book in
+                                               vigore della prop (inverso se è già nel book); scrive la riga del contatore
+
 Fase 3, strategie (agente = gli agenti locali: scrivono, ma non leggono report, trade, dossier e note):
     GET  /api/regole                                          le regole in vigore: versioni, regole fisse, soglie, prop
     GET  /api/strategie                                       elenco con passo, uccisa, ferma e i numeri (?catena=)
@@ -117,7 +123,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti
+from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti, verifica_book
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -360,6 +366,26 @@ def book_elenco(r: Annotated[str, Depends(solo_mario)], c: Conn):
 @app.get("/api/book/{prop}")
 def book_prop(r: Annotated[str, Depends(solo_mario)], c: Conn, prop: str):
     return _esegui(book.vista, c, prop)
+
+
+class MisuraBook(BaseModel):
+    prop: str
+    micro: float | None = None
+    dal: str | None = None
+    al: str | None = None
+
+
+@app.get("/api/strategie/{slug}/verifica-book")
+def strategia_verifica_book(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str):
+    def f():
+        strategie.strategia(c, slug)
+        return {"via_a": verifica_book.via_a(c, slug), "book": verifica_book.misure(c, slug)}
+    return _esegui(f)
+
+
+@app.post("/api/strategie/{slug}/misura-book", status_code=201)
+def strategia_misura_book(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: MisuraBook):
+    return _esegui(verifica_book.misura, c, slug, body.prop, r, body.micro, body.dal, body.al)
 
 
 # ---------------------------------------------------------------- strategie (fase 3)

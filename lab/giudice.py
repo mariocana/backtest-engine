@@ -208,14 +208,24 @@ def _n(x: float) -> str:
     return ('%g' % x).replace('.', ',')
 
 
+def criteri_gate(m: dict, g, fase: str, dd_is: float | None = None) -> list[dict]:
+    """I criteri del gate IS o OOS, uno per riga: nome (con la soglia), ok, valore misurato e come si mostra."""
+    criteri = [{'id': 't', 'nome': 't >= %s' % _n(g.t_min), 'ok': m['t'] >= g.t_min, 'valore': m['t'],
+                'mostra': 't = %.2f' % m['t']},
+               {'id': 'wr', 'nome': 'WR >= %s%%' % _n(g.wr_min), 'ok': m['wr'] >= g.wr_min, 'valore': m['wr'],
+                'mostra': 'WR = %.1f%%' % m['wr']},
+               {'id': 'rr', 'nome': 'R:R %s-%s' % (_n(g.rr_min), _n(g.rr_max)), 'ok': g.rr_min <= m['rr'] <= g.rr_max,
+                'valore': m['rr'], 'mostra': 'R:R = %.2f' % m['rr']}]
+    if fase == 'oos' and g.dd_max_x_is is not None:
+        criteri.append({'id': 'dd', 'nome': 'DD <= %sx IS' % _n(g.dd_max_x_is),
+                        'ok': dd_is is None or m['dd'] <= g.dd_max_x_is * dd_is, 'valore': m['dd'],
+                        'mostra': 'DD = $%s' % f"{m['dd']:,.0f}"})
+    return criteri
+
+
 def gate(m: dict, g, fase: str, dd_is: float | None = None, cimitero: bool = True) -> tuple[str, bool]:
     """Il gate IS (fase 2) o OOS (fase 3) di check_report.FASI, con le soglie della versione di pipeline_prop."""
-    criteri = [('t >= %s' % _n(g.t_min), m['t'] >= g.t_min, 't = %.2f' % m['t']),
-               ('WR >= %s%%' % _n(g.wr_min), m['wr'] >= g.wr_min, 'WR = %.1f%%' % m['wr']),
-               ('R:R %s-%s' % (_n(g.rr_min), _n(g.rr_max)), g.rr_min <= m['rr'] <= g.rr_max, 'R:R = %.2f' % m['rr'])]
-    if fase == 'oos' and g.dd_max_x_is is not None:
-        criteri.append(('DD <= %sx IS' % _n(g.dd_max_x_is), dd_is is None or m['dd'] <= g.dd_max_x_is * dd_is,
-                        'DD = $%s' % f"{m['dd']:,.0f}"))
+    criteri = [(c['nome'], c['ok'], c['mostra']) for c in criteri_gate(m, g, fase, dd_is)]
     titolo = {'is': "Gate 2 - IS (fase 2): l'edge esiste?", 'oos': "Gate 3 - OOS (fase 3): l'edge regge fuori campione?"}[fase]
     righe = ['', titolo]
     tutti = all(ok for _, ok, _ in criteri)
@@ -372,7 +382,8 @@ def giudica_prop(is_rep: tuple[str, bytes], oos_rep: tuple,
             "script_dice": rb["script_dice"] if rb else None,
             "metriche": {"via": via, "via_a": via_a, "is": riassunto(m_is), "oos": riassunto(m_oos),
                          "trade_peggiore_per_micro": round(pegg, 2), "trade_peggiore_ok": ok_pegg,
-                         "book": rb["metriche"] if rb else None, "book_esito": rb["esito_script"] if rb else None,
+                         "book": rb["metriche"] if rb else None,
+                         "book_criteri": rb["criteri"] if rb else None, "book_esito": rb["esito_script"] if rb else None,
                          "book_passa": via_book},
             "prelim": [], "avvisi": [], "output": testo}
 
@@ -517,6 +528,7 @@ def giudica_book(candidata: tuple[str, bytes, float], book: list[tuple[str, byte
               + "".join(f"  {'OK  ' if ok else 'NO  '} {n}\n" for n, ok in criteri)
               + f"\n  VERDETTO: {fine}\n")
     return {"fase": "book", "via": None, "esito_script": "passa" if passa else "non passa",
+            "criteri": [{"nome": n, "ok": ok} for n, ok in criteri],
             "script_dice": "passa" if "VERDETTO: ENTRA NEL BOOK" in testo else "non passa",
             "metriche": {"delta_iid_pp": iid, "delta_contiguo_pp": cont, "giornata_peggiore": peggiore,
                          "avg_candidata_per_micro": avg, "t_candidata": float(tc.group(1)) if tc else None},
