@@ -247,10 +247,19 @@ def base(conn: psycopg.Connection, slug: str, prop: dict, tick_di) -> dict:
     sim = slippage.simbolo(rep["settings"])
     c_rep, c_mic, avviso, _ = simulatore._costi(rep["settings"], prop, tick_di(sim))
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
-    oos = [(t["t_out"], (t["profitto"] / (t["qta"] or 1) + c_rep) / 10 - c_mic) for t in tr]
+    oos = [(t["t_out"], ((t["profitto"] / (t["qta"] or 1) + c_rep) / 10 - c_mic) * slippage.peso(rep["settings"], t["qta"]))
+           for t in tr]               # taglia variabile: il trade pesa la sua quantità
     giorni = _feriali(dt.date.fromisoformat(tr[0]["t_in"][:10]), dt.date.fromisoformat(tr[-1]["t_out"][:10]))
     return {"report_id": oos_id, "nome_file": rep["nome_file"], "fonte": rep["fonte"], "oos": oos,
+            "variabile": slippage.taglia_variabile(rep["settings"]),
             "giorni_oos": giorni, "costo_micro": c_mic, "avviso": avviso}
+
+
+def _vivo(tr: list[dict], punto: float, costo_micro: float, variabile: bool = False) -> list[tuple[str, float]]:
+    """I trade del modello per 1 micro. Come il base: per contratto, e con la taglia variabile (BTC) il trade pesa la
+    sua quantità, così il dal vivo e l'OOS di riferimento sono nelle stesse unità."""
+    return [(t["t_out"], (t["punti"] / (t["qta"] or 1) * punto / 10 - costo_micro) * ((t["qta"] or 1) if variabile else 1))
+            for t in tr]
 
 
 def _attuali(conn: psycopg.Connection) -> list[tuple[str, dict, int, dict]]:
@@ -310,7 +319,7 @@ def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dic
     # il modello di una strategia in due book parte dal primo: il dal vivo di una prop conta da quando è nel suo
     tr = sorted((t for t in modello.trade(conn, giro["id"]) if t["t_out"][:10] >= voce["dal"]),
                 key=lambda t: t["t_out"])
-    vivo = [(t["t_out"], t["punti"] / (t["qta"] or 1) * float(punto) / 10 - b["costo_micro"]) for t in tr]
+    vivo = _vivo(tr, float(punto), b["costo_micro"], b.get("variabile", False))
     st = (per["corpo"]["destinazioni"].get("prop") or {}).get("stati")
     giorni = _feriali(dt.date.fromisoformat(voce["dal"]), dt.date.fromisoformat(giro["al"]))
     # il seme non ha la prop: lo stesso giro e la stessa versione danno gli stessi percorsi, come prima dei book per prop

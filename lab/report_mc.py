@@ -26,7 +26,7 @@ class ReportInvalido(Exception):
 class TradeMC:
     n: int
     lato: int
-    qta: int
+    qta: float                   # frazionaria per le strategie a taglia variabile (BTC)
     t_in: dt.datetime
     p_in: float
     segnale_in: str | None
@@ -76,6 +76,13 @@ def _num(v) -> float | None:
         return None
 
 
+def _qta(v: float | None) -> float:
+    """I contratti: un intero come sempre (1, 2, 10: resta int), frazionari solo se il report li ha (taglia variabile)."""
+    if not v:
+        return 1
+    return int(v) if v == int(v) else v
+
+
 def leggi(dati: bytes) -> ReportMC:
     try:
         wb = openpyxl.load_workbook(io.BytesIO(dati), read_only=True, data_only=True)
@@ -114,7 +121,7 @@ def leggi(dati: bytes) -> ReportMC:
                 if quando is None or prof is None:
                     raise ReportInvalido(f"riga d'ingresso senza data o profitto: {r[:9]}")
                 aperto = TradeMC(n=len(out.trade) + 1, lato=1 if "Long" in tipo else -1,
-                                 qta=int(_num(g(r, "Contracts")) or 1), t_in=quando, p_in=float(g(r, "Price")),
+                                 qta=_qta(_num(g(r, "Contracts"))), t_in=quando, p_in=float(g(r, "Price")),
                                  segnale_in=g(r, "Signal"), profitto=prof,
                                  run_up=_num(g(r, "Run-up ($)")), drawdown=_num(g(r, "Drawdown ($)")))
             elif tipo.startswith("Exit") and aperto is not None:

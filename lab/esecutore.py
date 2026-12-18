@@ -45,7 +45,9 @@ def _serie(st: dict, dal: dt.date, al: dt.date):
 
 def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False, serie=None):
     """Come esegui.gira(), con `st` già pronto (classe compresa). con_fine: anche il trade ancora aperto
-    all'ultima barra (nome_out "FINE"), per il modello in avanti. serie: le barre già caricate (la griglia)."""
+    all'ultima barra (nome_out "FINE"), per il modello in avanti. serie: le barre già caricate (la griglia).
+    Una strategia con l'attributo di classe `tieni_fine = True` tiene sempre i trade FINE: le sotto-posizioni aperte
+    all'ultima barra contano come trade della fase (s1, IS, OOS, x10, griglia, replica). Default: tolti."""
     from motore import Motore
     serie = serie if serie is not None else _serie(st, dal, al)
     import dati
@@ -53,7 +55,8 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fin
     m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
                esci_a_chiusura=not st.get("notte", False), molt=molt, comm_pct=st.get("comm_pct", 0.0))
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
-    return [t for t in tr if con_fine or t.nome_out != "FINE"], s.p
+    tieni = con_fine or bool(getattr(st["classe"], "tieni_fine", False))
+    return [t for t in tr if tieni or t.nome_out != "FINE"], s.p
 
 
 def esegui(req: dict, cartella: Path) -> dict:

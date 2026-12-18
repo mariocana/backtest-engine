@@ -48,11 +48,12 @@ def pf(d: list[float]) -> float | None:
     return vinti / persi if persi > 0 else None
 
 
-def costi(d: list[float], costo: float, ks=COSTI_K) -> list[dict]:
-    """Con i costi moltiplicati per k: ogni trade paga (k − 1) volte in più commissioni e slippage."""
+def costi(d: list[float], costo: float, ks=COSTI_K, pesi: list[float] | None = None) -> list[dict]:
+    """Con i costi moltiplicati per k: ogni trade paga (k − 1) volte in più commissioni e slippage. pesi: la
+    quantità di ogni trade se la taglia è variabile (il costo del trade è costo x quantità)."""
     out = []
     for k in ks:
-        x = [v - (k - 1) * costo for v in d]
+        x = [v - (k - 1) * costo for v in d] if pesi is None else [v - (k - 1) * costo * w for v, w in zip(d, pesi)]
         out.append({"k": k, "netto": sum(x), "media": st.mean(x), "t": _t(x), "pf": pf(x)})
     return out
 
@@ -130,10 +131,11 @@ def dsr(d: list[float], prove: int) -> dict:
     return {"dsr": _phi(z), "sharpe": sr, "sharpe_caso": sr0, "prove": prove, "asimmetria": g3, "curtosi": g4}
 
 
-def controlli(datati: list[tuple[str, float]], costo: float, prove: int, soglie: dict | None = None) -> dict:
+def controlli(datati: list[tuple[str, float]], costo: float, prove: int, soglie: dict | None = None,
+              pesi: list[float] | None = None) -> dict:
     """I 6 controlli senza griglia. `soglie` (perimetro.robustezza) decide gli esiti; senza, solo i numeri."""
     d = [v for _, v in datati]
-    c = costi(d, costo)
+    c = costi(d, costo, pesi=pesi)
     out = {
         "costi_x2": c[1], "costi_x4": c[2], "costi_x1": c[0], "costo_per_trade": costo,
         "senza_migliori": senza_migliori(d),
@@ -199,7 +201,9 @@ def calcola(conn: psycopg.Connection, slug: str) -> dict:
     m = re.search(r"[\d.]+", str(sett.get("Point Value") or "").replace(",", ""))
     slip_tot = slippage.per_trade(ticks, tick, float(m.group(0))) if (tick and m and ticks) else slip_agg
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
-    datati = [(t["t_out"], t["profitto"] / (t["qta"] or 1) - slip_agg) for t in tr]
+    pesi = [slippage.peso(sett, t["qta"]) for t in tr] if slippage.taglia_variabile(sett) else None
+    datati = [(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * (1.0 if pesi is None else w))
+              for t, w in zip(tr, pesi or [1.0] * len(tr))]
     if len(datati) < 3:
         raise SenzaIS(f"{slug}: l'IS ha {len(datati)} trade")
     per = impostazioni.ultima(conn, "perimetro")
@@ -212,7 +216,7 @@ def calcola(conn: psycopg.Connection, slug: str) -> dict:
     g = ultima_griglia(conn, slug, k["versione"] if k else None)
     if g is not None:
         prove *= len(g["metriche"]["punti"])          # ogni punto della griglia è un tentativo
-    out = controlli(datati, comm_rt + max(slip_tot, slip_agg), prove, soglie)
+    out = controlli(datati, comm_rt + max(slip_tot, slip_agg), prove, soglie, pesi)
     out.update(slug=slug, report_id=is_id, nome_file=rep["nome_file"], fonte=rep["fonte"], trade=len(datati),
                dal=tr[0]["t_in"][:10], al=tr[-1]["t_out"][:10], perimetro_versione=per_v,
                slippage_tick_per_lato=ticks, commissione_rt=comm_rt, avviso=avv,

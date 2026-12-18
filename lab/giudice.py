@@ -124,7 +124,12 @@ def controlli_s1(report: str, x10: str | None, entrata: str | None, max_giorno: 
         riga(None, 'periodo: %d giorni di calendario fra il primo e l\'ultimo trade (checklist: ~100; tiene di '
                    'notte: con pochi trade le code della finestra possono restare vuote)' % giorni)
     cts = sorted({t['cts'] for t in T})
-    riga(len(cts) == 1, 'contratti per trade: %s' % ', '.join(cts))
+    variabile = os.path.exists(report) and _modulo("check_report").leggi(report)[0].get(
+        'Taglia', '').strip().lower().startswith('variabile')
+    if variabile:
+        riga(None, 'contratti per trade: variabile per costruzione (%d valori distinti, dichiarata nel report)' % len(cts))
+    else:
+        riga(len(cts) == 1, 'contratti per trade: %s' % ', '.join(cts))
 
     righe.append('  uscite, con i punti realizzati (confrontali con stop e target della SPEC):')
     per = {}

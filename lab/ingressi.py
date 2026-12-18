@@ -97,7 +97,8 @@ def _misura_report(conn: psycopg.Connection, rid: int, tick_di) -> dict:
     rep = strategie.report(conn, rid)
     slip, _ = slippage.da_aggiungere(rep["settings"], tick_di(slippage.simbolo(rep["settings"])))
     tr = [t for t in rep["trade"] if t["t_out"]]
-    dollari = [t["profitto"] / (t["qta"] or 1) - slip for t in tr]
+    # taglia variabile: il trade pesa la sua quantità (profitto e slippage di quei BTC), non 1 contratto (slippage.peso)
+    dollari = [(t["profitto"] / (t["qta"] or 1) - slip) * slippage.peso(rep["settings"], t["qta"]) for t in tr]
     giorni = len({t["t_out"][:10] for t in tr}) or 1    # solo per i $ al giorno, che qui non contano
     return misura.misura(dollari, giorni)
 

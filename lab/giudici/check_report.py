@@ -170,7 +170,12 @@ def preliminari(cfg, cts):
 
     # size variabile: il P&L per trade non e' piu' confrontabile fra IS e OOS
     distinti = sorted(set(cts))
-    if len(distinti) == 1 and distinti != ['1']:
+    if cfg.get('Taglia', '').strip().lower().startswith('variabile'):
+        # la quantita' (frazionaria, a ogni ingresso) la decide la strategia: e' la regola, non un errore di
+        # configurazione. Il report la dichiara (riga Taglia di Settings, scritta dal motore): informativo
+        out.append((EH, 'Size VARIABILE per costruzione (%d valori distinti su %d trade, dichiarata nel report): '
+                        'avg trade e t sono sul trade, non per contratto' % (len(distinti), len(cts))))
+    elif len(distinti) == 1 and distinti != ['1']:
         out.append((EH, 'Size fissa a %s contratti su tutti i %d trade (test x%s?)'
                         % (distinti[0], len(cts), distinti[0])))
     elif distinti and distinti != ['1']:

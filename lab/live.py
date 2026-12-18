@@ -46,10 +46,14 @@ def _rovina_sim():
 
 # ---------------------------------------------------------------- i conti, puri
 
-def edge(datati: list[tuple[str, float]], costo: float, e: dict) -> dict:
-    """Lo spessore dell'edge sull'IS: datati = (uscita, netto per contratto, con lo slippage)."""
+def edge(datati: list[tuple[str, float]], costo: float, e: dict, pesi: list[float] | None = None) -> dict:
+    """Lo spessore dell'edge sull'IS: datati = (uscita, netto per contratto, con lo slippage). pesi: la quantità di
+    ogni trade se la taglia è variabile (il costo del trade è costo x quantità)."""
     netto = [v for _, v in datati]
-    lordo = st.mean(v + costo for v in netto) / costo if costo > 0 else None
+    if pesi is None:
+        lordo = st.mean(v + costo for v in netto) / costo if costo > 0 else None
+    else:
+        lordo = st.mean(v + costo * w for v, w in zip(netto, pesi)) / (costo * st.mean(pesi)) if costo > 0 and pesi else None
     mesi = defaultdict(float)
     anni = defaultdict(float)
     for q, v in datati:
@@ -124,11 +128,14 @@ def _per_micro(conn, rid: int, prop: dict, tick_di) -> tuple[list[tuple[str, flo
         q = t["qta"] or 1
         p = (t["profitto"] / q + c_rep) / 10 - c_mic
         giu = min(0.0, p, ((t["drawdown"] or 0) / q) / 10 - c_mic) if t["drawdown"] is not None else min(0.0, p)
-        out.append((t["t_out"], p, giu))
+        w = slippage.peso(rep["settings"], q)          # taglia variabile: il trade pesa la sua quantità
+        out.append((t["t_out"], p * w, giu * w))
     return sorted(out), avv
 
 
-def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float]:
+def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float, list[float] | None]:
+    """(datati, costo per contratto, pesi): con la taglia variabile i valori sono dei trade (per contratto x quantità)
+    e `pesi` ha la quantità di ognuno, per scalare anche il costo; altrimenti pesi è None."""
     rep = strategie.report(conn, rid)
     sett = rep["settings"]
     ticks = tick_di(slippage.simbolo(sett))
@@ -138,7 +145,10 @@ def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float]
     slip_tot = slippage.per_trade(ticks, tick, float(m.group(0))) if (tick and m and ticks) else slip_agg
     comm_rt = simulatore._costi_comm(sett, {"comm_micro_rt": 0})[0]
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
-    return [(t["t_out"], t["profitto"] / (t["qta"] or 1) - slip_agg) for t in tr], comm_rt + max(slip_tot, slip_agg)
+    pesi = [slippage.peso(sett, t["qta"]) for t in tr] if slippage.taglia_variabile(sett) else None
+    w = pesi or [1.0] * len(tr)
+    return ([(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * x) for t, x in zip(tr, w)],
+            comm_rt + max(slip_tot, slip_agg), pesi)
 
 
 def ultimo_dal_vivo(conn, slug: str, destinazione: str) -> dict | None:
@@ -199,8 +209,8 @@ def prova(conn: psycopg.Connection, slug: str, autore: str, micro: float = 1.0) 
         avvisi = []
 
         # 1. lo spessore dell'edge, sull'IS
-        datati, costo = _is_datati(conn, is_, tick_di)
-        ed = edge(datati, costo, v["edge"])
+        datati, costo, pesi = _is_datati(conn, is_, tick_di)
+        ed = edge(datati, costo, v["edge"], pesi)
         ed["costo_per_trade"] = costo
 
         # 2. il fuori campione: il dal vivo della fase 3

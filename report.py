@@ -51,6 +51,7 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
     for k, v in inp.items():
         se.append([k, str(v)])
     cts = sorted({t.qta for t in trades})
+    variabile = bool(getattr(st.get('classe'), 'taglia_variabile', False))
     se.append(['Fonte', '%s, commit %s' % (FONTE, _sha())])
     se.append(['Finestra', '%s -> %s' % (dal, al)])
     se.append(['Symbol Name', '@' + st['simbolo']])
@@ -70,7 +71,11 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
         # come MC: Start Date = primo trade, End Date = ultima barra del grafico (Globex: 16:00)
         se.append(['End Date', dt.datetime.combine(al, dt.time(16, 0))])
     se.append(['Backtesting Mode', 'Classic'])
-    se.append(['Contratti', ', '.join(map(str, cts))])
+    if variabile:     # la quantita' (frazionaria) la decide la strategia a ogni ingresso: lo dicono giudici e slippage
+        se.append(['Taglia', 'variabile'])
+        se.append(['Contratti', 'variabile (%d valori, da %g a %g)' % (len(cts), cts[0], cts[-1]) if cts else 'variabile'])
+    else:
+        se.append(['Contratti', ', '.join(map(str, cts))])
     se.append(['Export Time', dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)])
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb.save(path)

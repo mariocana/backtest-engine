@@ -41,9 +41,12 @@ def senza_migliori(dollari, quota=0.01):
             'quota_netto_migliori': sum(migliori) / netto if netto > 0 else None}
 
 
-def misura(dollari, giorni_di_mercato):
-    """dollari: il P&L netto di ogni trade, per contratto. giorni_di_mercato: i giorni della
-    finestra in cui il mercato era aperto (non solo quelli con un trade)."""
+def misura(dollari, giorni_di_mercato, contratti=None):
+    """dollari: il P&L netto di ogni trade (di tutti i suoi contratti: un trade a 1 contratto e' per contratto).
+    giorni_di_mercato: i giorni della finestra in cui il mercato era aperto (non solo quelli con un trade).
+    contratti: opzionale, i contratti di ogni trade (Trade.qta). Serve allo scaling-in 0-1-1 (18/12/2026): un
+    ciclo a 2 contratti e' UN trade, con il P&L di entrambe le gambe; WR, R:R, t e dollari al giorno sono per
+    ciclo, e con `contratti` si aggiungono i contratti medi per trade e la media per contratto."""
     n = len(dollari)
     vinti = [x for x in dollari if x > 0]
     persi = [-x for x in dollari if x <= 0]
@@ -53,6 +56,10 @@ def misura(dollari, giorni_di_mercato):
     wr, null = len(vinti) / n, l / (w + l)
     es = math.sqrt(null * (1 - null) / n)                 # errore standard del WR sotto il caso
     media, dev = st.mean(dollari), st.stdev(dollari)
+    extra = {}
+    if contratti is not None:
+        medi = st.mean(contratti)
+        extra = {'contratti_medi_per_trade': medi, 'media_per_contratto': media / medi}
     return {
         'trade': n,
         'giorni': giorni_di_mercato,
@@ -67,6 +74,7 @@ def misura(dollari, giorni_di_mercato):
         't': media / dev * math.sqrt(n) if dev > 0 else float('nan'),
         'dollari_al_giorno_per_micro': media * n / giorni_di_mercato / MICRO,
         **senza_migliori(dollari),
+        **extra,
     }
 
 
@@ -76,7 +84,8 @@ def misura_strategia(nome, inp=None):
     dal, al = esegui.IS
     trade, parametri, reg = esegui.gira(nome, dal, al, inp or {})
     giorni = {b.t.date() for b in dati.barre(reg['simbolo'], reg['tf'][0], dal, al) if b.t.weekday() < 5}
-    m = misura([t.dollari(reg['punto'], reg['comm_lato'], reg.get('comm_pct', 0.0)) for t in trade], len(giorni))
+    m = misura([t.dollari(reg['punto'], reg['comm_lato'], reg.get('comm_pct', 0.0)) for t in trade], len(giorni),
+               contratti=[t.qta for t in trade])
     m.update(strategia=nome, simbolo=reg['simbolo'], periodo=[dal.isoformat(), al.isoformat()],
              commissione_per_lato=reg['comm_lato'], parametri=parametri)
     return m
@@ -85,6 +94,9 @@ def misura_strategia(nome, inp=None):
 def stampa(m):
     print('%s su %s, %s -> %s, $%.2f per lato' % (m['strategia'], m['simbolo'], *m['periodo'], m['commissione_per_lato']))
     print('  trade                 %d  (%.2f al giorno su %d giorni)' % (m['trade'], m['trade_al_giorno'], m['giorni']))
+    if m.get('contratti_medi_per_trade', 1) != 1:
+        print('  contratti per trade   %.2f  (un trade = un ciclo; media per contratto $%.2f)' % (
+            m['contratti_medi_per_trade'], m['media_per_contratto']))
     print('  WR                    %.2f%%' % (100 * m['wr']))
     print('  R:R realizzato        %.3f' % m['rr'])
     print('  il caso (null)        %.2f%%' % (100 * m['null']))

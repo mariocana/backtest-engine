@@ -49,7 +49,8 @@ def gira(nome, dal, al, inp, molt=1):
     m = Motore(serie[0], s, punto=st['punto'], comm_lato=st['comm_lato'], comm_pct=st.get('comm_pct', 0.0), tick=st.get('tick', 0.25),
                esci_a_chiusura=not st.get('notte', False), molt=molt)
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
-    return [t for t in tr if t.nome_out != 'FINE'], s.p, st
+    tieni = bool(getattr(st['classe'], 'tieni_fine', False))      # le sotto-posizioni aperte a fine dati contano
+    return [t for t in tr if tieni or t.nome_out != 'FINE'], s.p, st
 
 
 def mostra(p):
