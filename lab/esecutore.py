@@ -59,6 +59,15 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fin
     return [t for t in tr if tieni or t.nome_out != "FINE"], s.p
 
 
+def _qta_p_in(t):
+    """(quantità, prezzo d'ingresso) di un trade per chi li moltiplica (modello, replica: (p_out - p_in) x lato x qta).
+    Con le gambe parziali (ribilanciamento) sono la quantità equivalente (volume/2) e il prezzo d'ingresso che dà
+    lo stesso P&L lordo; senza gambe in calo, quelli del trade, com'era."""
+    if not t.parziali or t.p_out is None:
+        return t.qta, t.p_in
+    return t.qta_eq, t.p_out - t.lordo / (t.lato * t.qta_eq)
+
+
 def esegui(req: dict, cartella: Path) -> dict:
     import dati
     import misura
@@ -87,7 +96,7 @@ def esegui(req: dict, cartella: Path) -> dict:
             return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": {}, "report": [], "trade": [],
                     "aperti": []}
         tutti, usati = _gira(st, dal, al, req["parametri"], con_fine=True)
-        riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": t.qta, "p_in": t.p_in,
+        riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": _qta_p_in(t)[0], "p_in": _qta_p_in(t)[1],
                           "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out,
                           "nome_out": t.nome_out}
         return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": [],
@@ -111,7 +120,7 @@ def esegui(req: dict, cartella: Path) -> dict:
     trade, usati = _gira(st, dal, al, req["parametri"])
     if req["tipo"] == "replica":                    # i trade, per il confronto con un report di MC
         return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": [], "trade": [
-            {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": t.qta, "p_in": t.p_in,
+            {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": _qta_p_in(t)[0], "p_in": _qta_p_in(t)[1],
              "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out, "nome_out": t.nome_out}
             for t in trade]}
     dollari = [t.dollari(m["punto"], m["comm_lato"], m.get("comm_pct", 0.0)) for t in trade]
@@ -131,7 +140,7 @@ def esegui(req: dict, cartella: Path) -> dict:
         giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}
         from lab import slippage                   # lo slippage del perimetro, in dollari: i trade restano quelli
         tick_lato = req.get("slippage_tick_per_lato") or 0
-        dollari = [d - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
+        dollari = [d - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta_eq)
                    for t, d in zip(trade, dollari)]
         met = misura.misura(dollari, len(giorni))
         met.update(strategia=req["nome"], simbolo=m["simbolo"], periodo=[dal.isoformat(), al.isoformat()],
@@ -175,7 +184,7 @@ def _griglia(req: dict, st: dict, default: dict) -> dict:
         trade, _ = _gira(st, dal, al, p, serie=serie)
         anni, mesi, d_tot = {}, {}, []
         for t in trade:
-            d = t.dollari(m["punto"], m["comm_lato"], m.get("comm_pct", 0.0)) - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta)
+            d = t.dollari(m["punto"], m["comm_lato"], m.get("comm_pct", 0.0)) - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta_eq)
             q = (t.t_out or t.t_in)
             a = anni.setdefault(str(q.year), [0, 0.0, 0.0])
             a[0] += 1; a[1] += d; a[2] += d * d
@@ -207,7 +216,7 @@ def _paperlab(req: dict, st: dict, default: dict) -> dict:
     al = ultimo - dt.timedelta(days=1)
     riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "p_in": t.p_in,
                       "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out, "nome_out": t.nome_out,
-                      "punti": round((t.p_out - t.p_in) * t.lato, 6) if t.p_out is not None else None}
+                      "punti": round(t.punti, 6) if t.p_out is not None else None}
     serie, out = {}, {}
     for g in req["genomi"]:
         ignoti = sorted(set(g["parametri"]) - set(default))

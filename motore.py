@@ -45,6 +45,19 @@
   ordine d'ingresso (a pari ingresso, in ordine d'uscita). Non si combina con lo scaling-in (`max_contratti_lato`), ne'
   con SetStopLoss / SetProfitTarget: ValueError. La quantita' puo' essere frazionaria e diversa a ogni ingresso
   (la decide la strategia nel `buy`).
+- Gambe parziali / ribilanciamento (18/12/2026), SPENTE di default: l'attributo di classe `gambe_parziali = True`
+  (o `Motore(..., gambe=True)`), solo con `posizioni_per_nome`. `ctx.ribilancia('DC5', q)` mette un ordine a mercato
+  (o `tipo='chiusura'`) che porta la sotto-posizione aperta 'DC5' alla quantita' q (> 0): all'esecuzione compra o vende
+  la differenza fra q e la quantita' di quel momento (se 'DC5' non e' aperta, o la differenza e' zero, non fa niente).
+  Non chiude il trade e non ne apre uno nuovo: il Trade resta UNO per coppia ingresso/uscita. `Trade.fills` ha ogni
+  eseguito prima dell'uscita: (t, prezzo, qta, nome) con qta > 0 se la posizione cresce e qta < 0 se cala, nel verso
+  del trade. `Trade.qta` e' la quantita' ancora aperta (all'uscita, quella chiusa), `p_in` il prezzo medio delle gambe
+  che la fanno crescere. Il P&L e' la somma di tutti gli eseguiti, esatto con quantita' frazionarie:
+  lordo = sum(-lato*q*p) sulle gambe + lato*qta*p_out; commissione fissa = comm_lato x volume eseguito, percentuale =
+  comm_pct x controvalore eseguito, volume e controvalore su ingresso, gambe e uscita. `Trade.qta_eq` = volume/2 (la
+  quantita' che pagherebbe gli stessi costi in un giro ingresso/uscita: e' la colonna Contracts del report, cosi' lo
+  slippage per lato del Lab, che scala con la quantita', e' esatto su ogni eseguito) e `Trade.punti` = lordo/qta_eq.
+  Senza gambe in calo (o a modo spento) il Trade e' quello di sempre, bit per bit.
 - P&L in punti; i dollari li fa `Trade.dollari` con valore del punto e commissione per lato: fissa in $ per
   contratto (`comm_lato`, i future) e/o in percentuale del controvalore (`comm_pct`, 15/12/2026: i perpetual crypto,
   dove la commissione è una quota del nozionale; 0,05 = 0,05% per lato).
@@ -53,9 +66,10 @@ import datetime as dt, math
 
 
 class Ordine:
-    __slots__ = ('tipo', 'lato', 'qta', 'prezzo', 'nome', 'uscita', 'da')
+    __slots__ = ('tipo', 'lato', 'qta', 'prezzo', 'nome', 'uscita', 'da', 'ribil')
 
-    def __init__(self, tipo, lato, qta, prezzo, nome, uscita, da=None):
+    def __init__(self, tipo, lato, qta, prezzo, nome, uscita, da=None, ribil=False):
+        self.ribil = ribil                       # gambe parziali: qta e' la quantita' obiettivo della sotto-posizione `nome`
         self.tipo, self.lato, self.qta, self.prezzo, self.nome, self.uscita = tipo, lato, qta, prezzo, nome, uscita
         self.da = da                             # From Entry: il nome dell'ingresso che l'uscita chiude (per_nome)
 
@@ -70,10 +84,39 @@ class Trade:
         self.su = self.giu = 0.0                 # escursione favorevole / avversa, in punti
 
     @property
+    def parziali(self):
+        """Ci sono gambe in calo (ribilanciamento): il P&L non e' piu' (p_out - p_in) x qta."""
+        return any(f[2] < 0 for f in self.fills)
+
+    @property
+    def volume(self):
+        """Quantita' eseguita in tutto, a chiusura avvenuta: ingresso, gambe e uscita."""
+        return sum(abs(f[2]) for f in self.fills) + self.qta
+
+    @property
+    def qta_eq(self):
+        """La quantita' che, in un giro ingresso/uscita, paga gli stessi costi: volume/2. Uguale a `qta` senza gambe in calo."""
+        return self.volume / 2 if self.parziali else self.qta
+
+    @property
+    def lordo(self):
+        """P&L lordo in punti x quantita' (prezzo x quantita'), somma di tutti gli eseguiti, a chiusura avvenuta."""
+        if not self.parziali:
+            return (self.p_out - self.p_in) * self.lato * self.qta
+        return self.lato * (sum(-f[2] * f[1] for f in self.fills) + self.qta * self.p_out)
+
+    @property
     def punti(self):
+        if self.parziali:
+            return self.lordo / self.qta_eq
         return (self.p_out - self.p_in) * self.lato
 
     def dollari(self, punto, comm_lato, comm_pct=0.0):
+        if self.parziali:
+            vol = self.volume
+            nozionale = sum(abs(f[2]) * f[1] for f in self.fills) + self.qta * self.p_out
+            pct = comm_pct / 100 * nozionale * punto if comm_pct else 0.0
+            return self.lordo * punto - comm_lato * vol - pct
         pct = comm_pct / 100 * (self.p_in + self.p_out) * punto * self.qta if comm_pct else 0.0
         return self.punti * punto * self.qta - 2 * comm_lato * self.qta - pct
 
@@ -96,6 +139,7 @@ class Contesto:
         self.stop_pts = self.target_pts = None      # SetStopLoss / SetProfitTarget, in punti
         self.molt = 1                # moltiplicatore dei contratti (x10); lo imposta il Motore
         self.per_nome = False        # posizioni per nome d'ingresso; lo imposta il Motore
+        self.gambe = False           # gambe parziali (ribilanciamento); lo imposta il Motore
         self._aperti = {}            # per_nome: {nome d'ingresso: Trade}
 
     # --- stato, nomi di EasyLanguage ---
@@ -152,6 +196,17 @@ class Contesto:
     def sell_short(self, nome, qta=1, prezzo=None, tipo='mercato'):
         self.ordini.append(Ordine(tipo, -1, qta, prezzo, nome, False))
 
+    def ribilancia(self, nome, qta, tipo='mercato'):
+        """Gambe parziali: porta la sotto-posizione aperta `nome` alla quantita' `qta` (> 0), comprando o vendendo la
+        differenza al momento dell'esecuzione. Non chiude e non apre trade (per uscire c'e' sell / buy_to_cover)."""
+        if not self.gambe:
+            raise ValueError('ribilancia richiede gambe_parziali = True (e posizioni_per_nome)')
+        if tipo not in ('mercato', 'chiusura'):
+            raise ValueError('ribilancia: solo a mercato o alla chiusura')
+        if not qta > 0:
+            raise ValueError('ribilancia: la quantita\' obiettivo deve essere > 0 (per uscire: sell / buy_to_cover)')
+        self.ordini.append(Ordine(tipo, 0, qta, None, nome, False, nome, True))
+
     def sell(self, nome, prezzo=None, tipo='mercato', da=None):
         self.ordini.append(Ordine(tipo, -1, 0, prezzo, nome, True, da))
 
@@ -165,7 +220,7 @@ def _percorso(o, h, l, c):
 
 class Motore:
     def __init__(self, barre, strategia, punto=20.0, comm_lato=0.0, tick=0.25, esci_a_chiusura=True,
-                 pausa_sessione=dt.timedelta(minutes=30), molt=1, comm_pct=0.0, max_lato=None, per_nome=None):
+                 pausa_sessione=dt.timedelta(minutes=30), molt=1, comm_pct=0.0, max_lato=None, per_nome=None, gambe=None):
         self.barre, self.s, self.tick, self.molt = barre, strategia, tick, molt
         self.ctx = Contesto(barre, punto, comm_lato, comm_pct)
         self.ctx.molt = molt
@@ -177,6 +232,10 @@ class Motore:
         if self.per_nome and self.max_lato > 1:
             raise ValueError('posizioni_per_nome e max_contratti_lato > 1 non si combinano')
         self.ctx.per_nome = self.per_nome
+        self.gambe = bool(gambe if gambe is not None else getattr(strategia, 'gambe_parziali', False))
+        if self.gambe and not self.per_nome:
+            raise ValueError('gambe_parziali richiede posizioni_per_nome')
+        self.ctx.gambe = self.gambe
         self.esci_a_chiusura, self.pausa = esci_a_chiusura, pausa_sessione
 
     # --- esecuzione ---
@@ -208,8 +267,26 @@ class Motore:
         ctx.pos = sum(x.lato * x.qta for x in ctx._aperti.values())
         ctx.trade = next(reversed(ctx._aperti.values())) if ctx._aperti else None
 
+    def _ribilancia(self, o, t, p):
+        """Gambe parziali: la sotto-posizione o.nome alla quantita' obiettivo; la differenza e' una gamba del suo Trade."""
+        ctx = self.ctx
+        tr = ctx._aperti.get(o.nome)
+        if tr is None:
+            return False
+        d = o.qta * self.molt - tr.qta
+        if abs(d) <= 1e-12 * max(tr.qta, 1.0):
+            return False
+        if d > 0:                                # cresce: il prezzo medio d'ingresso si aggiorna
+            tr.p_in = (tr.p_in * tr.qta + p * d) / (tr.qta + d)
+        tr.fills.append((t, p, d, o.nome))
+        tr.qta += d
+        ctx.pos = sum(x.lato * x.qta for x in ctx._aperti.values())
+        return True
+
     def _esegui_nome(self, o, t, p):
         ctx = self.ctx
+        if o.ribil:
+            return self._ribilancia(o, t, p)
         if o.uscita:
             if o.da is not None:
                 tr = ctx._aperti.get(o.da)
@@ -291,6 +368,8 @@ class Motore:
     def _attivo(self, o):
         if self.per_nome:
             aperti = self.ctx._aperti
+            if o.ribil:
+                return o.nome in aperti
             if o.uscita:
                 if o.da is not None:
                     return o.da in aperti and aperti[o.da].lato != o.lato

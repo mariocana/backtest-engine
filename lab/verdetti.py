@@ -40,7 +40,7 @@ NON_INPUT = {
     "Degree of Risk Aversion of the Investor", "Number of Standard Deviations", "Compression", "Bar Magnifier",
     "Point Value", "Start Date", "End Date", "Backtesting Mode", "Ask Data Series", "Bid Data Series",
     "Automate Trading (H)", "Export Time", "Settings",
-    "Fonte", "Finestra", "Contratti", "Taglia",
+    "Fonte", "Finestra", "Contratti", "Taglia", "Gambe",
     "TradeStartEL", "TradeEndEL", "ShowLog",
 }
 

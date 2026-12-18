@@ -41,12 +41,14 @@ def senza_migliori(dollari, quota=0.01):
             'quota_netto_migliori': sum(migliori) / netto if netto > 0 else None}
 
 
-def misura(dollari, giorni_di_mercato, contratti=None):
+def misura(dollari, giorni_di_mercato, contratti=None, gambe=None):
     """dollari: il P&L netto di ogni trade (di tutti i suoi contratti: un trade a 1 contratto e' per contratto).
     giorni_di_mercato: i giorni della finestra in cui il mercato era aperto (non solo quelli con un trade).
     contratti: opzionale, i contratti di ogni trade (Trade.qta). Serve allo scaling-in 0-1-1 (18/12/2026): un
     ciclo a 2 contratti e' UN trade, con il P&L di entrambe le gambe; WR, R:R, t e dollari al giorno sono per
-    ciclo, e con `contratti` si aggiungono i contratti medi per trade e la media per contratto."""
+    ciclo, e con `contratti` si aggiungono i contratti medi per trade e la media per contratto.
+    gambe: opzionale, le gambe di ribilanciamento di ogni trade (Trade.fills senza l'ingresso). Non sono trade:
+    n, trade_al_giorno, WR, R:R e t restano sul trade; si aggiungono solo `gambe` e `gambe_per_trade`."""
     n = len(dollari)
     vinti = [x for x in dollari if x > 0]
     persi = [-x for x in dollari if x <= 0]
@@ -60,6 +62,8 @@ def misura(dollari, giorni_di_mercato, contratti=None):
     if contratti is not None:
         medi = st.mean(contratti)
         extra = {'contratti_medi_per_trade': medi, 'media_per_contratto': media / medi}
+    if gambe is not None:
+        extra = {**extra, 'gambe': sum(gambe), 'gambe_per_trade': sum(gambe) / n}
     return {
         'trade': n,
         'giorni': giorni_di_mercato,
@@ -85,7 +89,8 @@ def misura_strategia(nome, inp=None):
     trade, parametri, reg = esegui.gira(nome, dal, al, inp or {})
     giorni = {b.t.date() for b in dati.barre(reg['simbolo'], reg['tf'][0], dal, al) if b.t.weekday() < 5}
     m = misura([t.dollari(reg['punto'], reg['comm_lato'], reg.get('comm_pct', 0.0)) for t in trade], len(giorni),
-               contratti=[t.qta for t in trade])
+               contratti=[t.qta_eq for t in trade],
+               gambe=[len(t.fills) - 1 for t in trade] if getattr(reg['classe'], 'gambe_parziali', False) else None)
     m.update(strategia=nome, simbolo=reg['simbolo'], periodo=[dal.isoformat(), al.isoformat()],
              commissione_per_lato=reg['comm_lato'], parametri=parametri)
     return m
@@ -97,6 +102,8 @@ def stampa(m):
     if m.get('contratti_medi_per_trade', 1) != 1:
         print('  contratti per trade   %.2f  (un trade = un ciclo; media per contratto $%.2f)' % (
             m['contratti_medi_per_trade'], m['media_per_contratto']))
+    if 'gambe' in m:
+        print('  gambe                 %d  (%.2f per trade, non sono trade)' % (m['gambe'], m['gambe_per_trade']))
     print('  WR                    %.2f%%' % (100 * m['wr']))
     print('  R:R realizzato        %.3f' % m['rr'])
     print('  il caso (null)        %.2f%%' % (100 * m['null']))

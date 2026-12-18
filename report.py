@@ -40,9 +40,10 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
         pl = t.dollari(punto, comm, st.get('comm_pct', 0.0))
         cum += pl
         lato = 'Long' if t.lato > 0 else 'Short'
-        lt.append([n, 2 * n - 1, 'Entry' + lato, t.nome_in, t.t_in, t.t_in, t.p_in, t.qta, pl, None, cum,
-                   None, t.su * punto * t.qta - comm * t.qta, None, t.giu * punto * t.qta - comm * t.qta, None])
-        lt.append([None, 2 * n, 'Exit' + lato, t.nome_out, t.t_out, t.t_out, t.p_out, t.qta])
+        q = t.qta_eq      # = t.qta senza gambe in calo; con le gambe parziali la quantita' che paga gli stessi costi
+        lt.append([n, 2 * n - 1, 'Entry' + lato, t.nome_in, t.t_in, t.t_in, t.p_in, q, pl, None, cum,
+                   None, t.su * punto * q - comm * q, None, t.giu * punto * q - comm * q, None])
+        lt.append([None, 2 * n, 'Exit' + lato, t.nome_out, t.t_out, t.t_out, t.p_out, q])
 
     se = wb.create_sheet('Settings')
     se.append(['Settings'])
@@ -50,8 +51,9 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
     se.append([nome_strategia])
     for k, v in inp.items():
         se.append([k, str(v)])
-    cts = sorted({t.qta for t in trades})
-    variabile = bool(getattr(st.get('classe'), 'taglia_variabile', False))
+    cts = sorted({t.qta_eq for t in trades})
+    gambe = bool(getattr(st.get('classe'), 'gambe_parziali', False))
+    variabile = gambe or bool(getattr(st.get('classe'), 'taglia_variabile', False))
     se.append(['Fonte', '%s, commit %s' % (FONTE, _sha())])
     se.append(['Finestra', '%s -> %s' % (dal, al)])
     se.append(['Symbol Name', '@' + st['simbolo']])
@@ -76,7 +78,17 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
         se.append(['Contratti', 'variabile (%d valori, da %g a %g)' % (len(cts), cts[0], cts[-1]) if cts else 'variabile'])
     else:
         se.append(['Contratti', ', '.join(map(str, cts))])
+    if gambe:     # ribilanciamento: Contracts = volume eseguito / 2; le gambe sono nel foglio Fills
+        se.append(['Gambe', 'parziali (%d eseguiti in piu\' dell\'ingresso e dell\'uscita; Contracts = meta\' del volume '
+                            'eseguito, per commissione e slippage su ogni eseguito)' % sum(len(t.fills) - 1 for t in trades)])
     se.append(['Export Time', dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)])
+    if gambe:         # un foglio a parte, che i giudici non leggono: Trade #, eseguiti con segno (+ cresce, - cala)
+        fl = wb.create_sheet('Fills')
+        fl.append(['Trade #', 'Date', 'Time', 'Signal', 'Price', 'Contracts'])
+        for n, t in enumerate(trades, 1):
+            for f in t.fills:
+                fl.append([n, f[0], f[0], f[3], f[1], f[2]])
+            fl.append([n, t.t_out, t.t_out, t.nome_out, t.p_out, -t.qta])
     os.makedirs(os.path.dirname(os.path.abspath(path)), exist_ok=True)
     wb.save(path)
     return net

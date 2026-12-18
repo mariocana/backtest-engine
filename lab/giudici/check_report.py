@@ -175,6 +175,9 @@ def preliminari(cfg, cts):
         # configurazione. Il report la dichiara (riga Taglia di Settings, scritta dal motore): informativo
         out.append((EH, 'Size VARIABILE per costruzione (%d valori distinti su %d trade, dichiarata nel report): '
                         'avg trade e t sono sul trade, non per contratto' % (len(distinti), len(cts))))
+        if cfg.get('Gambe', '').strip().lower().startswith('parziali'):
+            out.append((EH, 'Gambe PARZIALI (ribilanciamento): il trade e\' uno per coppia ingresso/uscita, il P&L '
+                            'somma tutti gli eseguiti; Contracts = meta\' del volume eseguito (%s)' % cfg['Gambe']))
     elif len(distinti) == 1 and distinti != ['1']:
         out.append((EH, 'Size fissa a %s contratti su tutti i %d trade (test x%s?)'
                         % (distinti[0], len(cts), distinti[0])))
