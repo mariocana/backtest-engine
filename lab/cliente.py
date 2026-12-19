@@ -563,11 +563,13 @@ def c_conti(a):
     righe = [f"{x['id']:34} {x['destinazione']:5} {x['versione']['corpo']['esito']:18} "
              f"{x['versione']['corpo'].get('prop') or x['versione']['corpo'].get('broker') or '':16} "
              f"costo {_usd(x['versione']['corpo']['costo_usd']):>9}  P&L {_usd(x['versione']['corpo']['pnl_netto_usd']):>10}  "
-             f"payout {_usd(x['versione']['corpo']['payout_usd'])}" + _vivo(x.get("dal_vivo")) for x in r["conti"]]
+             + (f"payout {_usd(x['versione']['corpo']['payout_usd'])}" if x["destinazione"] == "prop" else
+                (f"P&L dal saldo {_usd(x['dal_saldo']['realizzato_usd'])} · {x['dal_saldo']['trade']} trade"
+                 if (x.get("dal_saldo") or {}).get("foto") else "")) + _vivo(x.get("dal_vivo")) for x in r["conti"]]
     righe += ["", f"{t['conti']} conti, {t['aperti']} aperti · pass {t['passati']}/{t['decisi']}"
               + (f" ({t['pass_rate']:g}%)" if t["pass_rate"] is not None else "")
-              + f" · costi {_usd(t['costo_usd'] + t['attivazione_usd'])} · payout {_usd(t['payout_usd'])}"
-              f" · guadagnati {_usd(t['guadagno_usd'])}"]
+              + f" · costi {_usd(t['costo_usd'] + t['attivazione_usd'])}"
+              + ("" if a.dest == "live" else f" · payout {_usd(t['payout_usd'])} · guadagnati {_usd(t['guadagno_usd'])}")]
     _stampa(a, r, "\n".join(righe) if r["conti"] else "nessun conto")
 
 
@@ -579,7 +581,7 @@ def c_conto(a):
              + (f" · book v{c['book_versione']}" if c.get("book_versione") else "")]
     righe += [f"  {k}: {c[k]}" for k in ("prop", "broker", "account_id", "picco_usd", "acquisto", "inizio", "fine", "trade", "vinti",
                                          "pnl_lordo_usd", "pnl_netto_usd", "costo_usd", "attivazione_usd", "payout_usd",
-                                         "nota") if c.get(k) not in (None, "")]
+                                         "nota") if c.get(k) not in (None, "") and not (k == "payout_usd" and r["destinazione"] == "live")]
     righe += ["", "versioni:"] + [f"  v{v['n']} {v['creata_il'][:16]} {v['autore']}: {v['nota']}" for v in r["versioni"]]
     righe += ["", "file:"] + [f"  #{f['id']} {f['nome']} ({f['tipo']}, {f['byte']} byte)" for f in r["file"]]
     _stampa(a, r, "\n".join(righe))

@@ -21,6 +21,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
+import logging
 import re
 from pathlib import Path
 from typing import Literal
@@ -28,13 +29,14 @@ from typing import Literal
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError, model_validator
 
-from lab import catena, impostazioni, sentinella
+from lab import catena, impostazioni, sentinella, trade_reali
 from lab.strategie import Doppione, NonTrovata, Rifiutata
 
 ESITI = ("aperto", "pass", "fail", "fail da confermare", "funded", "funded chiuso")
 PASSATI = ("pass", "funded", "funded chiuso")
 DECISI = ("pass", "fail", "fail da confermare", "funded", "funded chiuso")
 CATENA = "conti"
+log = logging.getLogger("lab.conti")
 
 
 class VoceConto(BaseModel):
@@ -91,6 +93,8 @@ def _corpo(conn: psycopg.Connection, destinazione: str, corpo: dict) -> dict:
             raise Rifiutata(f"conto prop: la prop {c.prop!r} non è in prop_eval")
     elif c.prop:
         raise Rifiutata("un conto live non ha una prop")
+    elif c.payout_usd:
+        raise Rifiutata("un conto live non ha payout: il payout è delle prop")
     for v in c.strategie:
         if not conn.execute("SELECT 1 FROM strategia WHERE slug = %s", (v.slug,)).fetchone():
             raise Rifiutata(f"conto: {v.slug!r} non è una versione del Lab")
@@ -186,6 +190,18 @@ def file(conn: psycopg.Connection, cid: str, fid: int) -> tuple[str, bytes]:
     return r[0], bytes(r[1])
 
 
+def _dal_saldo(conn: psycopg.Connection, c: dict) -> dict | None:
+    """Per un conto live i numeri che la sentinella ha già (trade_reali.dal_saldo), accanto a quelli scritti a mano
+    nel corpo, mai al loro posto: chi legge decide quale mostrare. Un errore qui non deve togliere il conto."""
+    if c["destinazione"] != "live":
+        return None
+    try:
+        return trade_reali.dal_saldo(conn, c["id"])
+    except Exception:
+        log.exception("conti: i numeri dal saldo di %s non si calcolano", c["id"])
+        return None
+
+
 def leggi(conn: psycopg.Connection, cid: str) -> dict:
     c = _conto(conn, cid)
     versioni = [{"n": n, "corpo": corpo, "nota": nota, "autore": a, "creata_il": t.isoformat()} for n, corpo, nota, a, t in
@@ -195,23 +211,33 @@ def leggi(conn: psycopg.Connection, cid: str) -> dict:
              for i, n, t, s, b, a, q in conn.execute(
                  "SELECT id, nome, tipo, sha256, length(dati), autore, caricato_il FROM conto_file WHERE conto = %s "
                  "ORDER BY id", (cid,))]
-    return c | {"versione": versioni[-1], "versioni": versioni, "file": files}
+    return c | {"versione": versioni[-1], "versioni": versioni, "file": files} | (
+        {"dal_saldo": _dal_saldo(conn, c)} if c["destinazione"] == "live" else {})
+
+
+def _pnl(voce: dict) -> float:
+    """Il P&L di un conto nei totali: quello scritto a mano; se manca, per un conto live quello dal saldo."""
+    c = voce["versione"]["corpo"]
+    if c["pnl_netto_usd"] is not None:
+        return c["pnl_netto_usd"]
+    return ((voce.get("dal_saldo") or {}).get("realizzato_usd") or 0) if voce.get("destinazione") == "live" else 0
 
 
 def totali(voci: list[dict]) -> dict:
-    """I totali dei conti veri: quelli di prova (demo) non contano."""
-    corpi = [v["versione"]["corpo"] for v in voci if not v["versione"]["corpo"].get("prova")]
+    """I totali dei conti veri: quelli di prova (demo) non contano. Il payout è delle prop: i conti live non lo hanno."""
+    veri = [v for v in voci if not v["versione"]["corpo"].get("prova")]
+    corpi = [v["versione"]["corpo"] for v in veri]
     decisi = [c for c in corpi if c["esito"] in DECISI]
     passati = [c for c in decisi if c["esito"] in PASSATI]
     costo = sum(c["costo_usd"] for c in corpi)
     attivazione = sum(c["attivazione_usd"] for c in corpi)
-    payout = sum(c["payout_usd"] for c in corpi)
+    payout = sum(v["versione"]["corpo"]["payout_usd"] for v in veri if v.get("destinazione") != "live")
     return {"conti": len(corpi), "aperti": sum(c["esito"] in ("aperto", "funded") for c in corpi),
             "decisi": len(decisi), "passati": len(passati),
             "pass_rate": round(100 * len(passati) / len(decisi), 1) if decisi else None,
             "costo_usd": round(costo, 2), "attivazione_usd": round(attivazione, 2), "payout_usd": round(payout, 2),
             "guadagno_usd": round(payout - costo - attivazione, 2),
-            "pnl_netto_usd": round(sum(c["pnl_netto_usd"] or 0 for c in corpi), 2)}
+            "pnl_netto_usd": round(sum(_pnl(v) for v in veri), 2)}
 
 
 def elenco(conn: psycopg.Connection, destinazione: str | None = None) -> dict:
@@ -224,5 +250,6 @@ def elenco(conn: psycopg.Connection, destinazione: str | None = None) -> dict:
     for cid in ids:
         x = leggi(conn, cid)
         voci.append({k: x[k] for k in ("id", "destinazione", "autore", "creato_il", "versione")}
-                    | {"file": len(x["file"]), "versioni": len(x["versioni"]), "dal_vivo": vivo.get(cid)})
+                    | {"file": len(x["file"]), "versioni": len(x["versioni"]), "dal_vivo": vivo.get(cid)}
+                    | ({"dal_saldo": x["dal_saldo"]} if "dal_saldo" in x else {}))
     return {"conti": voci, "totali": totali(voci)}

@@ -213,14 +213,10 @@ def _prezzo(f: dict, comm_lato: float | None, punto_micro: float) -> tuple[float
     return round(pp + (1 if qp > 0 else -1) * reale / (chiusi * punto_micro * f.get("_fattore", 1)), 4), True
 
 
-def calcola(conn: psycopg.Connection, cid: str) -> dict:
-    versioni = _versioni(conn, cid)
-    slugs = sorted({v["slug"] for _, c in versioni for v in c["strategie"]})
-    modelli = _modelli(conn, slugs)
-    senza = [s for s in slugs if s not in modelli]
-    foto = [t.astimezone(UTC) for (t,) in conn.execute(
-        "SELECT ts FROM sentinella_riga WHERE conto = %s AND tipo IN ('fill', 'posizioni_iniziali', 'foto') ORDER BY ts",
-        (cid,))]                                          # solo le ore: le foto sono tante, i loro dati non servono
+def _righe_con_saldo(conn: psycopg.Connection, cid: str) -> list:
+    """I fill (e le posizioni iniziali) di un conto senza i doppioni, con il saldo chiuso dopo ogni uscita corretto
+    con la foto che lo ha aggiornato. È la base di `calcola` (i trade del modello) e di `dal_saldo` (i numeri del
+    conto live): un solo modo di leggere i fill."""
     righe = conn.execute("SELECT tipo, ts, dati, seq FROM sentinella_riga WHERE conto = %s AND tipo IN "
                          "('fill', 'posizioni_iniziali') ORDER BY ts, seq NULLS FIRST, riga", (cid,)).fetchall()
     righe = senza_doppioni(righe)
@@ -235,6 +231,18 @@ def calcola(conn: psycopg.Connection, cid: str) -> dict:
         nuovo = saldo_dopo(foto_dopo, ts, d.get("saldo_chiuso_dopo"))
         if nuovo != d.get("saldo_chiuso_dopo"):
             righe[i] = (tipo, ts, d | {"saldo_chiuso_dopo": nuovo}, seq)
+    return righe
+
+
+def calcola(conn: psycopg.Connection, cid: str) -> dict:
+    versioni = _versioni(conn, cid)
+    slugs = sorted({v["slug"] for _, c in versioni for v in c["strategie"]})
+    modelli = _modelli(conn, slugs)
+    senza = [s for s in slugs if s not in modelli]
+    foto = [t.astimezone(UTC) for (t,) in conn.execute(
+        "SELECT ts FROM sentinella_riga WHERE conto = %s AND tipo IN ('fill', 'posizioni_iniziali', 'foto') ORDER BY ts",
+        (cid,))]                                          # solo le ore: le foto sono tante, i loro dati non servono
+    righe = _righe_con_saldo(conn, cid)
     primo, ultimo = (foto[0], foto[-1]) if foto else (None, None)
 
     # ------------------------------------------------ gli eventi del modello, in micro, con la finestra della barra
@@ -373,3 +381,90 @@ def calcola(conn: psycopg.Connection, cid: str) -> dict:
                              "mercato": m["mercato"]} for m in ms] for s, ms in modelli.items()},
             "senza_modello": senza, "fill": out_fill, "trade": trade,
             "riepilogo": {"fill": conta([f for f in out_fill if f["tipo"] == "fill"], "esito"), "trade": conta(trade, "stato")}}
+
+
+# ---------------------------------------------------------------------------------------------------- dal saldo
+
+def _chiave(simbolo: str) -> tuple[tuple[str, str | None], float]:
+    """(mercato e mese, micro per contratto): MNQH27 e NQH27 sono lo stesso mercato, di taglia diversa."""
+    r = radice(simbolo)
+    return ((r[0], _mese(simbolo)), float(r[1])) if r else ((simbolo, None), 1.0)
+
+
+def dal_saldo(conn: psycopg.Connection, cid: str) -> dict:
+    """I numeri di un conto dalla sentinella, senza il modello e senza scrivere niente (13-19/12/2026: il riquadro
+    del conto live leggeva solo i numeri scritti a mano nel conto, vuoti per un conto che nessuno aggiorna).
+
+    - **P&L realizzato** = saldo chiuso di adesso meno saldo chiuso della prima foto. Il saldo chiuso è equity meno
+      P&L aperto: le posizioni ancora aperte non ci sono (stanno a parte, `aperto_usd`). Non è netto o lordo per
+      scelta nostra: è il saldo del conto, come lo scrive la piattaforma (le commissioni ci sono solo se il broker le
+      scala dal saldo). I fill non portano le commissioni: `commissioni_usd` è sempre None.
+    - **Trade** = giri del conto da piatto a piatto (o fino a un'inversione), dai fill senza doppioni. Il conto ha un
+      solo netto per mercato: le uscite parziali non sono trade. Il P&L di un trade è la differenza fra i saldi
+      chiusi alle sue uscite (corretti con `_righe_con_saldo`, quindi con il ritardo di MultiCharts). **Vinti**: trade con P&L > 0;
+      None se il saldo di un'uscita non si può ricavare.
+    - **Depositi e prelievi**: il saldo non li distingue dal P&L. Ogni salto del saldo chiuso fra due foto senza un
+      fill nei SALDO_S secondi prima va in `variazioni_senza_fill`: è un deposito, un prelievo o un fill perso, e
+      non si somma a niente. Il realizzato lo include comunque (la sentinella non ha altro): il riquadro lo avvisa.
+    - Si parte dalla prima foto che la sentinella ha: il saldo prima non lo sa nessuno (97.796,5 il 14/12).
+    """
+    _versioni(conn, cid)                                          # NonTrovata se il conto non esiste
+    prima = conn.execute("SELECT ts, dati FROM sentinella_riga WHERE conto = %s AND tipo = 'foto' "
+                         "AND dati->>'equity' IS NOT NULL ORDER BY ts, seq NULLS FIRST, riga LIMIT 1", (cid,)).fetchone()
+    if prima is None:
+        return {"conto": cid, "foto": False}
+    recenti = conn.execute("SELECT ts, dati FROM sentinella_riga WHERE conto = %s AND tipo = 'foto' "
+                           "AND dati->>'equity' IS NOT NULL ORDER BY ts DESC, seq DESC NULLS LAST, riga DESC LIMIT 5",
+                           (cid,)).fetchall()
+    ultima = recenti[0]
+    buona = next((x for x in recenti if saldo_aggiornato(x[1])), None)       # l'ultima foto con il saldo aggiornato
+    saldo = lambda d: round(float(d["equity"]) - float(d.get("pnl_aperto") or 0), 2)
+    saldo0 = saldo(prima[1])
+    saldo1 = saldo(buona[1]) if buona else None
+    righe = _righe_con_saldo(conn, cid)
+
+    # i trade: da piatto a piatto
+    pos: dict = {}
+    trade: list[dict] = []
+    ultimo = saldo0
+    incompleto = False
+    for tipo, ts, d, _ in righe:
+        if tipo == "posizioni_iniziali":
+            pos = {}
+            for p in d.get("posizioni") or []:
+                k, f = _chiave(str(p.get("simbolo") or ""))
+                pos[k] = pos.get(k, 0.0) + float(p.get("qta") or 0) * f
+            continue
+        k, f = _chiave(d["simbolo"])
+        qd = float(d["qta_dopo"]) * f
+        netto_prima = sum(pos.values())
+        pos[k] = qd
+        netto = sum(pos.values())
+        chiude = abs(netto_prima) > 1e-9 and (abs(netto) < 1e-9 or netto_prima * netto < 0)
+        if not chiude:
+            continue
+        s = d.get("saldo_chiuso_dopo")
+        if s is None:
+            incompleto = True
+            trade.append({"ts": ts.astimezone(UTC).isoformat(), "pnl_usd": None})
+            continue
+        trade.append({"ts": ts.astimezone(UTC).isoformat(), "pnl_usd": round(float(s) - ultimo, 2)})
+        ultimo = float(s)
+    noti = [t["pnl_usd"] for t in trade if t["pnl_usd"] is not None]
+
+    # i salti del saldo chiuso senza un fill vicino
+    salti = conn.execute(
+        "WITH f AS (SELECT ts, (dati->>'equity')::float - coalesce((dati->>'pnl_aperto')::float, 0) s FROM sentinella_riga "
+        "WHERE conto = %s AND tipo = 'foto' AND dati->>'equity' IS NOT NULL), "
+        "g AS (SELECT ts, s, lag(s) OVER (ORDER BY ts) sp, lag(ts) OVER (ORDER BY ts) tp FROM f) "
+        "SELECT tp, ts, s - sp FROM g WHERE abs(s - sp) > 0.005 ORDER BY ts", (cid,)).fetchall()
+    ore_fill = [ts for tipo, ts, _, _ in righe if tipo == "fill"]
+    senza_fill = [{"ts": t.astimezone(UTC).isoformat(), "importo_usd": round(x, 2)} for tp, t, x in salti
+                  if not any(tp - dt.timedelta(seconds=SALDO_S) <= o <= t for o in ore_fill)]
+    realizzato = None if saldo1 is None else round(saldo1 - saldo0, 2)
+    return {"conto": cid, "foto": True, "dal": prima[0].astimezone(UTC).isoformat(), "al": ultima[0].astimezone(UTC).isoformat(),
+            "saldo_inizio_usd": saldo0, "saldo_usd": saldo1, "equity_usd": float(ultima[1]["equity"]),
+            "realizzato_usd": realizzato, "aperto_usd": float(ultima[1].get("pnl_aperto") or 0),
+            "trade": len(trade), "vinti": None if incompleto else sum(1 for x in noti if x > 0),
+            "pnl_trade_usd": None if incompleto else round(sum(noti), 2),
+            "commissioni_usd": None, "variazioni_senza_fill": senza_fill}
