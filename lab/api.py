@@ -664,6 +664,15 @@ def conto_sentinella(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
     return sentinella.storia(c, cid)
 
 
+@app.get("/api/conti/{cid}/equity")
+def conto_equity(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str, periodo: str = "tutto"):
+    """La serie dell'equity del conto per il grafico, ridotta nel server (sentinella.serie)."""
+    _esegui(conti.leggi, c, cid)
+    if periodo not in sentinella.PERIODI:
+        raise HTTPException(422, "periodo: giorno, settimana o tutto")
+    return sentinella.serie(c, cid, periodo)
+
+
 @app.get("/api/conti/{cid}/trade")
 def conto_trade(r: Annotated[str, Depends(solo_mario)], c: Conn, cid: str):
     """I fill del conto attribuiti alle strategie con il modello in avanti (fase 2)."""

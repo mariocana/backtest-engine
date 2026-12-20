@@ -93,6 +93,72 @@ def storia(conn: psycopg.Connection, conto: str, limite: int = 2000) -> dict:
             "avvisi": [{"ts": t.isoformat(), **d} for t, d in av]}
 
 
+PERIODI = {"giorno": dt.timedelta(days=1), "settimana": dt.timedelta(days=7), "tutto": None}
+BUCO_S = 300            # le foto arrivano ogni minuto, sempre (anche a mercato chiuso): 5 minuti senza foto è un buco
+PUNTI_SERIE = 300       # gli intervalli in cui si divide il periodo: la serie ha al massimo 6 punti per intervallo
+
+
+def _scelti(righe: list[dict]) -> list[dict]:
+    """Di un intervallo tiene le foto vere che contano: la prima, l'ultima, i massimi e i minimi di equity e di saldo
+    chiuso (equity meno pnl_aperto). Mai punti inventati; in ordine di tempo."""
+    if len(righe) <= 2:
+        return righe
+    i = {0, len(righe) - 1}
+    for chiave in ("equity", "saldo"):
+        v = [r[chiave] for r in righe]
+        i |= {v.index(min(v)), v.index(max(v))}
+    return [righe[k] for k in sorted(i)]
+
+
+def serie(conn: psycopg.Connection, conto: str, periodo: str = "tutto", adesso: dt.datetime | None = None,
+          punti: int = PUNTI_SERIE) -> dict:
+    """La serie dell'equity del conto per il grafico, su tutto il periodo e ridotta nel server: il periodo si divide
+    in `punti` intervalli e di ognuno restano la prima e l'ultima foto, il massimo e il minimo di equity e del saldo
+    chiuso (sono foto vere, con i loro numeri). Un buco (più di BUCO_S senza foto) chiude l'intervallo e il punto
+    dopo il buco ha `buco: true`, così la linea non lo unisce al precedente. Niente prima della prima foto.
+    `dal` è la prima foto del conto (sempre, anche per giorno e settimana); `ultima` l'ultima nel periodo."""
+    if periodo not in PERIODI:
+        raise ValueError(f"periodo sconosciuto: {periodo} (giorno, settimana, tutto)")
+    adesso = adesso or dt.datetime.now(dt.timezone.utc)
+    durata = PERIODI[periodo]
+    da = adesso - durata if durata else None
+    prima, totali = conn.execute("SELECT min(ts), count(*) FROM sentinella_riga WHERE conto = %s AND tipo = 'foto'",
+                                 (conto,)).fetchone()
+    vuota = {"periodo": periodo, "dal": prima.isoformat() if prima else None, "foto_totali": totali, "foto": 0,
+             "ultima": None, "con_limite": False, "intervallo_s": None, "punti": []}
+    if not totali:
+        return vuota
+    righe = [{"ts": t, "equity": float(e), "aperto": float(a or 0), "saldo": float(e) - float(a or 0),
+              "limite": float(li) if li is not None else None}
+             for t, e, a, li in conn.execute(
+                 "SELECT ts, dati->>'equity', dati->>'pnl_aperto', dati->>'limite' FROM sentinella_riga "
+                 "WHERE conto = %s AND tipo = 'foto' AND dati->>'equity' IS NOT NULL AND ts <= %s"
+                 + (" AND ts >= %s" if da else "") + " ORDER BY ts", (conto, adesso) + ((da,) if da else ()))]
+    if not righe:
+        return vuota
+    inizio = da or righe[0]["ts"]
+    larghezza = max((adesso - inizio).total_seconds() / max(punti, 1), 1.0)
+    out, gruppo, prec, parte = [], [], None, None
+    buco_gruppo = False
+
+    def chiudi():
+        out.extend({"ts": r["ts"].isoformat(), "equity": r["equity"], "aperto": r["aperto"], "limite": r["limite"],
+                    "buco": buco_gruppo and k == 0} for k, r in enumerate(_scelti(gruppo)))
+
+    for r in righe:
+        salto = prec is not None and (r["ts"] - prec).total_seconds() > BUCO_S
+        if gruppo and (salto or (r["ts"] - parte).total_seconds() >= larghezza):
+            chiudi()
+            gruppo, buco_gruppo = [], salto
+        if not gruppo:
+            parte = r["ts"]
+        gruppo.append(r)
+        prec = r["ts"]
+    chiudi()
+    return {**vuota, "foto": len(righe), "ultima": righe[-1]["ts"].isoformat(), "intervallo_s": round(larghezza),
+            "con_limite": any(r["limite"] is not None for r in righe), "punti": out}
+
+
 CT = ZoneInfo("America/Chicago")
 LIMITE = 2000
 SILENZIO_VPS_S = 300            # il battito arriva ogni 60 s, sempre: dopo 5 minuti senza righe il VPS non parla
