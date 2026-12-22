@@ -5,10 +5,9 @@ come andrebbe il book (book_sim di multicharts) e, se lo chiede, quanto rende il
 - I micro: le combinazioni esplicite (2/1/1, ...) o la griglia dei micro di ciascuna (di default 0, 1, 2).
 - Le prop: le chiavi di prop_eval (di default quella della verifica prop). Le regole vengono dal Lab:
   prop_firms.ini e prop_funded.ini si generano dalla versione in vigore, quindi la fonte è una sola.
-- I costi: il report ha dentro la commissione del contratto intero (dal foglio Settings); il simulatore la
-  toglie e mette quella del micro della prop (comm_rt, o comm_micro_rt se il micro non c'è, con un avviso).
-  Al costo del micro si aggiunge lo slippage del perimetro in vigore per il simbolo del report (lab/slippage.py),
-  un decimo di quello del contratto intero, tolto quello che il report ha già.
+- I costi (lab/slippage.py): al report si ridanno i costi che ha già nel profitto e si mette la commissione vera del
+  micro della prop (comm_rt, o comm_micro_rt se il micro non c'è, con un avviso) più lo slippage del perimetro in
+  vigore per il simbolo, un decimo di quello del contratto intero.
 
 Gira in background (lo stesso lavoratore delle run, lab/run.py), con le copie identiche dei simulatori in
 lab/giudici/, in un processo a parte. Il risultato resta salvato con la richiesta: si riapre e si confronta.
@@ -36,8 +35,6 @@ from lab.strategie import NonTrovata, Rifiutata
 
 SIMULATORI = ("book_sim.py", "audit_stress.py", "funded_sim.py", "rovina_sim.py")
 FILE = giudice.FILE_GIUDICI + SIMULATORI
-MICRO_DI = {"NQ": None, "ES": "MES", "YM": "MYM", "RTY": "M2K", "GC": "MGC", "CL": "MCL", "EC": "M6E",
-            "BTC": "MBT"}
 SOGLIE_FUNDED = (1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0)
 MAX_COMBINAZIONI = 200
 TIMEOUT_S = 3600
@@ -105,19 +102,15 @@ def ini_da_prop_funded(corpo: dict) -> str:
     return "\n".join(righe)
 
 
-def _commissione(settings: dict) -> float | None:
-    """La commissione per lato del contratto intero, dal foglio Settings ('7.5$ per contract ...')."""
-    m = re.search(r"([\d.]+)\s*\$", str(settings.get("Commission") or ""))
-    return float(m.group(1)) if m else None
-
-
 def _costi(sett: dict, prop: dict, tick_lato: float = 0) -> tuple[float, float, str | None, float]:
-    """(costo andata e ritorno del contratto intero nel report, costo del micro nella prop con lo slippage, avviso,
-    lo slippage andata e ritorno del micro che è dentro il costo)."""
-    slip, avv_slip = slippage.da_aggiungere(sett, tick_lato)
+    """(i costi andata e ritorno del contratto intero che il report ha già nel profitto, commissione vera del micro
+    della prop + slippage del perimetro, avviso, lo slippage andata e ritorno del micro dentro quel costo)."""
+    rep = slippage.del_report(sett)
+    slip, avv_slip = slippage.del_perimetro(sett, tick_lato)
     slip_micro = round(slip / 10, 4)                    # il micro è un decimo, come in prop_sim.per_giorno
-    c_rep, c_mic, avv = _costi_comm(sett, prop)
-    return c_rep, round(c_mic + slip_micro, 4), "; ".join(x for x in (avv, avv_slip) if x) or None, slip_micro
+    c_mic, avv = slippage.micro_del_programma(prop, slippage.simbolo(sett))
+    avvisi = "; ".join(x for x in (rep["avviso"], avv, avv_slip) if x) or None
+    return round(rep["dentro"], 4), round(c_mic + slip_micro, 4), avvisi, slip_micro
 
 
 def tick_perimetro(conn: psycopg.Connection):
@@ -126,26 +119,6 @@ def tick_perimetro(conn: psycopg.Connection):
     if per is None:
         return None, lambda simbolo: 0.0
     return per["versione"], impostazioni.modello(conn, "perimetro", per["versione"]).slippage
-
-
-def _costi_comm(sett: dict, prop: dict) -> tuple[float, float, str | None]:
-    """(costo andata e ritorno del contratto intero nel report, costo del micro nella prop, avviso)."""
-    simbolo = str(sett.get("Symbol Name") or "").lstrip("@").upper()
-    comm = _commissione(sett)
-    avviso = None
-    if comm is None:
-        comm = 7.5
-        avviso = f"commissione non letta dal report ({sett.get('Commission')!r}): uso $7,50 per lato"
-    micro = MICRO_DI.get(simbolo)
-    if micro and micro in (prop.get("comm_rt") or {}):
-        c_micro = prop["comm_rt"][micro]
-    else:
-        c_micro = prop["comm_micro_rt"]
-        if micro:
-            avviso = f"{simbolo}: il costo di {micro} non è in prop_eval, uso quello di MNQ (${c_micro:g})"
-        elif simbolo not in ("NQ", ""):
-            avviso = f"{simbolo}: micro sconosciuto, uso il costo di MNQ (${c_micro:g})"
-    return round(2 * comm, 4), c_micro, avviso
 
 
 def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:

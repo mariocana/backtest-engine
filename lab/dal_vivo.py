@@ -4,7 +4,7 @@ Per ogni strategia del book di ogni prop (dal 17/12/2026 ogni prop ha il suo boo
 del suo OOS, lo stesso della prova d'ingresso (ingressi._oos_e_is):
 
 - **Base comune, per 1 micro:** i costi della prop del book e lo slippage del perimetro, come il simulatore
-  (simulatore._costi). Fuori dai book (panchina): i costi di `commissioni_base`. OOS di MultiCharts: (profitto per contratto + commissione del report) / 10 − costo del micro.
+  (simulatore._costi). Fuori dai book (panchina): i costi di `commissioni_base`. OOS di MultiCharts: (profitto per contratto + i costi che il report ha già) / 10 − costo del micro.
   Modello: punti × valore del punto / 10 − costo del micro.
 - **Ultimi N trade** (10, 20, 30, 50, 100, solo se ci sono): la somma dal vivo contro le somme di N trade consecutivi
   dei percorsi (blocchi di `blocco_trade` trade consecutivi dell'OOS), con il 5°, la mediana, il 95° e il percentile.

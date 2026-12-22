@@ -18,13 +18,18 @@ def _sha():
         return '?'
 
 
-def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
+def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al, slippage_tick=None):
+    """slippage_tick (il Lab, 22/12/2026): tick di slippage per lato da togliere a ogni trade; il report scrive quanti
+    ne ha dentro. None (esegui.py): nessuno slippage."""
     punto, comm = st['punto'], st['comm_lato']
+    tick = st.get('tick', 0.25)
+    slip = lambda t: 2 * (slippage_tick or 0) * tick * punto * t.qta_eq
+    netto = lambda t: t.dollari(punto, comm, st.get('comm_pct', 0.0)) - slip(t)
     wb = openpyxl.Workbook()
     wb.active.title = 'Strategy Analysis'
     wb.active.append(['Strategy Performance Summary'])
     wb.active.append([])
-    net = sum(t.dollari(punto, comm, st.get('comm_pct', 0.0)) for t in trades)
+    net = sum(netto(t) for t in trades)
     wb.active.append(['', 'All Trades'])
     wb.active.append(['Net Profit', net])
     wb.active.append(['Total # of Trades', len(trades)])
@@ -37,12 +42,13 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
                'Drawdown ($)', 'Drawdown (%)'])
     cum = 0.0
     for n, t in enumerate(trades, 1):
-        pl = t.dollari(punto, comm, st.get('comm_pct', 0.0))
+        pl = netto(t)
         cum += pl
         lato = 'Long' if t.lato > 0 else 'Short'
         q = t.qta_eq      # = t.qta senza gambe in calo; con le gambe parziali la quantita' che paga gli stessi costi
         lt.append([n, 2 * n - 1, 'Entry' + lato, t.nome_in, t.t_in, t.t_in, t.p_in, q, pl, None, cum,
-                   None, t.su * punto * q - comm * q, None, t.giu * punto * q - comm * q, None])
+                   None, t.su * punto * q - comm * q - slip(t) / 2, None,
+                   t.giu * punto * q - comm * q - slip(t) / 2, None])
         lt.append([None, 2 * n, 'Exit' + lato, t.nome_out, t.t_out, t.t_out, t.p_out, q])
 
     se = wb.create_sheet('Settings')
@@ -64,7 +70,11 @@ def scrivi(path, trades, st, inp, nome_strategia, compressione, dal, al):
     else:
         se.append(['Commission', '%g$ per Contract [Fixed %g$ per Contract]' % (comm, comm)])
     se.append(['Backtesting Assumptions', 'Fill Limit price or better (Classic mode)'])
-    se.append(['Slippage', '0$ per Trade'])
+    if slippage_tick is None:
+        se.append(['Slippage', '0$ per Trade'])
+    else:
+        se.append(['Slippage', '%g ticks' % slippage_tick])
+        se.append(['Slippage nel profitto', '%g ticks per lato' % slippage_tick])
     se.append(['Compression', compressione])
     se.append(['Bar Magnifier', 'Enabled1 Minute'])
     se.append(['Point Value', '$%g' % punto])

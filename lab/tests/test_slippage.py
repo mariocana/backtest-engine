@@ -5,23 +5,26 @@ from lab import schemi, slippage, simulatore
 
 
 def test_lo_slippage_da_aggiungere_ai_report():
-    nq = {"Symbol Name": "@NQ", "Point Value": "$20", "Slippage": "0$ per Trade"}
+    nq = {"Symbol Name": "@NQ", "Point Value": "$20", "Slippage": "0$ per Trade", "Commission": "1.75$ per Contract"}
     assert slippage.da_aggiungere(nq, 1) == (10.0, None)                  # 1 tick per lato: 2 x 0,25 x 20
     assert slippage.da_aggiungere(nq, 0) == (0.0, None)
-    assert slippage.da_aggiungere(nq | {"Slippage": "1 ticks"}, 1) == (0.0, None)      # il report ce l'ha già
-    assert slippage.da_aggiungere(nq | {"Slippage": "1 ticks"}, 2) == (10.0, None)     # solo la differenza
-    assert slippage.da_aggiungere({"Symbol Name": "@GC", "Point Value": "$100"}, 1) == (20.0, None)
-    assert slippage.da_aggiungere({"Symbol Name": "@ES", "Point Value": "$50", "Slippage": "12.5$ per Trade"}, 1) \
-        == (12.5, None)                                                   # 12,5 $ a trade = mezzo tick per lato
-    d, avviso = slippage.da_aggiungere({"Symbol Name": "@ZZ", "Point Value": "$10"}, 1)
+    lab = nq | {"Slippage nel profitto": "1 ticks per lato"}
+    assert slippage.da_aggiungere(lab, 1) == (0.0, None)                  # il report del Lab ce l'ha già
+    assert slippage.da_aggiungere(lab, 2) == (10.0, None)                 # solo la differenza
+    assert slippage.da_aggiungere(nq | {"Slippage": "1 ticks"}, 1) == (10.0, None)     # MC non lo addebita
+    gc = {"Symbol Name": "@GC", "Point Value": "$100", "Commission": "2.3$ per Contract"}
+    assert slippage.da_aggiungere(gc, 1) == (20.0, None)
+    es = {"Symbol Name": "@ES", "Point Value": "$50", "Commission": "1.75$ per Contract", "Slippage": "12.5$ per Trade"}
+    assert slippage.da_aggiungere(es, 1) == (12.5, None)                  # 12,5 $ a trade = mezzo tick per lato
+    d, avviso = slippage.da_aggiungere({"Symbol Name": "@ZZ", "Point Value": "$10", "Commission": "1$ per Contract"}, 1)
     assert d == 0 and "sconosciuti" in avviso
 
 
 def test_lo_slippage_entra_nel_costo_del_micro():
     prop = {"comm_rt": {"MGC": 2.6}, "comm_micro_rt": 1.5}
     sett = {"Symbol Name": "@GC", "Point Value": "$100", "Commission": "12.5$ per Contract", "Slippage": "0$ per Trade"}
-    assert simulatore._costi(sett, prop) == (25.0, 2.6, None, 0.0)
-    assert simulatore._costi(sett, prop, 1) == (25.0, 4.6, None, 2.0)    # MGC: 1 tick = 1 $ per lato
+    assert simulatore._costi(sett, prop) == (25.0, 1.6, None, 0.0)
+    assert simulatore._costi(sett, prop, 1) == (25.0, 3.6, None, 2.0)    # MGC: 1 tick = 1 $ per lato
 
 
 def _per(**dest):

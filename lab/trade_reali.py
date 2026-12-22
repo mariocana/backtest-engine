@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from lab import impostazioni
+from lab import impostazioni, slippage
 from lab.strategie import NonTrovata
 
 CT = ZoneInfo("America/Chicago")
@@ -163,8 +163,9 @@ def _comm_lato(conn: psycopg.Connection, corpo: dict, mercato: str) -> float | N
     p = (pe or {}).get("corpo", {}).get("programmi", {}).get(corpo["prop"])
     if not p:
         return None
-    rt = (p.get("comm_rt") or {}).get(MICRO_DI[mercato], p.get("comm_micro_rt"))
-    return None if rt is None else rt / 2
+    if p.get("comm_micro_rt") is None:
+        return None
+    return slippage.micro_del_programma(p, mercato)[0] / 2     # il saldo paga la commissione vera, non il tick
 
 
 def _modelli(conn: psycopg.Connection, slugs: list[str]) -> dict[str, list[dict]]:

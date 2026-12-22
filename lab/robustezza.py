@@ -196,10 +196,7 @@ def calcola(conn: psycopg.Connection, slug: str) -> dict:
     sim = slippage.simbolo(sett)
     ticks = tick_di(sim)
     slip_agg, avv = slippage.da_aggiungere(sett, ticks)
-    comm_rt = simulatore._costi_comm(sett, {"comm_micro_rt": 0})[0]
-    tick = slippage.TICK.get(sim)
-    m = re.search(r"[\d.]+", str(sett.get("Point Value") or "").replace(",", ""))
-    slip_tot = slippage.per_trade(ticks, tick, float(m.group(0))) if (tick and m and ticks) else slip_agg
+    comm_rt = slippage.del_report(sett)["vera"]
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
     pesi = [slippage.peso(sett, t["qta"]) for t in tr] if slippage.taglia_variabile(sett) else None
     datati = [(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * (1.0 if pesi is None else w))
@@ -216,7 +213,7 @@ def calcola(conn: psycopg.Connection, slug: str) -> dict:
     g = ultima_griglia(conn, slug, k["versione"] if k else None)
     if g is not None:
         prove *= len(g["metriche"]["punti"])          # ogni punto della griglia è un tentativo
-    out = controlli(datati, comm_rt + max(slip_tot, slip_agg), prove, soglie, pesi)
+    out = controlli(datati, slippage.costo_vero(sett, ticks), prove, soglie, pesi)
     out.update(slug=slug, report_id=is_id, nome_file=rep["nome_file"], fonte=rep["fonte"], trade=len(datati),
                dal=tr[0]["t_in"][:10], al=tr[-1]["t_out"][:10], perimetro_versione=per_v,
                slippage_tick_per_lato=ticks, commissione_rt=comm_rt, avviso=avv,

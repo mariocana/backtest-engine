@@ -3,7 +3,7 @@ con le soglie di verifica_live (non bozza) e del perimetro. Decisioni di Mario d
 
 - **il t e i trade** sono quelli del perimetro per la destinazione live (IS e OOS): un solo t;
 - **lo spessore dell'edge** sull'IS: guadagno lordo per trade >= edge_lordo_min_x_costo volte il costo (commissione
-  del report + slippage del perimetro), peggiori 12 mesi di fila >= la frazione dell'anno medio, anni e anni
+  vera + slippage del perimetro, lab/slippage.py), peggiori 12 mesi di fila >= la frazione dell'anno medio, anni e anni
   negativi;
 - **il fuori campione** è l'OOS 2025-2026 con le soglie live del perimetro più il dal vivo della fase 3: l'ultimo
   stato dal vivo della versione deve essere fra quelli ammessi (di solito "buona": dopo il rodaggio). La riserva dal
@@ -21,7 +21,6 @@ from __future__ import annotations
 
 import datetime as dt
 import json
-import re
 import statistics as st
 import sys
 from collections import defaultdict
@@ -140,15 +139,11 @@ def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float,
     sett = rep["settings"]
     ticks = tick_di(slippage.simbolo(sett))
     slip_agg, _ = slippage.da_aggiungere(sett, ticks)
-    tick = slippage.TICK.get(slippage.simbolo(sett))
-    m = re.search(r"[\d.]+", str(sett.get("Point Value") or "").replace(",", ""))
-    slip_tot = slippage.per_trade(ticks, tick, float(m.group(0))) if (tick and m and ticks) else slip_agg
-    comm_rt = simulatore._costi_comm(sett, {"comm_micro_rt": 0})[0]
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
     pesi = [slippage.peso(sett, t["qta"]) for t in tr] if slippage.taglia_variabile(sett) else None
     w = pesi or [1.0] * len(tr)
     return ([(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * x) for t, x in zip(tr, w)],
-            comm_rt + max(slip_tot, slip_agg), pesi)
+            slippage.costo_vero(sett, ticks), pesi)
 
 
 def ultimo_dal_vivo(conn, slug: str, destinazione: str) -> dict | None:

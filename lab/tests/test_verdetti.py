@@ -205,7 +205,7 @@ def test_obo_entra_nel_book_di_dpb(obo):
     assert gp["opzioni"]["book"] == [{"slug": "dpb", "report_id": dpb, "micro": 2}] and gp["opzioni"]["book_versione"] == 1 and gp["opzioni"]["oos_report_id"] == oos
     m = gp["metriche"]["book"]
     assert (gp["esito"], gp["via"], m["delta_iid_pp"], m["delta_contiguo_pp"], m["giornata_peggiore"]) == \
-        ("passa", "book", 3.2, 6.7, -1104.0)   # feriali (8/12/2026); il verdetto storico, a soli giorni con trade: 2.9 e 6.5
+        ("passa", "book", 2.9, 7.0, -1101.0)   # feriali (8/12/2026); il verdetto storico, a soli giorni con trade: 2.9 e 6.5
     assert gp["metriche"]["via_a"] is False and gp["metriche"]["trade_peggiore_ok"]
     assert gp["prop_eval_versione"] == 1 and gp["avvisi"] == []
     assert "SOGLIE DI verifica_prop" in gp["output"] and "alza il pass rate del book" in gp["output"]
@@ -257,9 +257,10 @@ def test_misura_contro_il_book_conta_e_inverte(obo):
          "volte_tutte_le_versioni": 0, "ultima": None}]
     r = verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
     assert (r["esito"], r["inversa"], r["volte"], r["book_versione"]) == ("passa", False, 1, 1)
-    assert (r["delta_iid_pp"], r["delta_contiguo_pp"], r["giornata_peggiore"]) == (3.2, 6.7, -1104.0)
+    assert (r["delta_iid_pp"], r["delta_contiguo_pp"], r["giornata_peggiore"]) == (2.9, 7.0, -1101.0)
     assert set(r["probabilita"]) == {"senza", "con"} and set(r["probabilita"]["con"]) == {"iid", "contiguo"}
-    assert round(r["probabilita"]["con"]["iid"] - r["probabilita"]["senza"]["iid"], 1) == 3.2
+    # le probabilità sono stampate a un decimale: la loro differenza può scostarsi dal delta per arrotondamento
+    assert r["probabilita"]["con"]["iid"] - r["probabilita"]["senza"]["iid"] == pytest.approx(r["delta_iid_pp"], abs=0.11)
     assert r["n_sim"] == impostazioni.ultima(conn, "verifica_prop")["corpo"]["gate_marginale"]["n_sim"] and r["dll"] > 0
     assert all("ok" in c for c in r["criteri"]) and r["criteri"][-1]["nome"].startswith("trade peggiore")
     assert verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")["volte"] == 2
@@ -273,7 +274,7 @@ def test_misura_contro_il_book_conta_e_inverte(obo):
     inv = verifica_book.misura(conn, "obo", "lucidflex_50k", "mario")
     assert (inv["inversa"], inv["volte"], inv["book_versione"], inv["micro"]) == (True, 1, 2, 1.0)
     assert [b["slug"] for b in inv["book"]] == ["dpb"]
-    assert (inv["delta_iid_pp"], inv["delta_contiguo_pp"]) == (3.2, 6.7)
+    assert (inv["delta_iid_pp"], inv["delta_contiguo_pp"]) == (2.9, 7.0)
     assert ingressi.prove(conn, "prop") == [] and set(st.stato(conn, "obo")["verdetti"]) == {"s1", "is", "oos"}
     assert catena.verifica(conn, "registro")["ok"] and impostazioni.verifica(conn, "book")["ok"]
 
@@ -306,7 +307,7 @@ def test_api_verifica_e_misura_book(obo, db_url, monkeypatch):
         r = c.post("/api/strategie/obo/misura-book", json={"prop": "lucidflex_50k"}, headers=hm)
         assert r.status_code == 201 and r.json()["volte"] == 1 and r.json()["esito"] == "passa"
         g = c.get("/api/strategie/obo/verifica-book", headers=hm).json()
-        assert g["book"][0]["volte"] == 1 and g["book"][0]["ultima"]["delta_iid_pp"] == 3.2
+        assert g["book"][0]["volte"] == 1 and g["book"][0]["ultima"]["delta_iid_pp"] == 2.9
 
 
 def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):

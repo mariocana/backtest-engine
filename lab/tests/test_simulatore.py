@@ -33,7 +33,7 @@ def test_come_book_sim_a_mano(lab, tmp_path):
     assert s["stato"] == "in coda" and s["richiesta"]["prop"] == ["lucidflex_50k"]
     gar = next(p for p in s["richiesta"]["strategie"] if p["slug"] == "gold_asian_range_pct1")
     assert gar["nome_file"] == "GAR_S5_OOS_A_pct1_2025-2026.xlsx"                  # il rappresentativo: l'OOS di pct1
-    assert gar["costi"]["lucidflex_50k"] == {"report_rt": 25.0, "micro_rt": 2.6,     # GC: 12,50 per lato, MGC
+    assert gar["costi"]["lucidflex_50k"] == {"report_rt": 25.0, "micro_rt": 1.6,     # GC: 12,50 per lato, MGC
                                              "slippage_micro_rt": 0.0, "slippage_tick_per_lato": 0}  # senza slippage
     f = simulatore.esegui_prossima(lab, "test")
     assert f["stato"] == "fatta", f["errore"]
@@ -45,14 +45,15 @@ def test_come_book_sim_a_mano(lab, tmp_path):
     fu = f["risultato"]["funded"]
     assert fu["sezione"] == "lucidflex_50k_funded" and len(fu["righe"]) == 1 and fu["righe"][0]["migliore"]["soglia"] == 3000
 
-    # lo stesso conto con book_sim.py lanciato a mano, con il prop_firms.ini di partenza
+    # lo stesso conto con book_sim.py lanciato a mano, con il prop_firms.ini di partenza e i costi scritti a mano:
+    # report:micro a giro. NQ 15 nel report, MNQ 1,00 di commissione vera; GC 25 nel report, MGC 1,60
     for f in simulatore.FILE:
         shutil.copy(simulatore.giudice.GIUDICI / f, tmp_path / f)
     shutil.copy(SEMI / "prop_firms.ini", tmp_path / "prop_firms.ini")
     rep = {p["slug"]: st.report(lab, p["report_id"], con_trade=False)["nome_file"] for p in s["richiesta"]["strategie"]}
     cart = {"drift_pullback": "DriftPullback", "gold_asian_range_pct1": "GoldAsianRange", "overnight_bias_orb": "OvernightBiasORB"}
     arg = []
-    for slug, extra in (("drift_pullback", ""), ("gold_asian_range_pct1", ":25:MGC"), ("overnight_bias_orb", "")):
+    for slug, extra in (("drift_pullback", ":15:1"), ("gold_asian_range_pct1", ":25:1.6"), ("overnight_bias_orb", ":15:1")):
         f = archivio.su_disco(TRADING_LAB / "multicharts" / "strategies" / cart[slug] / "reports" / rep[slug], tmp_path / "mc")
         arg += ["--strat", f"{slug}={f}{extra}"]
     out = subprocess.run([sys.executable, str(tmp_path / "book_sim.py"), *arg, "--micro", "2/0/0,1/1/1,2/1/1",

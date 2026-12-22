@@ -91,7 +91,7 @@ def _oos_e_is(conn: psycopg.Connection, slug: str) -> tuple[int | None, int | No
 
 
 def _misura_report(conn: psycopg.Connection, rid: int, tick_di) -> dict:
-    """misura.misura sui trade del report, per 1 contratto, con lo slippage del perimetro che il report non ha.
+    """misura.misura sui trade del report, per 1 contratto, con commissione vera e slippage del perimetro (slippage.py).
     tick_di: simbolo -> tick per lato (Perimetro.slippage)."""
     import misura
     rep = strategie.report(conn, rid)

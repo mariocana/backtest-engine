@@ -334,6 +334,8 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"] = imp.finestre.oos_dal.isoformat()       # fino all'ultimo giorno completo dei dati
     else:
         req["s1_giorni"] = imp.finestre.s1_giorni
+    if r["tipo"] in ("s1", "is", "oos"):          # lo slippage è nel report (lab/slippage.py)
+        req["slippage_tick_per_lato"] = simulatore_tick(conn)[1](k["motore"]["simbolo"])
     ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_",
                                              TIMEOUT_GRIGLIA_S if r["tipo"] == "griglia" else TIMEOUT_S)
     return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)

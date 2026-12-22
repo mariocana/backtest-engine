@@ -258,6 +258,8 @@ class ProgrammaEval(Rigido):
     attivazione: Num = Field(default=None, ge=0)
     comm_micro_rt: Num = Field(default=None, ge=0)
     comm_rt: dict[str, Num] = Field(default_factory=dict, description="altri micro, per simbolo: MGC, ...")
+    slippage_incluso: bool = Field(default=True, description="i costi dei micro hanno dentro 1 tick (versioni di "
+                                   "prima del 22/12/2026); false: sono la commissione vera")
     automazione: Literal["si", "no", "none", "mt5"] = "none"
     max_micro: int | None = Field(default=None, ge=1)
     fonte: str = ""
@@ -603,6 +605,7 @@ class CommissioniBase(Rigido):
     voce propria) e comm_rt per simbolo (MGC, ...)."""
     comm_micro_rt: float = Field(ge=0)
     comm_rt: dict[str, float] = Field(default_factory=dict, description="altri micro, per simbolo: MGC, ...")
+    slippage_incluso: bool = True      # come in ProgrammaEval
     fonte: str = ""
 
     @field_validator("comm_rt")

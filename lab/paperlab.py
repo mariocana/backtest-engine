@@ -36,7 +36,7 @@ from pathlib import Path
 
 import psycopg
 
-from lab import catena, impostazioni, run, simulatore, strategie
+from lab import catena, impostazioni, run, simulatore, slippage, strategie
 
 log = logging.getLogger("lab.paperlab")
 OGNI_S = 600.0
@@ -197,11 +197,9 @@ def costo_micro(conn: psycopg.Connection, mercato: str) -> float:
     commissioni_base (nessuna semina) la commissione del mercato."""
     m = MERCATI[mercato]
     cb = impostazioni.ultima(conn, "commissioni_base")
-    comm = 2 * m["comm_lato"] / 10
-    if cb:
-        micro = simulatore.MICRO_DI.get(mercato)
-        comm = (cb["corpo"].get("comm_rt") or {}).get(micro, cb["corpo"]["comm_micro_rt"]) if micro \
-            else cb["corpo"]["comm_micro_rt"]
+    comm = 2 * slippage.commissione_vera(mercato, m["comm_lato"]) / 10
+    if cb is not None:
+        comm = slippage.micro_del_programma(cb["corpo"], mercato)[0]
     _, tick_di = simulatore.tick_perimetro(conn)
     return round(comm + 2 * (tick_di(mercato) or 0) * m["tick"] * m["punto"] / 10, 4)
 

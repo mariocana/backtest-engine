@@ -217,6 +217,7 @@ def elenco(conn: psycopg.Connection, catena_: str | None = None) -> list[dict]:
 # i settings di MultiCharts che non sono input della strategia (gli stessi in ogni report)
 NON_INPUT = frozenset({
     "End Date", "Start Date", "Export Time", "Compression", "Symbol Name", "Point Value", "Commission", "Slippage",
+    "Slippage nel profitto",
     "Bar Magnifier", "Interest Rate", "Ask Data Series", "Bid Data Series", "Initial Capital", "Symbol Currency",
     "Strategy Currency", "Display Currency as", "Backtesting Mode", "Backtesting Assumptions",
     "Automate Trading (H)", "Number of Standard Deviations", "Minimum Acceptable Rate of Return",

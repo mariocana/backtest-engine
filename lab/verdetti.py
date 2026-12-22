@@ -36,7 +36,7 @@ SOGLIA_REPLICA_TRADE, SOGLIA_REPLICA_NET = 0.90, 0.10      # lab.py: come la cal
 # multicharts le hanno), il report del motore, la finestra di trading (non è logica, cambia fra IS e OOS).
 NON_INPUT = {
     "Strategy Currency", "Display Currency as", "Symbol Name", "Symbol Currency", "Initial Capital", "Commission",
-    "Backtesting Assumptions", "Slippage", "Interest Rate", "Minimum Acceptable Rate of Return",
+    "Backtesting Assumptions", "Slippage", "Slippage nel profitto", "Interest Rate", "Minimum Acceptable Rate of Return",
     "Degree of Risk Aversion of the Investor", "Number of Standard Deviations", "Compression", "Bar Magnifier",
     "Point Value", "Start Date", "End Date", "Backtesting Mode", "Ask Data Series", "Bid Data Series",
     "Automate Trading (H)", "Export Time", "Settings",
