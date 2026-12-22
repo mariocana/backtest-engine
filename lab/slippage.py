@@ -31,6 +31,10 @@ TICK = {"NQ": 0.25, "ES": 0.25, "YM": 1.0, "RTY": 0.1, "GC": 0.1, "CL": 0.01, "E
 # la commissione vera di Lucid per lato, contratto intero (multicharts 06178bb, mc/docs/lucid_strumenti.md).
 # CL non c'è: i suoi $7,50 restano come sono
 COMMISSIONE_VERA_LATO = {"NQ": 1.75, "ES": 1.75, "GC": 2.30}
+# le idee scritte da qui in poi (schede di asset.py, 22/12/2026): per CL il listino Lucid ($2,00 per lato); i codici e i
+# report con $7,50 restano come sono, per questo CL non entra nella tabella qui sopra. BTCUSDT: % del controvalore
+COMMISSIONE_IDEE_NUOVE_LATO = {**COMMISSIONE_VERA_LATO, "CL": 2.00}
+COMMISSIONE_IDEE_NUOVE_PCT = {"BTCUSDT": 0.05}
 # i costi di prima con dentro lo slippage: $2,50 di commissione + 1 tick per lato
 COMMISSIONE_CON_SLIPPAGE_LATO = {"NQ": 7.5, "ES": 15.0, "GC": 12.5}
 TICK_PRIMA = 1.0

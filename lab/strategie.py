@@ -589,6 +589,10 @@ def carica_codice(conn: psycopg.Connection, slug: str, linguaggio: str, testo: s
     with conn.transaction():
         _lock(conn, slug)
         s, ev = _aperta(conn, slug, "il codice")
+        # un errore di copia (idea su CL, motore su NQ) misurerebbe un altro mercato senza avvisi (22/12/2026)
+        if motore and motore["simbolo"] != s["mercato"]:
+            raise Rifiutata(f"il codice gira su {motore['simbolo']} ma l'idea {slug} è su {s['mercato']}: il simbolo "
+                            "del motore deve essere il mercato dell'idea")
         if spec_versione is not None:
             doc_tipo, doc_v = "spec", spec_versione
             _spec_bloccata(ev, slug, spec_versione)

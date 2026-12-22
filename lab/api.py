@@ -108,6 +108,7 @@ Le migrazioni si applicano all'avvio.
 """
 from __future__ import annotations
 
+import datetime as dt
 import logging
 import json
 import os
@@ -239,6 +240,22 @@ def eventi(r: Ruolo, c: Conn,
         v["catena"], v["importato"] = catena_, importato
         out.append(v)
     return {"catena": catena_, "eventi": out}
+
+
+@app.get("/api/tetto")
+def tetto(r: Ruolo, c: Conn, catena_: Annotated[str, Query(alias="catena")] = "registro"):
+    """Quanti posti restano nel tetto mensile delle idee misurate: lo stesso conto del rifiuto di run.chiedi.
+    Serve prima di un'idea provata su più asset, che ne occupa uno per asset (22/12/2026)."""
+    if catena_ not in catena.CATENE:
+        raise HTTPException(422, f"la catena è una di {catena.CATENE}")
+    per = impostazioni.ultima(c, "perimetro")
+    if per is None:
+        raise HTTPException(409, "nessun perimetro")
+    massimo = impostazioni.modello(c, "perimetro", per["versione"]).misura.idee_al_mese_max
+    mese = dt.datetime.now(dt.timezone.utc).strftime("%Y-%m")
+    gia = sorted(run.idee_misurate_nel_mese(c, catena_, mese))
+    return {"catena": catena_, "mese": mese, "massimo": massimo, "misurate": gia,
+            "liberi": max(0, massimo - len(gia)), "perimetro_versione": per["versione"]}
 
 
 # ---------------------------------------------------------------- impostazioni (fase 2)

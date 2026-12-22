@@ -171,6 +171,12 @@ def c_stato(a):
             + (", --idee le idee mai arrivate a una SPEC)" if not a.idee else ")"))
 
 
+def c_tetto(a):
+    d = get(a, "/tetto?catena=" + q(a.catena))
+    _stampa(a, d, f"tetto {d['mese']} ({d['catena']}, perimetro v{d['perimetro_versione']}): {d['liberi']} posti "
+                  f"liberi su {d['massimo']}; già misurate: {', '.join(d['misurate']) or 'nessuna'}")
+
+
 def c_cerca(a):
     r = get(a, "/cerca?q=" + q(" ".join(a.parole)))["risultati"]
     _stampa(a, r, "\n".join(f"{x['slug']} [{x['passo']}{', uccisa' if x.get('uccisa') else ''}{', storico lab.py' if x['catena'] == 'storico' else ''}] "
@@ -643,6 +649,7 @@ def parser() -> argparse.ArgumentParser:
         A("--tutti", action="store_true"),
         A("--idee", action="store_true", help="le idee (mai arrivate a una SPEC) invece delle strategie"))
     cmd("cerca", c_cerca, A("parole", nargs="+"))
+    cmd("tetto", c_tetto, A("--catena", default="registro", choices=["registro", "prova"]))
     cmd("idea", c_idea, A("slug"), A("--titolo", required=True), A("--porta", required=True, choices=["user", "researcher"]),
         A("--orizzonte", required=True), A("--mercato", required=True),
         A("--madre"), A("--catena", default="registro", choices=["registro", "prova"]))

@@ -11,7 +11,7 @@ from lab.importa import leggi
 from lab.semina import TRADING_LAB, semina
 
 ENGINE = Path(__file__).resolve().parents[2]
-MOTORE_ML = dict(classe="MondayLong", simbolo="ES", tf=[1], punto=50.0, comm_lato=15.0, riscaldamento=3)
+MOTORE_ML = dict(classe="MondayLong", simbolo="NQ", tf=[1], punto=20.0, comm_lato=7.5, riscaldamento=3)
 INTESTAZIONE = ["Trade #", "Order #", "Type", "Signal", "Date", "Time", "Price", "Contracts", "Profit ($)",
                 "Profit (%)", "Cum. Profit ($)", "Cum. Profit (%)", "Run-up ($)", "Run-up (%)", "Drawdown ($)",
                 "Drawdown (%)"]
