@@ -124,7 +124,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, strategie, verdetti, verifica_book
+from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, slippage, strategie, verdetti, verifica_book
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -171,6 +171,13 @@ async def ciclo(app: FastAPI):
 
 
 app = FastAPI(title="lab", version="0.2.0", lifespan=ciclo)
+
+
+@app.exception_handler(slippage.CostoNonRiconosciuto)
+def _costo_non_riconosciuto(request: Request, e: slippage.CostoNonRiconosciuto):
+    """Un report con un costo che non si legge: il conto si ferma e il motivo si vede (lab/slippage.py)."""
+    logging.getLogger("lab.api").warning("%s: %s", request.url.path, e)
+    return JSONResponse({"detail": {"errore": "CostoNonRiconosciuto", "dettagli": str(e)}}, status_code=422)
 
 
 def conn(request: Request):

@@ -143,7 +143,8 @@ def test_la_riga_gambe_non_e_un_input_della_strategia():
 
 # ------------------------------------------------------------------ lo slippage su ogni eseguito
 
-SETT = {"Symbol Name": "@BTCUSDT", "Point Value": "$1", "Taglia": "variabile"}
+SETT = {"Symbol Name": "@BTCUSDT", "Point Value": "$1", "Taglia": "variabile",
+        "Commission": "Percent 0.05% of Trade Value per side"}
 
 
 def test_slippage_del_report_e_su_ogni_eseguito(tmp_path):

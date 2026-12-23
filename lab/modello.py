@@ -307,10 +307,29 @@ def elenco(conn: psycopg.Connection) -> list[dict]:
     return out
 
 
+def _costi_panchina(conn: psycopg.Connection, motore: dict, punto: float,
+                    tr: list[dict]) -> tuple[list[float], float | None, str | None]:
+    """(il costo di ogni trade per 1 micro, quello da mostrare, avviso). I futures del Paperlab: commissioni_base più
+    lo slippage del perimetro. Con comm_pct nel motore (perpetual): la % sui due prezzi di ogni trade più lo slippage.
+    Altrimenti il costo non si conosce: i numeri restano lordi e lo si dice."""
+    from lab import paperlab, simulatore, slippage
+    mercato, pct = motore["simbolo"], float(motore.get("comm_pct") or 0)
+    if pct:
+        _, tick_di = simulatore.tick_perimetro(conn)
+        fisso = 2 * (float(motore.get("comm_lato") or 0) + (tick_di(mercato) or 0) * float(motore.get("tick") or 0)
+                     * punto) / 10
+        costi = [fisso + slippage.commissione_percentuale(pct, t, punto) / 10 for t in tr]
+        return costi, round(sum(costi) / len(costi), 4) if costi else None, None
+    if mercato in paperlab.MERCATI:
+        c = paperlab.costo_micro(conn, mercato)
+        return [c] * len(tr), c, None
+    return [0.0] * len(tr), None, f"{mercato}: costo non riconosciuto, i numeri sono al lordo di commissioni e slippage"
+
+
 def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) -> list[dict]:
     """Per il desk: ogni strategia in panchina (con tipi=("book", "panchina") anche quelle del book) con l'ultimo
     giro buono del suo modello più nuovo e i numeri per 1 micro, al netto della commissione del micro (commissioni_base)
-    e dello slippage del perimetro (come il Paperlab); `props`: le prop che la hanno nel book in vigore. catena dice se è un'idea (registro) o una strategia dello storico."""
+    e dello slippage del perimetro (come il Paperlab; perpetual: la commissione in percentuale, _costi_panchina); `props`: le prop che la hanno nel book in vigore. catena dice se è un'idea (registro) o una strategia dello storico."""
     from lab import paperlab
     out = []
     nei_book = {}                                  # slug -> le prop che lo hanno nel book in vigore
@@ -325,15 +344,15 @@ def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) ->
         ult = _ultimo_giro(conn, mid)
         buono = ult if ult and ult["esito"] != "errore" else _ultimo_giro(conn, mid, solo_buoni=True)
         mercato, punto = motore["simbolo"], float(motore.get("punto") or 0)
-        costo = paperlab.costo_micro(conn, mercato) if mercato in paperlab.MERCATI else None
         tr = trade(conn, buono["id"]) if buono else []
-        dollari = [(t["t_out"], _punti(t) / (t["qta"] or 1) * punto / 10 - (costo or 0)) for t in tr]
+        costi, costo, ignoto = _costi_panchina(conn, motore, punto, tr)
+        dollari = [(t["t_out"], _punti(t) / (t["qta"] or 1) * punto / 10 - c) for t, c in zip(tr, costi)]
         m = paperlab.metriche(dollari, buono and buono["al"])
         m.pop("llr", None)                    # niente test sequenziale: la panchina non promuove
         out.append({"modello_id": mid, "slug": slug, "titolo": titolo, "tipo": tipo, "catena": cat,
                     "mercato": mercato, "dal": dal.isoformat(),
                     "al": buono and buono["al"], "fino": (ult or {}).get("fino"), "esito": ult and ult["esito"],
-                    "errore": ult and ult["errore"], "aperti": len((buono or {}).get("aperti") or []),
+                    "errore": ignoto or (ult and ult["errore"]), "aperti": len((buono or {}).get("aperti") or []),
                     "props": nei_book.get(slug, []) if tipo == "book" else [],
                     "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None, **m})
     return out

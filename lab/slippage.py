@@ -11,7 +11,11 @@ Cosa c'è già in un costo, in quest'ordine:
 - i report MultiCharts con commissione $2,50 e `Slippage: N ticks`: MC ne addebita circa il 3% (30/09/2026), quindi
   dentro non c'è slippage;
 - una commissione di cui non si conosce l'origine (ES 11,25) resta com'è, e si aggiunge tutto lo slippage;
-- CL $7,50 per lato: origine sconosciuta, resta com'è.
+- CL $7,50 per lato: origine sconosciuta, resta com'è;
+- la commissione in percentuale (i perpetual, "Percent 0.05% of Trade Value per side"): è già nel profitto e il suo
+  costo in dollari dipende dai prezzi del trade (lato d'ingresso e d'uscita). Non ha un valore fisso di ripiego.
+
+Un costo che non si legge dal report ferma il conto (CostoNonRiconosciuto): mai la commissione di un altro mercato.
 
 Sui micro vale lo stesso: nelle versioni di prop_eval e commissioni_base senza `slippage_incluso: false` il costo
 a giro è "commissione + 1 tick", e il tick si toglie.
@@ -39,13 +43,27 @@ COMMISSIONE_IDEE_NUOVE_PCT = {"BTCUSDT": 0.05}
 COMMISSIONE_CON_SLIPPAGE_LATO = {"NQ": 7.5, "ES": 15.0, "GC": 12.5}
 TICK_PRIMA = 1.0
 COMMISSIONE_MC_LATO = 2.5        # MultiCharts: $2,50 + "1 ticks", che MC non addebita davvero
-COMMISSIONE_IGNOTA_LATO = 7.5    # il report non la dice
 RIGA_SLIPPAGE = "Slippage nel profitto"     # riga di Settings dei report scritti dal Lab
 
 MICRO_DI = {"NQ": None, "ES": "MES", "YM": "MYM", "RTY": "M2K", "GC": "MGC", "CL": "MCL", "EC": "M6E",
             "BTC": "MBT"}
 # 1 tick del micro in dollari, per togliere il tick dai costi a giro di prima ("commissione + 1 tick")
 TICK_MICRO_USD = {"MNQ": 0.5, "MES": 1.25, "MYM": 0.5, "M2K": 0.5, "MGC": 1.0, "MCL": 1.0, "M6E": 0.625, "MBT": 0.5}
+
+
+class CostoNonRiconosciuto(ValueError):
+    """Il report non dice un costo che si possa contare."""
+
+
+def percentuale(settings: dict) -> float | None:
+    """La commissione in % del controvalore per lato scritta nel report ('Percent 0.05% of ...'); None se non lo è."""
+    s = str(settings.get("Commission") or "").strip()
+    if not s.lower().startswith("percent"):
+        return None
+    m = re.match(r"percent\s+(\d+(?:[.,]\d+)?)\s*%", s, re.I)
+    if not m:
+        raise CostoNonRiconosciuto(f"commissione in percentuale non letta dal report ({s!r})")
+    return float(m.group(1).replace(",", "."))
 
 
 def taglia_variabile(settings: dict) -> bool:
@@ -108,18 +126,20 @@ def _slippage_dentro(settings: dict, tick_usd: float | None) -> tuple[float, str
 def del_report(settings: dict) -> dict:
     """I costi di un contratto intero in un report, andata e ritorno, in dollari:
     `commissione` scritta nel report, `vera`, `slippage` nel profitto fuori dalla commissione, `dentro` (tutto quello
-    che il profitto ha già pagato), `avviso`."""
+    che il profitto ha già pagato), `avviso`. Con la commissione in percentuale `pct` è la % per lato e gli importi
+    hanno solo la parte fissa (e lo slippage): la percentuale dipende dai prezzi (costo_vero con il trade)."""
     sim = simbolo(settings)
     comm = commissione_del_report(settings)
     avvisi = []
-    pct = str(settings.get("Commission") or "").strip().lower().startswith("percent")
+    pct = percentuale(settings)
     senza = str(settings.get("Commission") or "").strip().lower().startswith("no commission")
-    if senza and sim in COMMISSIONE_VERA_LATO:           # nel profitto non c'è niente: si aggiunge la vera
+    if pct is not None:                                   # "Percent x% ... [+ y$ per Contract]": y è la parte fissa
+        comm = vera = comm or 0.0
+    elif senza and sim in COMMISSIONE_VERA_LATO:         # nel profitto non c'è niente: si aggiunge la vera
         comm, vera = 0.0, COMMISSIONE_VERA_LATO[sim]
     elif comm is None:
-        comm = vera = COMMISSIONE_IGNOTA_LATO
-        if not pct:
-            avvisi.append(f"commissione non letta dal report ({settings.get('Commission')!r}): uso $7,50 per lato")
+        raise CostoNonRiconosciuto(f"{sim or 'simbolo sconosciuto'}: commissione non letta dal report "
+                                   f"({settings.get('Commission')!r})")
     else:
         vera = commissione_vera(sim, comm)
     tick, punto = TICK.get(sim), _punto(settings)
@@ -128,14 +148,14 @@ def del_report(settings: dict) -> dict:
     if avv:
         avvisi.append(avv)
     slippage_mc = re.match(r"^[\d.]+\s*ticks?\b", str(settings.get("Slippage") or "").strip(), re.I)
-    if sim in COMMISSIONE_VERA_LATO and not senza and vera == comm and not settings.get(RIGA_SLIPPAGE) and not pct:
+    if sim in COMMISSIONE_VERA_LATO and not senza and vera == comm and not settings.get(RIGA_SLIPPAGE) and pct is None:
         if comm == COMMISSIONE_MC_LATO and slippage_mc:
             vera = COMMISSIONE_VERA_LATO[sim]
         elif comm != COMMISSIONE_VERA_LATO[sim]:
             avvisi.append(f"{sim}: ${comm:g} per lato di origine sconosciuta: resta com'è e si aggiunge tutto lo "
                           "slippage del perimetro")
     return {"commissione": 2 * comm, "vera": 2 * vera, "slippage": slip, "dentro": 2 * comm + slip,
-            "avviso": "; ".join(avvisi) or None}
+            "pct": pct, "avviso": "; ".join(avvisi) or None}
 
 
 def del_perimetro(settings: dict, ticks: float) -> tuple[float, str | None]:
@@ -159,9 +179,26 @@ def da_aggiungere(settings: dict, ticks: float, qta: float = 1) -> tuple[float, 
     return (slip + r["vera"] - r["dentro"]) * qta, avvisi
 
 
-def costo_vero(settings: dict, ticks: float) -> float:
-    """Il costo intero di un trade di 1 contratto: commissione vera + slippage del perimetro."""
-    return del_report(settings)["vera"] + del_perimetro(settings, ticks)[0]
+def commissione_percentuale(pct: float, trade: dict, punto: float) -> float:
+    """La percentuale sul controvalore dei due lati (prezzo d'ingresso e d'uscita) di 1 unità di quantità, come
+    motore.Trade.dollari. Con le gambe parziali il report ha il prezzo medio d'ingresso e l'ultimo d'uscita: è
+    un'approssimazione (il profitto invece ha già la commissione di ogni eseguito)."""
+    if trade.get("p_in") is None or trade.get("p_out") is None:
+        raise CostoNonRiconosciuto("commissione in percentuale: il trade non ha i due prezzi")
+    return pct / 100 * (trade["p_in"] + trade["p_out"]) * punto
+
+
+def costo_vero(settings: dict, ticks: float, trade: dict | None = None) -> float:
+    """Il costo intero di un trade di 1 contratto: commissione vera + slippage del perimetro. Con la commissione in
+    percentuale serve il trade (p_in, p_out)."""
+    r = del_report(settings)
+    costo = r["vera"] + del_perimetro(settings, ticks)[0]
+    if r["pct"] is None:
+        return costo
+    punto = _punto(settings)
+    if trade is None or punto is None:
+        raise CostoNonRiconosciuto("commissione in percentuale: servono il trade e il valore del punto")
+    return costo + commissione_percentuale(r["pct"], trade, punto)
 
 
 def micro_del_programma(prop: dict, sim: str) -> tuple[float, str | None]:

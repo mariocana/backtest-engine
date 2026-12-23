@@ -108,7 +108,10 @@ def _costi(sett: dict, prop: dict, tick_lato: float = 0) -> tuple[float, float, 
     rep = slippage.del_report(sett)
     slip, avv_slip = slippage.del_perimetro(sett, tick_lato)
     slip_micro = round(slip / 10, 4)                    # il micro è un decimo, come in prop_sim.per_giorno
-    c_mic, avv = slippage.micro_del_programma(prop, slippage.simbolo(sett))
+    if rep["pct"] is None:
+        c_mic, avv = slippage.micro_del_programma(prop, slippage.simbolo(sett))
+    else:       # in percentuale: è già nel profitto di ogni trade e un decimo è il costo del micro; il fisso del
+        c_mic, avv = rep["commissione"] / 10, None      # programma (comm_rt) non si applica
     avvisi = "; ".join(x for x in (rep["avviso"], avv, avv_slip) if x) or None
     return round(rep["dentro"], 4), round(c_mic + slip_micro, 4), avvisi, slip_micro
 

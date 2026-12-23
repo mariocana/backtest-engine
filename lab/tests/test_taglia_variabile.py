@@ -120,7 +120,7 @@ def test_quantita_frazionaria_letta_dal_report_non_troncata(tmp_path):
 
 # ------------------------------------------------------------------ punto 3: lo slippage scala con la quantità
 
-SETT = {"Symbol Name": "@BTCUSDT", "Point Value": "$1"}
+SETT = {"Symbol Name": "@BTCUSDT", "Point Value": "$1", "Commission": "Percent 0.05% of Trade Value per side"}
 
 
 def test_slippage_per_trade_scala_con_la_quantita():

@@ -5,7 +5,7 @@ del suo OOS, lo stesso della prova d'ingresso (ingressi._oos_e_is):
 
 - **Base comune, per 1 micro:** i costi della prop del book e lo slippage del perimetro, come il simulatore
   (simulatore._costi). Fuori dai book (panchina): i costi di `commissioni_base`. OOS di MultiCharts: (profitto per contratto + i costi che il report ha già) / 10 − costo del micro.
-  Modello: punti × valore del punto / 10 − costo del micro.
+  Modello: punti × valore del punto / 10 − costo del micro (con la commissione in percentuale, anche la % sui due prezzi del trade).
 - **Ultimi N trade** (10, 20, 30, 50, 100, solo se ci sono): la somma dal vivo contro le somme di N trade consecutivi
   dei percorsi (blocchi di `blocco_trade` trade consecutivi dell'OOS), con il 5°, la mediana, il 95° e il percentile.
 - **Drawdown:** quello attuale dall'ultimo massimo (si rientra quando recupera) contro il drawdown massimo dei
@@ -250,16 +250,25 @@ def base(conn: psycopg.Connection, slug: str, prop: dict, tick_di) -> dict:
     oos = [(t["t_out"], ((t["profitto"] / (t["qta"] or 1) + c_rep) / 10 - c_mic) * slippage.peso(rep["settings"], t["qta"]))
            for t in tr]               # taglia variabile: il trade pesa la sua quantità
     giorni = _feriali(dt.date.fromisoformat(tr[0]["t_in"][:10]), dt.date.fromisoformat(tr[-1]["t_out"][:10]))
-    return {"report_id": oos_id, "nome_file": rep["nome_file"], "fonte": rep["fonte"], "oos": oos,
+    pct = slippage.percentuale(rep["settings"])
+    costo_micro = c_mic
+    if pct is not None and tr:                # il costo mostrato: la media sui trade dell'OOS, percentuale compresa
+        punto = slippage._punto(rep["settings"])
+        costo_micro = round(c_mic + sum(slippage.commissione_percentuale(pct, t, punto) for t in tr) / len(tr) / 10, 4)
+    return {"report_id": oos_id, "nome_file": rep["nome_file"], "fonte": rep["fonte"], "oos": oos, "pct": pct,
+            "costo_fisso": c_mic,
             "variabile": slippage.taglia_variabile(rep["settings"]),
-            "giorni_oos": giorni, "costo_micro": c_mic, "avviso": avviso}
+            "giorni_oos": giorni, "costo_micro": costo_micro, "avviso": avviso}
 
 
-def _vivo(tr: list[dict], punto: float, costo_micro: float, variabile: bool = False) -> list[tuple[str, float]]:
+def _vivo(tr: list[dict], punto: float, costo_micro: float, variabile: bool = False,
+          pct: float | None = None) -> list[tuple[str, float]]:
     """I trade del modello per 1 micro. Come il base: per contratto, e con la taglia variabile (BTC) il trade pesa la
-    sua quantità, così il dal vivo e l'OOS di riferimento sono nelle stesse unità."""
-    return [(t["t_out"], (t["punti"] / (t["qta"] or 1) * punto / 10 - costo_micro) * ((t["qta"] or 1) if variabile else 1))
-            for t in tr]
+    sua quantità, così il dal vivo e l'OOS di riferimento sono nelle stesse unità. pct: la commissione in % per lato
+    del report di riferimento; i punti del modello sono lordi, quindi si toglie dai prezzi di ogni trade."""
+    c = [costo_micro + (slippage.commissione_percentuale(pct, t, punto) / 10 if pct is not None else 0.0) for t in tr]
+    return [(t["t_out"], (t["punti"] / (t["qta"] or 1) * punto / 10 - x) * ((t["qta"] or 1) if variabile else 1))
+            for t, x in zip(tr, c)]
 
 
 def _attuali(conn: psycopg.Connection) -> list[tuple[str, dict, int, dict]]:
@@ -319,7 +328,7 @@ def calcola(conn: psycopg.Connection, voce: dict, mid: int, giro: dict, per: dic
     # il modello di una strategia in due book parte dal primo: il dal vivo di una prop conta da quando è nel suo
     tr = sorted((t for t in modello.trade(conn, giro["id"]) if t["t_out"][:10] >= voce["dal"]),
                 key=lambda t: t["t_out"])
-    vivo = _vivo(tr, float(punto), b["costo_micro"], b.get("variabile", False))
+    vivo = _vivo(tr, float(punto), b["costo_fisso"], b.get("variabile", False), b.get("pct"))
     st = (per["corpo"]["destinazioni"].get("prop") or {}).get("stati")
     giorni = _feriali(dt.date.fromisoformat(voce["dal"]), dt.date.fromisoformat(giro["al"]))
     # il seme non ha la prop: lo stesso giro e la stessa versione danno gli stessi percorsi, come prima dei book per prop

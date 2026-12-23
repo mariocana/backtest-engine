@@ -58,7 +58,8 @@ def test_btcusdt_non_cambia():
          "Slippage": "0$ per Trade"}
     for p in ({"comm_micro_rt": 1.5}, {"comm_micro_rt": 1.0, "comm_rt": {"BTCUSDT": 1.5}, "slippage_incluso": False}):
         c_rep, c_mic, _, _ = simulatore._costi(s, p, 10)
-        assert (c_rep, c_mic) == (15.0, pytest.approx(1.7))           # come prima
+        # la % è già nel profitto: niente fisso da ridare né da ripagare, solo lo slippage del micro
+        assert (c_rep, c_mic) == (0.0, pytest.approx(0.2))
     assert slippage.da_aggiungere(s, 10)[0] == pytest.approx(2.0)
 
 

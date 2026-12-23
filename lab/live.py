@@ -45,11 +45,14 @@ def _rovina_sim():
 
 # ---------------------------------------------------------------- i conti, puri
 
-def edge(datati: list[tuple[str, float]], costo: float, e: dict, pesi: list[float] | None = None) -> dict:
+def edge(datati: list[tuple[str, float]], costo: float | list[float], e: dict, pesi: list[float] | None = None) -> dict:
     """Lo spessore dell'edge sull'IS: datati = (uscita, netto per contratto, con lo slippage). pesi: la quantità di
     ogni trade se la taglia è variabile (il costo del trade è costo x quantità)."""
     netto = [v for _, v in datati]
-    if pesi is None:
+    if isinstance(costo, list):                  # commissione in percentuale: un costo per trade
+        pagato = [c * w for c, w in zip(costo, pesi or [1.0] * len(netto))]
+        lordo = sum(v + p for v, p in zip(netto, pagato)) / sum(pagato) if sum(pagato) > 0 else None
+    elif pesi is None:
         lordo = st.mean(v + costo for v in netto) / costo if costo > 0 else None
     else:
         lordo = st.mean(v + costo * w for v, w in zip(netto, pesi)) / (costo * st.mean(pesi)) if costo > 0 and pesi else None
@@ -119,14 +122,19 @@ def _per_micro(conn, rid: int, prop: dict, tick_di) -> tuple[list[tuple[str, flo
     """I trade di un report per 1 micro, al netto del costo del micro (con lo slippage del perimetro): (uscita, P&L,
     il punto più basso dentro il trade)."""
     rep = strategie.report(conn, rid)
-    c_rep, c_mic, avv, _ = simulatore._costi(rep["settings"], prop, tick_di(slippage.simbolo(rep["settings"])))
+    sett = rep["settings"]
+    c_rep, c_mic, avv, _ = simulatore._costi(sett, prop, tick_di(slippage.simbolo(sett)))
+    pct = slippage.percentuale(sett)
+    punto = slippage._punto(sett) if pct is not None else None
     out = []
     for t in rep["trade"]:
         if not t["t_out"]:
             continue
         q = t["qta"] or 1
         p = (t["profitto"] / q + c_rep) / 10 - c_mic
-        giu = min(0.0, p, ((t["drawdown"] or 0) / q) / 10 - c_mic) if t["drawdown"] is not None else min(0.0, p)
+        # il drawdown del report non ha la commissione in percentuale: la si toglie qui (il micro è un decimo)
+        c_giu = c_mic + (slippage.commissione_percentuale(pct, t, punto) / 10 if pct is not None else 0.0)
+        giu = min(0.0, p, ((t["drawdown"] or 0) / q) / 10 - c_giu) if t["drawdown"] is not None else min(0.0, p)
         w = slippage.peso(rep["settings"], q)          # taglia variabile: il trade pesa la sua quantità
         out.append((t["t_out"], p * w, giu * w))
     return sorted(out), avv
@@ -142,8 +150,9 @@ def _is_datati(conn, rid: int, tick_di) -> tuple[list[tuple[str, float]], float,
     tr = sorted((t for t in rep["trade"] if t["t_out"]), key=lambda t: t["t_out"])
     pesi = [slippage.peso(sett, t["qta"]) for t in tr] if slippage.taglia_variabile(sett) else None
     w = pesi or [1.0] * len(tr)
-    return ([(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * x) for t, x in zip(tr, w)],
-            slippage.costo_vero(sett, ticks), pesi)
+    costo = (slippage.costo_vero(sett, ticks) if slippage.percentuale(sett) is None
+             else [slippage.costo_vero(sett, ticks, t) for t in tr])
+    return ([(t["t_out"], (t["profitto"] / (t["qta"] or 1) - slip_agg) * x) for t, x in zip(tr, w)], costo, pesi)
 
 
 def ultimo_dal_vivo(conn, slug: str, destinazione: str) -> dict | None:
@@ -206,7 +215,7 @@ def prova(conn: psycopg.Connection, slug: str, autore: str, micro: float = 1.0) 
         # 1. lo spessore dell'edge, sull'IS
         datati, costo, pesi = _is_datati(conn, is_, tick_di)
         ed = edge(datati, costo, v["edge"], pesi)
-        ed["costo_per_trade"] = costo
+        ed["costo_per_trade"] = st.mean(costo) if isinstance(costo, list) else costo
 
         # 2. il fuori campione: il dal vivo della fase 3
         dv = ultimo_dal_vivo(conn, slug, v["dal_vivo"]["destinazione"])
