@@ -26,6 +26,9 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   esporta <slug> [--linguaggio easylanguage] [--versione N] [--a FILE]   il file per MultiCharts
   run <slug> <misura|meccanica|s1|is|oos> [k=v ...] [--giorno AAAA-MM-GG] [--versione N] [--attendi]
   run-leggi <id> [--attendi]
+  run-elenco <slug>                                 le run già fatte: id, tipo, versione di codice, periodo, trade
+  costi [MERCATO...]                                costo a giro di 1 contratto intero e 1 micro, commissione più
+                                                    slippage del perimetro in vigore (senza argomenti: le schede)
   report <slug> <s1|is|oos> <file.xlsx> --spec N    carica un report di MultiCharts (solo mario)
   giudica <slug> s1|is|oos <report_id> [--x10 ID] [--entrata HHMM-HHMM] [--max-giorno N] [--flat]
                                                     la costruzione: s1 la meccanica (passa / bug), is e oos validi
@@ -317,6 +320,96 @@ def c_run(a):
     if a.attendi:
         r = _attendi(a, r)
     _stampa(a, r, _run_testo(r))
+
+
+def c_run_elenco(a):
+    """Le run già chieste su una strategia: chi viene dopo legge queste invece di rilanciarle."""
+    d = get(a, f"/strategie/{q(a.slug)}")
+    py = d["codice"].get("python")
+    el = get(a, f"/strategie/{q(a.slug)}/run")["run"]
+    righe = [f"{a.slug}: codice python in vigore {'v' + str(py[-1]['versione']) if py else '—'}"]
+    for r in el:
+        par = dict(r.get("parametri") or {})
+        giorno = par.pop("__giorno__", None)
+        n = (r.get("metriche") or {}).get("trade")
+        x = [f"run {r['id']:<5} {r['tipo']:9} codice v{r['codice_versione']} · {r['autore']:8} {r['stato']}"]
+        if r.get("dal"):
+            x.append(f"{r['dal']} -> {r['al']}")
+        if giorno:
+            x.append(f"solo il giorno {giorno}")
+        elif isinstance(n, int):
+            x.append(f"trade {n}")
+        if par:
+            x.append(f"parametri {json.dumps(par)}")
+        righe.append(" · ".join(x))
+    _stampa(a, el, "\n".join(righe if el else righe + ["nessuna run"]))
+
+
+def _costi_mercato(sim: str, perimetro: dict, base: dict | None) -> dict:
+    """I costi a giro (entrata e uscita) di 1 contratto intero e 1 micro di un mercato. Quello che manca resta None:
+    non si ricava dall'altro contratto né da un altro mercato."""
+    import asset
+    from lab import slippage
+    s = asset.SCHEDE.get(sim)
+    if s is None:
+        return {"mercato": sim, "intero": None, "micro": None, "nome_micro": None}
+    per_mercato = (perimetro.get("mercati") or {}).get(sim) or {}
+    ticks = per_mercato.get("slippage_tick_per_lato")
+    if ticks is None:                                    # come Perimetro.slippage: 0 tick è un valore
+        ticks = perimetro["costi"]["slippage_tick_per_lato"]
+    slip = None if s["tick"] is None else slippage.per_trade(ticks, s["tick"], s["punto"])
+    out = {"mercato": sim, "tick_per_lato": ticks, "intero": None, "micro": None, "nome_micro": s["micro"]}
+    if s["comm_pct"]:                                    # in percentuale: in dollari dipende dal prezzo
+        out["intero"] = {"commissione_pct": 2 * s["comm_pct"], "slippage": slip}
+        return out
+    if s["comm_lato"] is not None and slip is not None:
+        comm = 2 * s["comm_lato"]
+        out["intero"] = {"commissione": comm, "slippage": slip, "totale": comm + slip}
+    tick_usd = slippage.TICK_MICRO_USD.get(s["micro"])
+    if base is not None and tick_usd is not None:
+        try:
+            comm, avviso = slippage.micro_del_programma(base, sim)
+        except KeyError:
+            comm, avviso = None, None
+        if comm is not None and not avviso:              # l'avviso è il ripiego sul costo di MNQ: qui non vale
+            out["micro"] = {"commissione": comm, "slippage": 2 * ticks * tick_usd,
+                            "totale": comm + 2 * ticks * tick_usd}
+    return out
+
+
+def c_costi(a):
+    if str(ENGINE) not in sys.path:
+        sys.path.insert(0, str(ENGINE))
+    import asset
+    per = get(a, "/impostazioni/perimetro")
+    try:
+        base = get(a, "/impostazioni/commissioni_base")
+    except Errore as e:
+        if not str(e).startswith("404"):
+            raise
+        base = None
+    mercati = [m.upper() for m in a.mercati] or list(asset.SCHEDE)
+    el = [_costi_mercato(m, per["corpo"], base and base["corpo"]) for m in mercati]
+
+    def voce(c):
+        if c is None:
+            return "non disponibile"
+        return f"${c['totale']:.2f} (commissione ${c['commissione']:.2f} + slippage ${c['slippage']:.2f})"
+
+    righe = [f"costi a giro (entrata e uscita) di 1 contratto: commissione vera più slippage del perimetro "
+             f"v{per['versione']}; commissione dei micro: "
+             + (f"commissioni_base v{base['versione']}" if base else "commissioni_base non disponibile")]
+    for c in el:
+        i = c["intero"]
+        if i and "commissione_pct" in i:
+            slip = "non disponibile" if i["slippage"] is None else f"${i['slippage']:.2f}"
+            righe.append(f"{c['mercato']:8} commissione {i['commissione_pct']:g}% del controvalore + slippage {slip} "
+                         f"per 1 unità ({c['tick_per_lato']:g} tick per lato) · micro Lucid: non c'è · funding escluso")
+            continue
+        micro = f"micro {c['nome_micro']}" if c["nome_micro"] else "micro"
+        righe.append(f"{c['mercato']:8} intero {voce(i)} · {micro} {voce(c['micro'])}")
+    _stampa(a, {"perimetro_versione": per["versione"],
+                "commissioni_base_versione": base and base["versione"], "costi": el}, "\n".join(righe))
 
 
 def c_robustezza(a):
@@ -662,6 +755,8 @@ def parser() -> argparse.ArgumentParser:
     cmd("esporta", c_esporta, A("slug"), A("--linguaggio", default="easylanguage"), A("--versione", type=int), A("--a"))
     cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos", "griglia"]), A("parametri", nargs="*"),
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
+    cmd("run-elenco", c_run_elenco, A("slug"))
+    cmd("costi", c_costi, A("mercati", nargs="*"))
     cmd("robustezza", c_robustezza, A("slug"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
