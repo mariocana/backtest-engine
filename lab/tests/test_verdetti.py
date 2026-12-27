@@ -10,6 +10,7 @@ import pytest
 from lab import archivio
 from lab import catena, impostazioni, ingressi, strategie as st, verdetti as vd, verifica_book
 from lab.semina import TRADING_LAB, semina
+from lab.tests import aiuti
 
 MC = TRADING_LAB / "multicharts" / "strategies"
 OBO = MC / "OvernightBiasORB"
@@ -39,6 +40,7 @@ def obo(conn, obo_file):
     st.crea(conn, "obo", "Overnight Bias ORB", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "obo", "spec", (OBO / "SPEC.md").read_text(encoding="utf8"), "agente")
     st.blocca_spec(conn, "obo", 1)
+    aiuti.revisione(conn, "obo")                       # il report OOS di MultiCharts la vuole (lab/cancelli.py)
     ids = {}
     for nome, fase in (("OBO_S1_100gg.xlsx", "s1"), ("OBO_S1_100gg_x10.xlsx", "s1"),
                        ("OBO_S2_IS_2020-2024.xlsx", "is"), ("OBO_S5_OOS_2025-2026.xlsx", "oos")):
@@ -196,6 +198,7 @@ def test_obo_entra_nel_book_di_dpb(obo):
     st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "dpb", "spec", "regole", "agente")
     st.blocca_spec(conn, "dpb", 1)
+    aiuti.revisione(conn, "dpb")
     dpb = st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")["id"]
     oos = ids["OBO_S5_OOS_2025-2026.xlsx"]
     _costruisci(conn, ids)
@@ -220,6 +223,7 @@ def _dpb_nel_libro(conn, ids):
     st.crea(conn, "dpb", "DriftPullback", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "dpb", "spec", "regole", "agente")
     st.blocca_spec(conn, "dpb", 1)
+    aiuti.revisione(conn, "dpb")
     st.carica_report(conn, "dpb", "oos", 1, dpb_oos.name, ridata(dpb_oos), "mario")
     _costruisci(conn, ids)
     impostazioni.salva(conn, "book", {"prop": "lucidflex_50k", "deciso_il": "2026-11-04",
@@ -314,6 +318,7 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     """Tutto col motore su dati sintetici con deriva al rialzo: s1, is, l'OOS come passo di pipeline, la replica."""
     from lab import run
     from lab.tests.test_run import MOTORE, STRATEGIA, scrivi_csv
+    from lab.tests.test_strategie import xlsx
     monkeypatch.setenv("LAB_DATI", str(tmp_path / "dati"))
     monkeypatch.delenv("DATALAKE_URL", raising=False)
     scrivi_csv(tmp_path / "dati" / "multicharts" / "NQ_1min.csv", giorni=165, dal=dt.date(2024, 8, 1), deriva=0.05)
@@ -322,6 +327,8 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     st.scrivi_documento(conn, "sintetica", "spec", "## Pre-registrazione\nvia: B\nk-varianti: 1\n", "agente")
     st.blocca_spec(conn, "sintetica", 1)
     st.carica_codice(conn, "sintetica", "python", STRATEGIA, "s.py", 1, "agente", MOTORE)
+    run.chiedi(conn, "sintetica", "meccanica", "agente")             # quella vera, con il troncamento
+    assert run.esegui_prossima(conn)["metriche"]["troncamento"]["esito"] == "passa"
 
     def gira(tipo, ruolo="mario"):
         run.chiedi(conn, "sintetica", tipo, ruolo)
@@ -341,6 +348,19 @@ def test_dal_motore_s1_is_oos_e_replica(conn, tmp_path, monkeypatch):
     vd.verbale(conn, gi["id"], "giudice")
     with pytest.raises(st.Vietato):
         run.chiedi(conn, "sintetica", "oos", "agente")
+    with pytest.raises(st.Rifiutata, match="manca la revisione critica"):
+        run.chiedi(conn, "sintetica", "oos", "giudice")
+    # il codice cambia dopo l'IS giudicato: l'IS del vecchio non apre l'OOS, né dal motore né da MultiCharts
+    st.carica_codice(conn, "sintetica", "python", STRATEGIA + "\n# v2\n", "s.py", 1, "agente", MOTORE)
+    aiuti.meccanica(conn, "sintetica")
+    aiuti.revisione(conn, "sintetica")
+    with pytest.raises(st.Rifiutata, match="run `is` fatta sul codice python v2"):
+        run.chiedi(conn, "sintetica", "oos", "giudice")
+    ora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    tr = [(dt.datetime(2025, 2, 3, 9, 30), 1.0, dt.datetime(2025, 2, 3, 10, 0), 2.0, 20.0)]
+    with pytest.raises(st.Rifiutata, match="run `is` fatta sul codice python v2"):
+        st.carica_report(conn, "sintetica", "oos", 1, "prima.xlsx", xlsx(tr, export=ora), "mario")
+    gira("is")                                                       # il verdetto scritto resta: non se ne fa un altro
     fo = gira("oos", "giudice")
     assert fo["dal"] == "2025-01-01"
     with pytest.raises(st.Doppione, match="una volta sola"):

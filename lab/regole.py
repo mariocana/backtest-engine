@@ -22,6 +22,11 @@ REGOLE_FISSE = [
     "Un report esportato prima del blocco della SPEC non entra; la fase si controlla sulle date dei trade (un IS non "
     "ha trade nell'OOS, uno S1 copre al massimo il doppio dei giorni dello S1).",
     "**s1** (la meccanica): passa o bug. Il bug si corregge nel codice (non nella SPEC) e si rigira lo s1.",
+    "**Niente misura senza troncamento**: misura, s1, IS, griglia, ritardo e OOS partono solo se l'ultima meccanica "
+    "intera di quella versione di codice, con gli stessi parametri, ha il troncamento «passa». Un FALLISCE ferma la "
+    "versione (si corregge il codice); NON VERIFICABILE si supera solo con la deroga di Mario, con il motivo.",
+    "**Niente OOS senza revisione critica**: registrata nel Lab per il codice e la SPEC in vigore, senza errori "
+    "dimostrati aperti. La run OOS vuole anche una run `is` fatta sul codice in vigore.",
     "**IS e OOS**: validi se i preliminari tornano (simbolo, timeframe, date, costi). **Nessuna soglia di edge**: "
     "t, WR e il resto si guardano, non si giudicano.",
     "**L'OOS si guarda una volta sola** per strategia (anche dal motore: la run OOS è lo sguardo). Se una sorella "

@@ -27,7 +27,7 @@ def h(t):
 
 def test_health_pubblico(client):
     r = client.get("/health")
-    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo", "019_griglia", "020_portafoglio_live", "021_paperlab", "022_modello_panchina", "023_book_per_prop", "024_misure_book", "025_qta_frazionaria", "026_ritardo"]
+    assert r.status_code == 200 and r.json()["ok"] and r.json()["migrazioni"] == ["001_eventi", "002_impostazioni", "003_strategie", "004_run", "005_verdetti", "006_book_oos_replica", "007_meccanica", "008_storico", "009_pipeline_generale", "010_simulazioni", "011_versioni_book", "012_ingressi", "013_conti", "014_sentinella", "015_sentinella_bridge", "016_sentinella_cursore", "017_modello", "018_dal_vivo", "019_griglia", "020_portafoglio_live", "021_paperlab", "022_modello_panchina", "023_book_per_prop", "024_misure_book", "025_qta_frazionaria", "026_ritardo", "027_cancelli"]
 
 
 @pytest.mark.parametrize("headers", [{}, h("sbagliato" * 5), {"Authorization": MARIO}])
@@ -211,6 +211,11 @@ def test_run_via_api(seminato, db_url, tmp_path, monkeypatch):
                                                              "ipotesi_versione": 1, "motore": MOTORE}, headers=A)
     assert k.status_code == 201 and k.json()["doc_tipo"] == "ipotesi"
     r = c.post("/api/strategie/via_api/run", json={"tipo": "misura"}, headers=A)
+    assert r.status_code == 422 and "manca la meccanica" in r.json()["detail"]["dettagli"]       # leggibile dal desk
+    mec = c.post("/api/strategie/via_api/run", json={"tipo": "meccanica"}, headers=A)
+    with db.connetti(db_url) as conn:
+        assert run.esegui_prossima(conn)["metriche"]["troncamento"]["esito"] == "passa"
+    r = c.post("/api/strategie/via_api/run", json={"tipo": "misura"}, headers=A)
     assert r.status_code == 201 and r.json()["stato"] == "in coda"
     assert c.post("/api/strategie/via_api/run", json={"tipo": "is"}, headers=A).status_code == 403
     assert c.post("/api/strategie/via_api/run", json={"tipo": "s1"}, headers=A).status_code == 422   # niente SPEC
@@ -221,7 +226,7 @@ def test_run_via_api(seminato, db_url, tmp_path, monkeypatch):
     assert agente["stato"] == "fatta" and agente["metriche"] == {"trade": 22} and agente["dati"] is None
     mario = c.get(f"/api/run/{rid}", headers=M).json()
     assert "errori_standard" in mario["metriche"] and mario["dati"][0]["nome"] == "NQ_1min.csv"
-    assert [x["id"] for x in c.get("/api/strategie/via_api/run", headers=A).json()["run"]] == [rid]
+    assert [x["id"] for x in c.get("/api/strategie/via_api/run", headers=A).json()["run"]] == [mec.json()["id"], rid]
     assert c.get("/api/strategie/via_api", headers=A).json()["passo"] == "misurata"
 
 

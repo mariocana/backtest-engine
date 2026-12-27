@@ -4,6 +4,7 @@ import json
 import pytest
 
 from lab import catena, cliente, robustezza as rb, run, strategie as st, verdetti
+from lab.tests import aiuti
 from lab.tests.test_cliente import lab as cli
 from lab.tests.test_cliente import lab_url  # noqa: F401  (fixture)
 from lab.tests.test_run import MOTORE, STRATEGIA, _spec, dati, lab  # noqa: F401  (fixture)
@@ -24,6 +25,7 @@ def test_run_ritardo(lab, monkeypatch):  # noqa: F811
         run.chiedi(lab, "prova_run", "ritardo", "agente")
     with pytest.raises(st.Rifiutata, match="non prende parametri"):
         run.chiedi(lab, "prova_run", "ritardo", "mario", {"ExitTime": 1300})
+    aiuti.meccanica(lab, "prova_run")
     run.chiedi(lab, "prova_run", "ritardo", "giudice")
     f = run.esegui_prossima(lab, "test")
     assert f["stato"] == "fatta", f["errore"]
@@ -55,6 +57,7 @@ def test_la_strategia_che_si_ferma_solo_col_ritardo_non_da_numeri_ne_il_testo(la
                               '            raise RuntimeError("prezzo %s" % ctx.entry_price)\n'
                               '        if ctx.market_position == 1 and b.ora')
     _spec(lab, testo=rotta)
+    aiuti.meccanica(lab, "prova_run")
     run.chiedi(lab, "prova_run", "ritardo", "mario")
     f = run.esegui_prossima(lab, "test")
     assert f["stato"] == "fatta", f["errore"]

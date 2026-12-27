@@ -655,6 +655,10 @@ def carica_report(conn: psycopg.Connection, slug: str, fase: str, spec_versione:
         if fase == "oos" and conn.execute("SELECT 1 FROM report WHERE slug = %s AND fase = 'oos' AND fonte = %s",
                                           (slug, r.fonte)).fetchone():
             raise Doppione(f"{slug}: l'OOS ({r.fonte}) è già stato caricato. L'OOS si gira una volta sola")
+        # il report OOS che apre l'OOS vuole la revisione critica; quello che il lavoratore salva dopo la sua run no
+        if fase == "oos" and autore != "motore":
+            from lab import cancelli
+            cancelli.oos_multicharts(conn, slug, spec_versione)
         (rid,) = conn.execute(
             "INSERT INTO report (slug, fase, fonte, spec_versione, pipeline_versione, pipeline_tipo, nome_file, xlsx, "
             "sha256, export_time, settings, n_trade, netto, autore) "

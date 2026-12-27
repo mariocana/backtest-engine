@@ -7,6 +7,7 @@ import pytest
 
 from lab import catena, dati_lake, impostazioni, run, strategie as st
 from lab.semina import TRADING_LAB, semina
+from lab.tests import aiuti
 
 STRATEGIA = '''
 import datetime as dt
@@ -76,6 +77,7 @@ def _spec(conn, slug="prova_run", testo=STRATEGIA):
 
 
 def test_misura_dall_ipotesi(lab):
+    aiuti.meccanica(lab, "prova_run")
     r = run.chiedi(lab, "prova_run", "misura", "agente")
     assert r["stato"] == "in coda" and r["impostazione"] == {"tipo": "perimetro", "versione": 1}
     f = run.esegui_prossima(lab, "test")
@@ -102,6 +104,8 @@ def test_misura_dall_ipotesi(lab):
 def test_parametri(lab):
     with pytest.raises(st.Rifiutata, match="solo numeri"):
         run.chiedi(lab, "prova_run", "misura", "mario", {"EntryTime": "930"})
+    aiuti.meccanica(lab, "prova_run", {"Inventato": 1})
+    aiuti.meccanica(lab, "prova_run", {"ExitTime": 1200})
     run.chiedi(lab, "prova_run", "misura", "mario", {"Inventato": 1})
     f = run.esegui_prossima(lab)
     assert f["stato"] == "errore" and "parametri che la strategia non ha: ['Inventato']" in f["errore"]
@@ -116,6 +120,8 @@ def test_tetto_mensile(lab):
     st.crea(lab, "seconda", "Seconda", "user", "intraday", "NQ")
     st.scrivi_documento(lab, "seconda", "ipotesi", "regola", "agente")
     st.carica_codice(lab, "seconda", "python", STRATEGIA, "p.py", None, "agente", MOTORE, ipotesi_versione=1)
+    aiuti.meccanica(lab, "prova_run")
+    aiuti.meccanica(lab, "seconda")
     run.chiedi(lab, "prova_run", "misura", "agente")
     with pytest.raises(st.Rifiutata, match="tetto mensile raggiunto: 1 idee"):
         run.chiedi(lab, "seconda", "misura", "agente")
@@ -123,6 +129,7 @@ def test_tetto_mensile(lab):
     st.crea(lab, "di_prova", "Nella catena di prova", "user", "intraday", "NQ", catena_="prova")
     st.scrivi_documento(lab, "di_prova", "ipotesi", "regola", "agente")
     st.carica_codice(lab, "di_prova", "python", STRATEGIA, "p.py", None, "agente", MOTORE, ipotesi_versione=1)
+    aiuti.meccanica(lab, "di_prova")
     run.chiedi(lab, "di_prova", "misura", "agente")                # la catena di prova ha il suo conto
 
 
@@ -130,6 +137,7 @@ def test_s1_e_is_solo_su_spec(lab):
     with pytest.raises(st.Rifiutata, match="legato all'ipotesi"):
         run.chiedi(lab, "prova_run", "s1", "agente")
     _spec(lab)
+    aiuti.meccanica(lab, "prova_run")
     r = run.chiedi(lab, "prova_run", "s1", "agente")
     f = run.esegui_prossima(lab)
     assert f["stato"] == "fatta", f["errore"]
@@ -151,6 +159,7 @@ def test_s1_e_is_solo_su_spec(lab):
 
 def test_strategia_che_si_rompe(lab):
     _spec(lab, testo=ROTTA)
+    aiuti.meccanica(lab, "prova_run")
     run.chiedi(lab, "prova_run", "s1", "agente")
     f = run.esegui_prossima(lab)
     assert f["stato"] == "errore" and "RuntimeError: bug voluto" in f["errore"] and f["report_ids"] == []
@@ -158,6 +167,7 @@ def test_strategia_che_si_rompe(lab):
 
 
 def test_dati_mancanti(lab, dati):
+    aiuti.meccanica(lab, "prova_run")
     (dati / "multicharts" / "NQ_1min.csv").unlink()
     run.chiedi(lab, "prova_run", "misura", "mario")
     f = run.esegui_prossima(lab)
@@ -171,6 +181,7 @@ def test_idea_uccisa_non_si_rigira(lab):
 
 
 def test_run_interrotta(lab):
+    aiuti.meccanica(lab, "prova_run")
     r = run.chiedi(lab, "prova_run", "misura", "mario")
     lab.execute("INSERT INTO run_presa (run_id, lavoratore, presa_il) VALUES (%s, 'morto', now() - interval '3 days')",
                 (r["id"],))
@@ -264,6 +275,7 @@ def test_self_con_underscore_resta_permesso():
 
 def test_s1_non_si_tara_e_l_agente_vede_solo_i_trade(lab):
     _spec(lab)
+    aiuti.meccanica(lab, "prova_run")
     with pytest.raises(st.Rifiutata, match="non si tara"):
         run.chiedi(lab, "prova_run", "s1", "mario", {"ExitTime": 1200})
     run.chiedi(lab, "prova_run", "s1", "agente")
@@ -283,6 +295,7 @@ def test_da_root_la_strategia_gira_come_utente_senza_privilegi(lab, monkeypatch)
     monkeypatch.setattr(pwd, "getpwnam", lambda n: types.SimpleNamespace(pw_uid=999, pw_gid=999))
     monkeypatch.setattr(run.os, "chown", lambda *a: None)
     visto = {}
+    aiuti.meccanica(lab, "prova_run")
 
     def finto(cmd, **kw):
         visto.update(kw)
@@ -323,8 +336,10 @@ def test_un_oos_di_multicharts_blocca_il_motore(lab, monkeypatch):
     from lab import verdetti
     from lab.tests.test_strategie import xlsx
     k = _spec(lab)
-    monkeypatch.setattr(verdetti, "finale", lambda c, slug, fase: {"esito": "passa"} if fase == "is" else None)
+    monkeypatch.setattr(verdetti, "finale", lambda c, slug, fase: {"esito": "passa", "giudizio_id": 0}
+                        if fase == "is" else None)
     monkeypatch.setattr(verdetti, "chiusa", lambda c, slug: None)
+    aiuti.revisione(lab, "prova_run")
     ora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
     tr = [(dt.datetime(2025, 2, 3, 9, 30), 1.0, dt.datetime(2025, 2, 3, 10, 0), 2.0, 20.0)]
     st.carica_report(lab, "prova_run", "oos", k["doc_versione"], "oos_mc.xlsx", xlsx(tr, export=ora), "mario")
@@ -345,6 +360,7 @@ def test_orizzonte_e_notte_del_motore_devono_andare_insieme(lab):
         run.chiedi(lab, "di_notte", "misura", "agente")
     st.carica_codice(lab, "di_notte", "python", STRATEGIA, "p.py", None, "agente", MOTORE | {"notte": True},
                      ipotesi_versione=1)
+    aiuti.meccanica(lab, "di_notte")
     assert run.chiedi(lab, "di_notte", "misura", "agente")["stato"] == "in coda"
     st.carica_codice(lab, "prova_run", "python", STRATEGIA, "p.py", None, "agente", MOTORE | {"notte": True},
                      ipotesi_versione=1)
@@ -420,6 +436,7 @@ def test_sessione_che_apre_in_ritardo_conta_dall_ora_intera():
 
 def test_misura_con_lo_slippage_del_perimetro(lab):
     """Lo slippage del perimetro si toglie in dollari da ogni trade della misura: 1 tick per lato su NQ = 10 $."""
+    aiuti.meccanica(lab, "prova_run")
     run.chiedi(lab, "prova_run", "misura", "agente")
     senza = run.esegui_prossima(lab, "test")["metriche"]
     per = impostazioni.ultima(lab, "perimetro")

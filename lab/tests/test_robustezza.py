@@ -5,6 +5,7 @@ import random
 import pytest
 
 from lab import catena, robustezza as rb, run, strategie as st
+from lab.tests import aiuti
 from lab.tests.test_run import MOTORE, STRATEGIA, dati, lab  # noqa: F401  (le fixture delle run)
 
 
@@ -114,6 +115,7 @@ def test_run_griglia(lab):  # noqa: F811
     st.carica_codice(lab, "prova_run", "python", STRATEGIA, "prova.py", 2, "agente", MOTORE)
     with pytest.raises(st.Rifiutata, match="dalla SPEC bloccata"):
         run.chiedi(lab, "prova_run", "griglia", "mario", {"ExitTime": 1300})
+    aiuti.meccanica(lab, "prova_run")
     r = run.chiedi(lab, "prova_run", "griglia", "giudice")
     voce = [v for v in catena.voci(lab, "registro") if v["kind"] == "run"][-1]
     assert voce["griglia_punti"] == 3 and voce["spec_versione"] == 2 and len(voce["griglia_sha256"]) == 64

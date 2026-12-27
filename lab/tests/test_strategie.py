@@ -9,6 +9,7 @@ import pytest
 from lab import catena, report_mc, strategie as st
 from lab.importa import leggi
 from lab.semina import TRADING_LAB, semina
+from lab.tests import aiuti
 
 ENGINE = Path(__file__).resolve().parents[2]
 MOTORE_ML = dict(classe="MondayLong", simbolo="NQ", tf=[1], punto=20.0, comm_lato=7.5, riscaldamento=3)
@@ -176,6 +177,7 @@ def test_report_esportato_prima_del_blocco_rifiutato(con_spec):
 
 
 def test_oos_una_volta_sola_per_fonte(con_spec):
+    aiuti.revisione(con_spec, "fine_mese")
     st.carica_report(con_spec, "fine_mese", "oos", 1, "oos_motore.xlsx", xlsx(NEL_OOS, export=ORA, fonte="motore, commit abc"), "mario")
     st.carica_report(con_spec, "fine_mese", "oos", 1, "oos_mc.xlsx", xlsx(NEL_OOS[:1], export=ORA), "mario")   # MC replica
     with pytest.raises(st.Doppione, match="una volta sola"):

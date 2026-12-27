@@ -13,6 +13,9 @@ solo Mario e il giudice.
 | griglia | come is                                   | legato a una SPEC bloccata   | Mario, giudice|
 | ritardo | come is, dopo l'IS valido (ritardo.py)    | legato a una SPEC bloccata   | Mario, giudice|
 
+Prima di ogni run (tranne la meccanica) il troncamento della meccanica deve passare, e prima dell'OOS serve la
+revisione critica: le due regole stanno in lab/cancelli.py.
+
 griglia e ritardo sono informative: niente report, niente posti nel tetto, non contano come sguardo.
 
 Le regole, da misura.py, cli.py e dal perimetro del Lab:
@@ -44,7 +47,7 @@ from pathlib import Path
 
 import psycopg
 
-from lab import catena, dati_lake, impostazioni, strategie
+from lab import cancelli, catena, dati_lake, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -122,6 +125,11 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         extra = {}
         if tipo == "griglia":
             extra = _griglia_permessa(conn, slug, k)
+        # i cancelli (lab/cancelli.py) prima di tutto ciò che consuma: tetto, sguardo, riga della run
+        if tipo == "oos":
+            extra |= cancelli.oos_motore(conn, slug, k, parametri)
+        if tipo in cancelli.CON_TRONCAMENTO:
+            extra |= cancelli.troncamento(conn, slug, tipo, ruolo, k, parametri)
         if tipo == "meccanica":
             imp_tipo, imp_v = "perimetro", impostazioni.ultima(conn, "perimetro")["versione"]
         elif tipo == "misura":
@@ -329,6 +337,8 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
     r = leggi(conn, run_id)
     k = strategie.codice(conn, r["slug"], "python", r["codice_versione"])
     inizio = time.monotonic()
+    if r["tipo"] == "oos" and (no := _oos_alla_partenza(conn, r, k)):
+        return _chiudi(conn, run_id, {"ok": False, "errore": no}, None, 0.0, [])
     req = {"tipo": r["tipo"], "codice": k["testo"], "motore": k["motore"], "parametri": r["parametri"],
            "nome": r["slug"], "dal": None, "al": None, "s1_giorni": None, "memoria_max": MEMORIA_MAX}
     imp = impostazioni.modello(conn, r["impostazione"]["tipo"], r["impostazione"]["versione"])
@@ -354,6 +364,22 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
     ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_",
                                              TIMEOUT_GRIGLIA_S if r["tipo"] == "griglia" else TIMEOUT_S)
     return _chiudi(conn, run_id, ris, impronta, time.monotonic() - inizio, file_report, k)
+
+
+def _oos_alla_partenza(conn: psycopg.Connection, r: dict, k: dict) -> str | None:
+    """L'OOS non si disfa: mentre la run era in coda il codice può essere cambiato, o è arrivata una revisione con
+    errori. Chiusa prima del calcolo non conta come sguardo. Solo per le richieste passate dai cancelli: quelle in
+    coda da prima non hanno la revisione nella loro voce `run` e girano. (Le altre run non si ricontrollano: con una
+    meccanica in coda non vengono accettate, e quelle chieste dopo girano dopo.)"""
+    voce = next((v for v in strategie.eventi(conn, r["slug"]) if v["kind"] == "run" and v["run_id"] == r["id"]), {})
+    if "revisione" not in voce:
+        return None
+    try:
+        cancelli.oos_motore(conn, r["slug"], k, r["parametri"])
+        cancelli.troncamento(conn, r["slug"], "oos", r["autore"], k, r["parametri"])
+    except strategie.ErroreStrategia as e:
+        return f"non partita: {e}"
+    return None
 
 
 def simulatore_tick(conn: psycopg.Connection):

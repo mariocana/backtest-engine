@@ -85,6 +85,7 @@ def test_controllo_negativo_sui_trade_della_misura(lab_url, tmp_path):  # noqa: 
     lab("idea", "fine_mese", "--titolo", "t", "--porta", "user", "--orizzonte", "intraday", "--mercato", "NQ")
     lab("documento", "fine_mese", "ipotesi", "-", ruolo="agente", stdin="## 8. Controllo negativo\ngiorni 8-20\n")
     lab("codice", "fine_mese", "python", str(py), "--ipotesi", "1", "--motore", motore, ruolo="agente")
+    assert lab("run", "fine_mese", "meccanica", "--attendi", ruolo="agente")[0] == 0
     rc, out, err = lab("run", "fine_mese", "misura", "--attendi")
     assert rc == 0, err
     rid = out.split()[1]

@@ -4,6 +4,7 @@ import datetime as dt
 import pytest
 
 from lab import catena, impostazioni, run, storico, verifica_book
+from lab.tests import aiuti
 from lab import strategie as st
 from lab import verdetti as vd
 from lab.importa import leggi
@@ -108,6 +109,7 @@ def test_import_stato_archivio_e_book(conn):
     st.crea(conn, "obo", "Overnight Bias ORB", "user", "intraday", "NQ")
     st.scrivi_documento(conn, "obo", "spec", (OBO / "SPEC.md").read_text(encoding="utf8"), "agente")
     st.blocca_spec(conn, "obo", 1)
+    aiuti.revisione(conn, "obo")                       # il report OOS di MultiCharts la vuole (lab/cancelli.py)
     ids = {n: st.carica_report(conn, "obo", f, 1, n, ridata(OBO / "reports" / n), "mario")["id"]
            for n, f in (("OBO_S1_100gg.xlsx", "s1"), ("OBO_S1_100gg_x10.xlsx", "s1"),
                         ("OBO_S2_IS_2020-2024.xlsx", "is"), ("OBO_S5_OOS_2025-2026.xlsx", "oos"))}

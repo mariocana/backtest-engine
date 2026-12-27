@@ -85,6 +85,12 @@ Fase 4, run del motore (il lavoratore gira dentro il servizio; LAB_WORKER=0 lo s
     GET  /api/strategie/{slug}/run                            le run della strategia
     GET  /api/run/{id}                                        una run; all'agente niente metriche di misura e IS
 
+I cancelli (lab/cancelli.py: troncamento prima di ogni run, revisione prima dell'OOS):
+    POST /api/strategie/{slug}/deroghe-troncamento {run_id, motivo}   solo mario: la meccanica «non verificabile»
+    POST /api/strategie/{slug}/revisioni {spec_versione, codice_versione?, el_versione?, errori_aperti, obiezioni, testo}
+                                                              solo mario
+    GET  /api/strategie/{slug}/revisioni                      mario e giudice
+
 Fase 5a, giudizi e verdetti (mario e giudice; l'agente vede solo fase ed esito):
     POST /api/strategie/{slug}/giudizi                        {fase, report_id, report_x10_id?, entrata?, max_giorno?, flat?}
                                                               la costruzione: s1 (passa / bug), is e oos (valido)
@@ -125,7 +131,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, book, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, slippage, strategie, verdetti, verifica_book
+from lab import auth, book, cancelli, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, slippage, strategie, verdetti, verifica_book
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -912,6 +918,38 @@ def run_elenco(r: Ruolo, c: Conn, slug: str):
 @app.get("/api/run/{run_id}")
 def run_leggi(r: Ruolo, c: Conn, run_id: int):
     return run.per_ruolo(_esegui(run.leggi, c, run_id), r)
+
+
+# ---------------------------------------------------------------- i cancelli (lab/cancelli.py)
+
+class Deroga(BaseModel):
+    run_id: int                              # la meccanica «non verificabile»
+    motivo: str
+
+
+class Revisione(BaseModel):
+    spec_versione: int
+    codice_versione: int | None = None       # python letto dal revisore
+    el_versione: int | None = None           # EasyLanguage letto; senza, non copre il report OOS di MultiCharts
+    errori_aperti: int
+    obiezioni: int
+    testo: str
+
+
+@app.post("/api/strategie/{slug}/deroghe-troncamento", status_code=201)
+def deroga_nuova(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Deroga):
+    return _esegui(cancelli.deroga, c, slug, body.run_id, body.motivo, r)
+
+
+@app.post("/api/strategie/{slug}/revisioni", status_code=201)
+def revisione_nuova(r: Annotated[str, Depends(solo_mario)], c: Conn, slug: str, body: Revisione):
+    return _esegui(cancelli.registra_revisione, c, slug, body.spec_versione, body.codice_versione,
+                   body.errori_aperti, body.obiezioni, body.testo, r, body.el_versione)
+
+
+@app.get("/api/strategie/{slug}/revisioni")
+def revisioni_elenco(r: Numeri, c: Conn, slug: str):
+    return {"revisioni": _esegui(cancelli.revisioni, c, slug)}
 
 
 # ---------------------------------------------------------------- giudizi e verdetti (fase 5a)

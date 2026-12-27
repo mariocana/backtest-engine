@@ -274,6 +274,18 @@ in vigore, vedi «Le destinazioni»; la fase `book` dei giudizi è stata tolta.)
   giornata peggiore ed esito dei verdetti di multicharts.
 - **Stato:** il book passato porta a LIVE. *(Superato il 02/12/2026: vedi «Niente stato di giudizio».)*
 
+**I due cancelli** (`lab/cancelli.py`, migrazione 027; valgono per le richieste nuove):
+- **Troncamento.** misura, s1, is, griglia, ritardo e oos partono solo se l'ultima meccanica intera (senza
+  `--giorno`, sul periodo del perimetro in vigore) di quella versione di codice python, **chiesta con gli stessi
+  parametri**, ha il troncamento «passa». La meccanica si lancia sempre. Un «fallisce», con qualunque parametro,
+  ferma la versione: si corregge il codice. Il «non verificabile» si supera solo con la deroga di Mario
+  (`deroga-troncamento`), legata a quella run, con il motivo, nella catena. Con una meccanica in coda si aspetta.
+- **Revisione critica.** La run OOS vuole il codice e la SPEC in vigore, una run `is` fatta su quel codice con gli
+  stessi parametri, e l'ultima revisione registrata (`revisione-registra`) senza errori dimostrati aperti; si
+  ricontrolla quando la run parte dalla coda. Il report OOS di MultiCharts la vuole (anche sull'EasyLanguage) se è
+  lui ad aprire l'OOS, non quando replica quello del motore.
+- Un rifiuto non lascia righe, non occupa posti nel tetto e non è uno sguardo.
+
 **L'OOS dal motore** (`run` di tipo `oos`):
 - è il passo di pipeline: solo dopo l'IS passato, una volta sola. Il server rifiuta la run se:
   - c'è già un OOS giudicato;

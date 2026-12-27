@@ -32,6 +32,12 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
                                                     filtro contro il resto; non lancia niente
   revisione <slug> [--togli]                        (mario, giudice) il pacchetto del revisore critico, in
                                                     .lab-revisione/<slug>: mai OOS né giudizi
+  revisione-registra <slug> <file|-> --spec N --codice N [--el N] --errori N --obiezioni N
+                                                    (--el: l'EasyLanguage letto; senza, niente report OOS di MC)
+                                                    (mario) registra il testo del revisore: senza, l'OOS non si apre
+  revisioni <slug>                                  (mario, giudice) le revisioni registrate
+  deroga-troncamento <slug> <run_meccanica> --motivo TESTO
+                                                    (mario, solo dopo il suo sì) la run vale con troncamento NON VERIFICABILE
   run-elenco <slug>                                 le run già fatte: id, tipo, versione di codice, periodo, trade
   costi [MERCATO...]                                costo a giro di 1 contratto intero e 1 micro, commissione più
                                                     slippage del perimetro in vigore (senza argomenti: le schede)
@@ -381,6 +387,50 @@ def c_run(a):
     _stampa(a, r, _run_testo(r))
 
 
+SENZA_CANCELLI = "questo Lab non ha ancora {} (va ricostruito il container): annota e prosegui come prima"
+
+
+def _nuovo_o_assente(a, percorso: str, corpo: dict, cosa: str):
+    """Un Lab non ancora ricostruito non ha la rotta: lo dice FastAPI con «Not Found», diverso da «nessuna
+    strategia». Ritorna None dopo averlo stampato."""
+    try:
+        return post(a, percorso, corpo)
+    except Errore as e:
+        if str(e) != "404: Not Found":
+            raise
+        _stampa(a, {"disponibile": False}, SENZA_CANCELLI.format(cosa))
+
+
+def c_deroga(a):
+    r = _nuovo_o_assente(a, f"/strategie/{q(a.slug)}/deroghe-troncamento", {"run_id": a.run, "motivo": a.motivo},
+                         "la deroga al troncamento")
+    if r:
+        _stampa(a, r, f"{a.slug}: deroga #{r['id']} sul codice python v{r['codice_versione']} (meccanica run "
+                      f"{r['run_id']}), nella catena")
+
+
+def c_revisione_registra(a):
+    testo = sys.stdin.read() if a.file == "-" else Path(a.file).read_text(encoding="utf8")
+    r = _nuovo_o_assente(a, f"/strategie/{q(a.slug)}/revisioni",
+                         {"spec_versione": a.spec, "codice_versione": a.codice, "el_versione": a.el,
+                          "errori_aperti": a.errori, "obiezioni": a.obiezioni, "testo": testo},
+                         "il registro delle revisioni")
+    if r:
+        _stampa(a, r, f"{a.slug}: revisione #{r['id']} registrata · {_revisione_riga(r)}")
+
+
+def _revisione_riga(r):
+    letto = " · ".join(f"{n} v{r[k]}" for n, k in (("python", "codice_versione"), ("EasyLanguage", "el_versione"),
+                                                   ("SPEC", "spec_versione")) if r[k])
+    return f"{letto} · errori aperti {r['errori_aperti']} · obiezioni {r['obiezioni']}"
+
+
+def c_revisioni(a):
+    r = get(a, f"/strategie/{q(a.slug)}/revisioni")["revisioni"]
+    _stampa(a, r, "\n\n".join(f"#{x['id']} {x['creata_il'][:16]} {x['autore']}: {_revisione_riga(x)}\n{x['testo'].rstrip()}"
+                              for x in r) or f"{a.slug}: nessuna revisione registrata")
+
+
 def c_run_elenco(a):
     """Le run già chieste su una strategia: chi viene dopo legge queste invece di rilanciarle."""
     d = get(a, f"/strategie/{q(a.slug)}")
@@ -592,7 +642,10 @@ def c_revisione(a):
         (cart / nome).write_text(testo, encoding="utf8")
     _stampa(a, {"cartella": str(cart), "file": sorted(file)},
             f"{a.slug}: pacchetto di revisione in {cart} ({', '.join(sorted(file))}). Senza OOS e senza giudizi. "
-            f"Dopo la revisione: `revisione {a.slug} --togli`")
+            f"Dopo la revisione: `revisione {a.slug} --togli`, poi `revisione-registra {a.slug} - --codice "
+            f"{py['versione']} --spec {py['doc_versione']}"
+            + (f" --el {d['codice']['easylanguage'][-1]['versione']}" if d["codice"].get("easylanguage") else "")
+            + " --errori <n> --obiezioni <m>` con il testo del revisore")
 
 
 GIORNI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
@@ -970,6 +1023,10 @@ def parser() -> argparse.ArgumentParser:
     cmd("costi", c_costi, A("mercati", nargs="*"))
     cmd("robustezza", c_robustezza, A("slug"))
     cmd("revisione", c_revisione, A("slug"), A("--togli", action="store_true"))
+    cmd("revisione-registra", c_revisione_registra, A("slug"), A("file"), A("--codice", type=int), A("--el", type=int),
+        A("--spec", type=int, required=True), A("--errori", type=int, required=True), A("--obiezioni", type=int, required=True))
+    cmd("revisioni", c_revisioni, A("slug"))
+    cmd("deroga-troncamento", c_deroga, A("slug"), A("run", type=int), A("--motivo", required=True))
     cmd("controllo", c_controllo, A("id", type=int), A("--anni"), A("--mesi"), A("--giorni"), A("--uscita"), A("--date"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
