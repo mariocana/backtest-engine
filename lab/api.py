@@ -81,6 +81,7 @@ L'export del database (solo mario; lab/esporta_db.py): pg_dump di tutto Postgres
 
 Fase 4, run del motore (il lavoratore gira dentro il servizio; LAB_WORKER=0 lo spegne):
     POST /api/strategie/{slug}/run                            {tipo: misura|s1|is, parametri?, codice_versione?}
+    POST /api/strategie/{slug}/run {tipo: "ritardo"}          l'IS con gli ingressi una barra dopo (mario, giudice)
     GET  /api/strategie/{slug}/run                            le run della strategia
     GET  /api/run/{id}                                        una run; all'agente niente metriche di misura e IS
 

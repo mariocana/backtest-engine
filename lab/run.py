@@ -1,6 +1,6 @@
 """Le run del motore: chi può chiederle, su quali finestre, e il lavoratore che le esegue.
 
-Quattro tipi. L'OOS è il passo di pipeline (fase 5b): solo dopo l'IS passato, una volta sola, e lo chiedono
+Le run del motore. L'OOS è il passo di pipeline (fase 5b): solo dopo l'IS passato, una volta sola, e lo chiedono
 solo Mario e il giudice.
 
 | tipo   | finestra                                   | codice                       | chi           |
@@ -10,6 +10,10 @@ solo Mario e il giudice.
 | s1     | gli ultimi s1_giorni di dati (meccanica)   | legato a una SPEC bloccata   | Mario, agente |
 | is     | pipeline.finestre is_dal -> is_al          | legato a una SPEC bloccata   | Mario         |
 | oos    | oos_dal -> ultimo giorno completo          | legato a una SPEC bloccata   | Mario, giudice|
+| griglia | come is                                   | legato a una SPEC bloccata   | Mario, giudice|
+| ritardo | come is, dopo l'IS valido (ritardo.py)    | legato a una SPEC bloccata   | Mario, giudice|
+
+griglia e ritardo sono informative: niente report, niente posti nel tetto, non contano come sguardo.
 
 Le regole, da misura.py, cli.py e dal perimetro del Lab:
 - ogni run è uno sguardo ai dati e resta nella catena (voce `run`), anche se fallisce;
@@ -44,9 +48,9 @@ from lab import catena, dati_lake, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
-TIPI = ("misura", "meccanica", "s1", "is", "oos", "griglia")
+TIPI = ("misura", "meccanica", "s1", "is", "oos", "griglia", "ritardo")
 TIPI_AGENTE = ("misura", "meccanica", "s1")
-TIPI_GIUDICE = ("oos", "griglia")      # la griglia (fase 6) mai a chi scrive: sarebbe una macchina per tarare
+TIPI_GIUDICE = ("oos", "griglia", "ritardo")   # griglia (fase 6) e ritardo mai a chi scrive: sarebbero macchine per tarare
 TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
 TIMEOUT_GRIGLIA_S = 4 * TIMEOUT_S        # la griglia (fase 6): fino a 200 punti, circa 10 s l'uno su NQ a 1 minuto
 MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
@@ -99,6 +103,8 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         parametri = parametri | {"__giorno__": giorno}
     if tipo == "griglia" and parametri:
         raise Rifiutata("la griglia prende gli intervalli dalla SPEC bloccata, non dalla richiesta")
+    if tipo == "ritardo" and parametri:
+        raise Rifiutata("il ritardo gira con gli input della SPEC: non prende parametri")
     if tipo == "s1" and parametri:
         raise Rifiutata("lo S1 gira con gli input della SPEC: guarda gli ultimi giorni, che sono OOS, e non si tara "
                         "(esegui.py: un input cambiato va scritto nella SPEC)")
@@ -109,7 +115,9 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
         _notte_come_orizzonte(conn, s, k)
         if tipo == "oos":
             _oos_permesso(conn, slug)
-        if tipo in ("s1", "is", "oos", "griglia") and k["doc_tipo"] != "spec":
+        if tipo == "ritardo":
+            _is_valido(conn, slug, "il ritardo si misura")
+        if tipo in ("s1", "is", "oos", "griglia", "ritardo") and k["doc_tipo"] != "spec":
             raise Rifiutata(f"{tipo}: il codice python v{k['versione']} è legato all'ipotesi, non a una SPEC bloccata")
         extra = {}
         if tipo == "griglia":
@@ -171,11 +179,16 @@ def _notte_come_orizzonte(conn: psycopg.Connection, s: dict, k: dict) -> None:
         raise Rifiutata(f"orizzonte {s['orizzonte']!r}: il codice python v{k['versione']} {cosa}")
 
 
+def _is_valido(conn: psycopg.Connection, slug: str, cosa: str) -> None:
+    from lab import verdetti
+    if (verdetti.finale(conn, slug, "is") or {}).get("esito") not in verdetti.DEVE_ESSERE["is"]:
+        raise Rifiutata(f"{cosa} solo dopo l'IS giudicato valido")
+
+
 def _oos_permesso(conn: psycopg.Connection, slug: str) -> None:
     """L'OOS dal motore è il passo della costruzione: dopo l'IS valido, una volta sola."""
     from lab import verdetti
-    if (verdetti.finale(conn, slug, "is") or {}).get("esito") not in verdetti.DEVE_ESSERE["is"]:
-        raise Rifiutata("l'OOS si gira solo dopo l'IS giudicato valido")
+    _is_valido(conn, slug, "l'OOS si gira")
     if any(v["fase"] == "oos" and v["esito"] != "invalido" for v in verdetti._verdetti(conn, [slug])):
         raise Doppione(f"l'OOS di {slug} è già stato giudicato: non si rigira")
     rep = conn.execute("SELECT fonte FROM report WHERE slug = %s AND fase = 'oos' LIMIT 1", (slug,)).fetchone()
@@ -246,7 +259,9 @@ def per_ruolo(r: dict, ruolo: str) -> dict:
     if vede_numeri(ruolo):
         return r
     out = dict(r, report_ids=None, dati=None)
-    if r["metriche"] is not None and r["tipo"] != "meccanica":    # la meccanica è fatta per chi scrive
+    if r["tipo"] == "ritardo":                                    # niente, neanche quanti trade
+        out["metriche"] = None
+    elif r["metriche"] is not None and r["tipo"] != "meccanica":    # la meccanica è fatta per chi scrive
         out["metriche"] = {"trade": r["metriche"].get("trade")}
     return out
 
@@ -321,7 +336,7 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"], req["al"] = (d.isoformat() for d in imp.misura.periodo)
         req["slippage_tick_per_lato"] = imp.slippage(k["motore"]["simbolo"])   # la meccanica non lo usa
         req["giorno"] = req["parametri"].pop("__giorno__", None) if isinstance(req["parametri"], dict) else None
-    elif r["tipo"] in ("is", "griglia"):          # la griglia solo sull'IS (decisione c): mai oltre is_al
+    elif r["tipo"] in ("is", "griglia", "ritardo"):   # griglia e ritardo solo sull'IS (decisione c): mai oltre is_al
         req["dal"], req["al"] = imp.finestre.is_dal.isoformat(), imp.finestre.is_al.isoformat()
         if r["tipo"] == "griglia":
             from lab import robustezza
@@ -334,7 +349,7 @@ def esegui(conn: psycopg.Connection, run_id: int) -> dict:
         req["dal"] = imp.finestre.oos_dal.isoformat()       # fino all'ultimo giorno completo dei dati
     else:
         req["s1_giorni"] = imp.finestre.s1_giorni
-    if r["tipo"] in ("s1", "is", "oos"):          # lo slippage è nel report (lab/slippage.py)
+    if r["tipo"] in ("s1", "is", "oos", "ritardo"):   # lo slippage è nel report (lab/slippage.py)
         req["slippage_tick_per_lato"] = simulatore_tick(conn)[1](k["motore"]["simbolo"])
     ris, impronta, file_report = in_processo(req, k["motore"]["simbolo"], f"run{run_id}_",
                                              TIMEOUT_GRIGLIA_S if r["tipo"] == "griglia" else TIMEOUT_S)

@@ -12,7 +12,7 @@ invece che dal registro di strategie/__init__.py. Il motore (motore.py, dati.py,
 misura.py) è lo stesso, non una copia.
 
 richiesta.json:
-    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica"|"modello"|"griglia", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
+    {"tipo": "misura"|"meccanica"|"s1"|"is"|"oos"|"replica"|"modello"|"griglia"|"ritardo", "codice": "...", "motore": {classe, simbolo, tf, punto, comm_lato,
      riscaldamento, tick, ore}, "parametri": {...}, "dal": "AAAA-MM-GG"|null, "al": ...|null,
      "s1_giorni": 100, "nome": "slug"}
 """
@@ -86,6 +86,8 @@ def esegui(req: dict, cartella: Path) -> dict:
     default = getattr(mod, "DEFAULT")
     if req["tipo"] == "griglia":
         return _griglia(req, st, default)
+    if req["tipo"] == "ritardo":
+        return _ritardo(req, st, default, cartella)
     if req["tipo"] == "paperlab":
         return _paperlab(req, st, default)
     ignoti = sorted(set(req["parametri"]) - set(default))
@@ -240,6 +242,48 @@ def _griglia(req: dict, st: dict, default: dict) -> dict:
     return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": spec, "report": [],
             "metriche": {"trade": sum(x["trade"] for x in out), "punti": out, "intervalli": req["intervalli"],
                          "spec": spec, "slippage_tick_per_lato": tick_lato}}
+
+
+def _ritardo(req: dict, st: dict, default: dict, cartella: Path) -> dict:
+    """Il ritardo di una barra (ritardo.py): l'IS com'e' e l'IS con gli ingressi una barra dopo, sulle stesse barre e
+    con gli stessi costi. La seconda run ricarica il codice da capo."""
+    import dati
+    import ritardo
+    from lab import slippage
+    m = req["motore"]
+    ignoti = sorted(set(req["parametri"]) - set(default))
+    if ignoti:
+        raise ValueError(f"parametri che la strategia non ha: {ignoti}")
+    dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
+    out = {"dal": req["dal"], "al": req["al"], "parametri": dict(default, **req["parametri"]), "report": []}
+    motivo = ritardo.non_applicabile(st["classe"])
+    if motivo:
+        out["metriche"] = ritardo.non_verificabile(motivo)
+        return out
+    tick_lato = req.get("slippage_tick_per_lato") or 0
+    comm = slippage.commissione_vera(m["simbolo"], m["comm_lato"])
+
+    def netti(trade):
+        return [t.dollari(m["punto"], comm, m.get("comm_pct", 0.0))
+                - slippage.per_trade(tick_lato, m.get("tick", 0.25), m["punto"], t.qta_eq) for t in trade]
+
+    serie = _serie(st, dal, al)
+    trade, _ = _gira(st, dal, al, req["parametri"], serie=serie)
+    normale = netti(trade)
+    try:
+        classe = getattr(_carica(req["codice"], cartella), m["classe"])
+        s = classe(*serie[1:], **req["parametri"], **dati.argomenti_extra(st))
+        motore = ritardo.MotoreRitardo(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"],
+                                       tick=st.get("tick", 0.25), esci_a_chiusura=not st.get("notte", False),
+                                       comm_pct=st.get("comm_pct", 0.0))
+        tieni = bool(getattr(classe, "tieni_fine", False))
+        dopo = [t for t in motore.gira(dt.datetime.combine(dal, dt.time(0, 0))) if tieni or t.nome_out != "FINE"]
+        out["metriche"] = ritardo.confronto(normale, netti(dopo), motore.conta)
+    except BaseException as e:                       # noqa: BLE001 - mai il testo: puo' contenere prezzi
+        out["metriche"] = ritardo.non_verificabile(f"con il ritardo la strategia si ferma ({type(e).__name__})",
+                                                   len(normale))
+    out["metriche"]["slippage_tick_per_lato"] = tick_lato
+    return out
 
 
 def _paperlab(req: dict, st: dict, default: dict) -> dict:

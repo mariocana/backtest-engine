@@ -183,6 +183,18 @@ def ultima_griglia(conn: psycopg.Connection, slug: str, codice_versione: int | N
     return run.leggi(conn, r[0]) if r else None
 
 
+def ultimo_ritardo(conn: psycopg.Connection, slug: str, codice_versione: int | None) -> dict | None:
+    """L'ultimo ritardo di una barra fatto sul codice in vigore (mai quello di un'altra versione)."""
+    from lab import run
+    r = conn.execute("SELECT r.id FROM run r JOIN run_esito e ON e.run_id = r.id WHERE r.slug = %s "
+                     "AND r.tipo = 'ritardo' AND e.esito = 'fatta' AND r.codice_versione = %s "
+                     "ORDER BY r.id DESC LIMIT 1", (slug, codice_versione)).fetchone()
+    if r is None:
+        return None
+    x = run.leggi(conn, r[0])
+    return x["metriche"] | {"run_id": x["id"], "codice_versione": x["codice_versione"], "dal": x["dal"], "al": x["al"]}
+
+
 def prove_della_famiglia(conn: psycopg.Connection, slug: str, report_id: int) -> int:
     """Le varianti IS della famiglia, contate come la verifica (verdetti.k_famiglia: insiemi distinti di input nei
     report IS della radice e dei discendenti, compreso questo). Ogni variante è un tentativo."""
@@ -227,7 +239,8 @@ def calcola(conn: psycopg.Connection, slug: str) -> dict:
     out.update(slug=slug, report_id=is_id, nome_file=rep["nome_file"], fonte=rep["fonte"], trade=len(datati),
                dal=tr[0]["t_in"][:10], al=tr[-1]["t_out"][:10], perimetro_versione=per_v,
                slippage_tick_per_lato=ticks, commissione_rt=comm_rt, avviso=avv,
-               griglia=None)
+               griglia=None,
+               ritardo=ultimo_ritardo(conn, slug, k["versione"]) if k else None)   # informativo, fuori dal conto
     if g is not None:                                 # i controlli 7-11, dall'ultima run griglia fatta
         kg = strategie.codice(conn, slug, "python", g["codice_versione"])
         out["griglia"] = esiti_griglia(g["metriche"], soglie) | {

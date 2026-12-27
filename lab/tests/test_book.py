@@ -149,7 +149,7 @@ def test_migrazione_023_non_rompe_le_catene_firmate(db_url, monkeypatch, tmp_pat
                       "trade, dettagli) VALUES ('prop', %s, %s, 8, 2, 0, '{}')", (mid, gid))
     monkeypatch.setattr(db, "MIGRAZIONI", nuove)
     with db.connetti(db_url) as c:
-        assert db.migra(c)[-1] == "025_qta_frazionaria"
+        assert db.migra(c)[-1] == "026_ritardo"
         semina(c, TRADING_LAB)
         assert imp.verifica(c, "book")["ok"] and imp.verifica(c, "book", "lucidflex_50k")["versioni"] == 2
         assert imp.ultima(c, "book", "lucidflex_50k")["versione"] == 2

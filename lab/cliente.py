@@ -24,8 +24,14 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
                                                     carica EasyLanguage o Python; --motore-da prende i dati
                                                     del motore da backtest-engine/strategie/__init__.py
   esporta <slug> [--linguaggio easylanguage] [--versione N] [--a FILE]   il file per MultiCharts
-  run <slug> <misura|meccanica|s1|is|oos> [k=v ...] [--giorno AAAA-MM-GG] [--versione N] [--attendi]
+  run <slug> <misura|meccanica|s1|is|oos|griglia|ritardo> [k=v ...] [--giorno AAAA-MM-GG] [--versione N] [--attendi]
+                                                    ritardo (mario, giudice): l'IS con gli ingressi una barra dopo
   run-leggi <id> [--attendi]
+  controllo <run_misura> [--anni 2021,2022] [--mesi 1,2] [--giorni lun,ven] [--uscita 0830-1000] [--date FILE]
+                                                    (mario) il controllo negativo sui trade della misura: dentro il
+                                                    filtro contro il resto; non lancia niente
+  revisione <slug> [--togli]                        (mario, giudice) il pacchetto del revisore critico, in
+                                                    .lab-revisione/<slug>: mai OOS né giudizi
   run-elenco <slug>                                 le run già fatte: id, tipo, versione di codice, periodo, trade
   costi [MERCATO...]                                costo a giro di 1 contratto intero e 1 micro, commissione più
                                                     slippage del perimetro in vigore (senza argomenti: le schede)
@@ -68,8 +74,16 @@ from __future__ import annotations
 
 import argparse
 import ast
+import contextlib
+import csv
+import datetime as dt
+import io
 import json
+import math
 import os
+import re
+import shutil
+import statistics
 import sys
 import time
 import urllib.error
@@ -310,6 +324,25 @@ def _troncamento_testo(t):
     return s
 
 
+RITARDO_ASSENTE = "ritardo di una barra: questo Lab non ha ancora il controllo (va ricostruito il container)"
+
+
+def _ritardo_righe(m):
+    """Il risultato del ritardo di una barra, in righe. Le stesse in `run`, `run-leggi` e `robustezza`."""
+    if m.get("esito") != "misurato":
+        return [f"  non verificabile: {m.get('motivo')}"]
+    f = lambda x, d=2: "—" if x is None else f"{x:.{d}f}"
+    a, b, i = m["normale"], m["ritardato"], m["ingressi"]
+    resta = ("il netto normale non è positivo: nessun vantaggio da confrontare" if m.get("resta_pct") is None
+             else f"resta il {f(m['resta_pct'], 0)}% del netto")
+    return [f"  {'':14}{'trade':>8}{'netto $':>12}{'PF':>8}{'media $':>10}",
+            f"  {'normale':14}{a['trade']:>8}{f(a['netto'], 0):>12}{f(a['pf']):>8}{f(a['media']):>10}",
+            f"  {'una barra dopo':14}{b['trade']:>8}{f(b['netto'], 0):>12}{f(b['pf']):>8}{f(b['media']):>10}",
+            f"  {resta} · ingressi rinviati {i['rinviati']}: eseguiti {i['eseguiti']}, non più al prezzo la barra dopo "
+            f"{i['prezzo']} (l'ordine può scattare ancora), persi a sessione finita {i['sessione']}, per uscita già "
+            f"chiesta {i['segnale']}"]
+
+
 def _run_testo(r):
     t = [f"run {r['id']} {r['tipo']} di {r['slug']}: {r['stato']}" + (f" ({r['dal']} -> {r['al']})" if r.get("dal") else "")]
     if r.get("errore"):
@@ -317,6 +350,9 @@ def _run_testo(r):
     m = r.get("metriche") or {}
     if r.get("tipo") == "griglia" and "punti" in m:          # la griglia: i punti si leggono con `robustezza`
         m = {k: v for k, v in m.items() if k != "punti"} | {"punti_n": len(m["punti"])}
+    if r.get("tipo") == "ritardo" and m.get("esito"):
+        t += _ritardo_righe(m)
+        m = {}
     for k, v in m.items():
         if k == "troncamento":
             continue
@@ -333,8 +369,13 @@ def c_run(a):
     for x in a.parametri:
         k, v = x.split("=", 1)
         par[k] = (v.lower() == "true") if v.lower() in ("true", "false") else (int(v) if v.lstrip("-").isdigit() else float(v))
-    r = post(a, f"/strategie/{q(a.slug)}/run", {"tipo": a.tipo, "parametri": par, "codice_versione": a.versione,
-                                                "giorno": a.giorno})
+    try:
+        r = post(a, f"/strategie/{q(a.slug)}/run", {"tipo": a.tipo, "parametri": par, "codice_versione": a.versione,
+                                                    "giorno": a.giorno})
+    except Errore as e:                           # un Lab non ancora ricostruito non conosce il tipo: si va avanti
+        if a.tipo == "ritardo" and "il tipo è uno di" in str(e):
+            return _stampa(a, {"disponibile": False}, RITARDO_ASSENTE)
+        raise
     if a.attendi:
         r = _attendi(a, r)
     _stampa(a, r, _run_testo(r))
@@ -456,8 +497,160 @@ def c_robustezza(a):
               f" 11 PBO                 {f(g.get('pbo'))}{es(eg, 'pbo')}"]
     else:
         t.append("  7-11: nessuna griglia (serve il blocco griglia nella SPEC e `run <slug> griglia`)")
+    if "ritardo" not in r:
+        t.append("  " + RITARDO_ASSENTE)
+    elif r["ritardo"] is None:
+        t.append("  ritardo di una barra: nessuna run sul codice in vigore (`run <slug> ritardo`)")
+    else:
+        x = r["ritardo"]
+        t += [f"  ritardo di una barra (informativo, fuori dal conto): run {x['run_id']}, codice v{x['codice_versione']}"]
+        t += _ritardo_righe(x)
     t.append(f"  {r['passati']} su {r['controlli']} passati" if r.get("esiti") else "  nessun esito: le soglie non sono nel perimetro")
     _stampa(a, r, "\n".join(t))
+
+
+# Il pacchetto del revisore critico (/lab, prima dell'OOS): un elenco CHIUSO di cose, scritte fuori dal repo. Niente
+# OOS, giudizi, verbali, cronologia o diario: il revisore legge solo questa cartella e il motore. Sta dentro la radice
+# del progetto (fuori dai repo) perché l'agente possa leggerla senza permessi in più; porta numeri, quindi il desk la
+# cancella quando ha riaperto le prove, prima di chiamare il coder o il judge.
+REVISIONE_DIR = ENGINE.parent / ".lab-revisione"
+
+
+def _catturato(fn, a) -> str:
+    out = io.StringIO()
+    with contextlib.redirect_stdout(out):
+        fn(a)
+    return out.getvalue()
+
+
+def _impostazione(a, tipo):
+    return get(a, f"/impostazioni/{tipo}")["corpo"]
+
+
+def c_revisione(a):
+    if not re.fullmatch(r"[a-z0-9_]+", a.slug):
+        raise Errore(f"slug non valido: {a.slug!r}")
+    cart = REVISIONE_DIR / a.slug
+    shutil.rmtree(cart, ignore_errors=True)
+    if a.togli:
+        return print(f"{a.slug}: pacchetto di revisione cancellato")
+    d = get(a, f"/strategie/{q(a.slug)}")
+    if not d["codice"].get("python"):
+        raise Errore(f"{a.slug}: non c'è codice python")
+    py = get(a, f"/strategie/{q(a.slug)}/codice/python")
+    if py["doc_tipo"] != "spec":
+        raise Errore(f"{a.slug}: il codice python in vigore è legato all'ipotesi, non a una SPEC")
+    spec = get(a, f"/strategie/{q(a.slug)}/documenti/spec?versione={py['doc_versione']}")
+    file = {"SPEC.md": spec["testo"], "codice_python.py": py["testo"],
+            "motore.json": json.dumps(py["motore"], ensure_ascii=False, indent=2)}
+    if d["codice"].get("easylanguage"):
+        file["codice_easylanguage.txt"] = get(a, f"/strategie/{q(a.slug)}/codice/easylanguage")["testo"]
+
+    runs = get(a, f"/strategie/{q(a.slug)}/run")["run"]
+    fatte = [r for r in runs if r["stato"] == "fatta" and r["codice_versione"] == py["versione"]]
+    for tipo in ("meccanica", "is", "ritardo"):
+        x = [r for r in fatte if r["tipo"] == tipo and "giorno" not in (r.get("metriche") or {})]
+        file[f"run_{tipo}.txt"] = _run_testo(x[-1]) if x else f"nessuna run {tipo} sul codice in vigore"
+
+    try:
+        rob = get(a, f"/strategie/{q(a.slug)}/robustezza")
+        file["robustezza_e_ritardo.txt"] = _catturato(c_robustezza, a)
+    except Errore as e:                           # senza un IS di riferimento: lo dice, il resto c'è
+        rob = {}
+        file["robustezza_e_ritardo.txt"] = f"robustezza e ritardo non disponibili: {e}\n"
+    # l'IS: il report dell'ultima run `is` del codice in vigore, altrimenti quello della robustezza
+    dal_codice = [i for r in fatte if r["tipo"] == "is" for i in (r.get("report_ids") or [])]
+    rid = dal_codice[-1] if dal_codice else rob.get("report_id")
+    if rid is None:
+        raise Errore(f"{a.slug}: nessun report IS: la revisione viene dopo l'IS")
+    rep = get(a, f"/report/{rid}")
+    oos_dal = _impostazione(a, "pipeline")["finestre"]["oos_dal"]
+    if rep["fase"] != "is" or any(t["t_in"] >= oos_dal or (t["t_out"] or "") >= oos_dal for t in rep["trade"]):
+        raise Errore(f"il report #{rid} non è solo in-sample: pacchetto non scritto")
+    numeri = next((x.get("numeri") for x in d["report"] or [] if x["id"] == rid), None)
+    avvisi = []
+    if not dal_codice:
+        avvisi.append("ATTENZIONE: nessuna run `is` sul codice in vigore: il report IS può essere di un altro codice")
+    if rob and rid != rob["report_id"]:
+        avvisi.append(f"ATTENZIONE: la robustezza è calcolata su un altro report IS (#{rob['report_id']})")
+    file["is_report.txt"] = "\n".join(avvisi + [
+        f"report #{rid} · {rep['fonte']} · {rep['nome_file']} · SPEC v{rep['spec_versione']} · caricato il "
+        f"{rep['caricato_il'][:16]} · codice python v{py['versione']} caricato il {py['creato_il'][:16]}",
+        _numeri_report(numeri), "", "impostazioni del report:",
+        json.dumps(rep["settings"], ensure_ascii=False, indent=2)]) + "\n"
+    col = ["n", "lato", "qta", "t_in", "p_in", "segnale_in", "t_out", "p_out", "segnale_out", "profitto"]
+    righe = io.StringIO()
+    w = csv.writer(righe, lineterminator="\n")
+    w.writerow(col)
+    w.writerows([t[k] for k in col] for t in rep["trade"])
+    file["is_trade.csv"] = righe.getvalue()
+    costi = argparse.Namespace(**vars(a) | {"mercati": [py["motore"]["simbolo"]]})
+    file["costi_e_finestre.txt"] = _catturato(c_costi, costi) + f"finestre: {json.dumps(_impostazione(a, 'pipeline')['finestre'])}\n"
+
+    cart.mkdir(parents=True, mode=0o700)
+    for nome, testo in file.items():
+        (cart / nome).write_text(testo, encoding="utf8")
+    _stampa(a, {"cartella": str(cart), "file": sorted(file)},
+            f"{a.slug}: pacchetto di revisione in {cart} ({', '.join(sorted(file))}). Senza OOS e senza giudizi. "
+            f"Dopo la revisione: `revisione {a.slug} --togli`")
+
+
+GIORNI = ["lun", "mar", "mer", "gio", "ven", "sab", "dom"]
+
+
+def _filtro_controllo(a):
+    """La funzione «questo trade è nel controllo?» da data e ora di USCITA: è tutto quello che la curva della misura
+    porta. Più filtri insieme si sommano in «e»."""
+    prove = []
+    try:
+        if a.anni:
+            anni = {int(x) for x in a.anni.split(",")}
+            prove.append(lambda t: t.year in anni)
+        if a.mesi:
+            mesi = {int(x) for x in a.mesi.split(",")}
+            prove.append(lambda t: t.month in mesi)
+        if a.giorni:
+            giorni = {GIORNI.index(x) for x in a.giorni.split(",")}
+            prove.append(lambda t: t.weekday() in giorni)
+        if a.uscita:
+            da, fino = (int(x) for x in a.uscita.split("-"))
+            prove.append(lambda t: da <= t.hour * 100 + t.minute <= fino)
+        if a.date:
+            date = {dt.date.fromisoformat(x.strip()) for x in Path(a.date).read_text().split() if x.strip()}
+            prove.append(lambda t: t.date() in date)
+    except (ValueError, OSError) as e:
+        raise Errore(f"filtro non valido: {e}") from None
+    if not prove:
+        raise Errore("serve il filtro dichiarato nell'ipotesi: --anni, --mesi, --giorni, --uscita o --date")
+    return lambda t: all(p(t) for p in prove)
+
+
+def c_controllo(a):
+    """Il controllo negativo di /ricerca sui trade della misura già fatta: dentro il controllo contro il resto.
+    Non lancia niente, quindi non è uno sguardo nuovo."""
+    dentro_f = _filtro_controllo(a)
+    r = get(a, f"/run/{a.id}")
+    curva = (r.get("metriche") or {}).get("curva")
+    if r["tipo"] != "misura" or not curva:
+        raise Errore(f"run {a.id}: serve una run `misura` fatta, letta con un ruolo che vede i numeri")
+
+    def riga(d):
+        n = len(d)
+        media = sum(d) / n if n else None
+        t = media / statistics.stdev(d) * math.sqrt(n) if n > 1 and statistics.stdev(d) > 0 else None
+        return {"trade": n, "netto": round(sum(d), 2), "media": None if media is None else round(media, 2),
+                "t": None if t is None else round(t, 2)}
+
+    gruppi = {"controllo": [], "resto": []}
+    for quando, v in curva:
+        gruppi["controllo" if dentro_f(dt.datetime.fromisoformat(quando)) else "resto"].append(v)
+    out = {"run": a.id, "slug": r["slug"]} | {k: riga(v) for k, v in gruppi.items()}
+    f = lambda x, d=2: "—" if x is None else f"{x:.{d}f}"
+    _stampa(a, out, "\n".join(
+        [f"controllo negativo su {r['slug']}, misura run {a.id} (per data e ora di uscita)",
+         f"  {'':12}{'trade':>7}{'netto $':>12}{'media $':>10}{'t':>8}"]
+        + [f"  {k:12}{out[k]['trade']:>7}{f(out[k]['netto'], 0):>12}{f(out[k]['media']):>10}{f(out[k]['t']):>8}"
+           for k in gruppi]))
 
 
 def c_run_leggi(a):
@@ -771,11 +964,13 @@ def parser() -> argparse.ArgumentParser:
     cmd("codice", c_codice, A("slug"), A("linguaggio", choices=["easylanguage", "python"]), A("file"),
         A("--spec", type=int), A("--ipotesi", type=int), A("--motore-da"), A("--motore"))
     cmd("esporta", c_esporta, A("slug"), A("--linguaggio", default="easylanguage"), A("--versione", type=int), A("--a"))
-    cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos", "griglia"]), A("parametri", nargs="*"),
+    cmd("run", c_run, A("slug"), A("tipo", choices=["misura", "meccanica", "s1", "is", "oos", "griglia", "ritardo"]), A("parametri", nargs="*"),
         A("--giorno"), A("--versione", type=int), A("--attendi", action="store_true"))
     cmd("run-elenco", c_run_elenco, A("slug"))
     cmd("costi", c_costi, A("mercati", nargs="*"))
     cmd("robustezza", c_robustezza, A("slug"))
+    cmd("revisione", c_revisione, A("slug"), A("--togli", action="store_true"))
+    cmd("controllo", c_controllo, A("id", type=int), A("--anni"), A("--mesi"), A("--giorni"), A("--uscita"), A("--date"))
     cmd("run-leggi", c_run_leggi, A("id", type=int), A("--attendi", action="store_true"))
     cmd("report", c_report, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("file"), A("--spec", type=int, required=True))
     cmd("giudica", c_giudica, A("slug"), A("fase", choices=["s1", "is", "oos"]), A("report_id", type=int),

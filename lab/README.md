@@ -736,6 +736,38 @@ pagina della versione. Solo l'IS. Informativa: non ferma la prova d'ingresso.
   anno (pseudo-OOS dentro l'IS), i suoi segmenti in fila, PBO con la CSCV su 10 blocchi di mesi.
 - **Le soglie** nel blocco opzionale `robustezza` del perimetro; senza, i numeri senza esito.
 
+## Il ritardo di una barra
+
+La run `ritardo` (`ritardo.py`, migrazione 026): l'IS rigirato con gli ingressi una barra dopo, accanto all'IS
+com'è, sulle stesse barre e con gli stessi costi e slippage. Mario e giudice (all'agente niente, neanche il numero
+di trade), solo dopo l'IS valido, senza parametri. Informativa: nessun report, nessun posto nel tetto, non è uno
+sguardo nuovo, non è fra i controlli contati. Si legge con `run-leggi` e in fondo a `robustezza` (l'ultima fatta sul
+codice in vigore).
+
+- **Cosa si ritarda**: un ingresso che scatterebbe nella barra X lavora, con lo stesso tipo e prezzo, nella barra
+  X+1 (mercato: apertura; this bar on close: chiusura; stop e limite: scatta se il prezzo è ancora lì o ci torna,
+  altrimenti è perso). Conta da quando l'ordine scatta, non da quando è piazzato: vale anche per gli ordini ripetuti.
+- **Cosa no**: uscite, SetStopLoss / SetProfitTarget, protezioni messe insieme all'ingresso; in un'inversione la
+  chiusura è subito.
+- **Ingressi persi**: sessione finita, o la strategia che intanto chiede a mercato di uscire o girarsi. Per gli
+  ingressi a mercato in attesa la strategia vede la posizione come in orario (contatori della regola invariati), e
+  gli stop e i limite che decide in quel momento si scartano: la barra d'ingresso vera ha solo le protezioni che
+  aveva in orario.
+- **Non verificabile** (nessun numero): posizioni per nome, scaling-in, gambe parziali, nessun trade, oltre un terzo
+  degli ingressi perso per sessione o uscita già chiesta, errore della strategia.
+- **Limiti**: una strategia che congela il prezzo d'ingresso alla prima barra tiene quello in orario; due ingressi
+  scattati nella stessa barra diventano uno.
+
+## Revisione critica e controllo negativo (solo client)
+
+Due comandi di `lab/cliente.py`, senza niente di nuovo nel server:
+
+- `revisione <slug> [--togli]` (mario, giudice): il pacchetto di `lab-revisore` prima dell'OOS, in
+  `.lab-revisione/<slug>/` nella radice di `trading-lab` (SPEC, codice in vigore, numeri del solo IS, robustezza,
+  ritardo). Mai OOS, giudizi o diario; rifiuta un report con date nell'OOS. `--togli` la cancella.
+- `controllo <run misura> --anni|--mesi|--giorni|--uscita|--date` (mario): il controllo negativo di /ricerca sui
+  trade della misura già fatta, dentro il filtro contro il resto (data e ora di uscita). Non lancia run.
+
 ## Variabili
 
 | Variabile | Cosa |
