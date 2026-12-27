@@ -43,17 +43,24 @@ def _serie(st: dict, dal: dt.date, al: dt.date):
     return [dati.barre(st["simbolo"], tf, caldo, al, st.get("ore", 0), st.get("sessione", False)) for tf in st["tf"]]
 
 
-def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False, serie=None):
+def _monta(st: dict, classe, serie, extra: dict, inp: dict, molt: int = 1, avvolgi=None):
+    """Strategia e motore, pronti a girare. avvolgi: il Registro del test di troncamento (troncamento.py)."""
+    from motore import Motore
+    s = classe(*serie[1:], **inp, **extra)
+    s = avvolgi(s) if avvolgi else s
+    return Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
+                  esci_a_chiusura=not st.get("notte", False), molt=molt, comm_pct=st.get("comm_pct", 0.0)), s
+
+
+def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fine: bool = False, serie=None,
+          avvolgi=None):
     """Come esegui.gira(), con `st` già pronto (classe compresa). con_fine: anche il trade ancora aperto
     all'ultima barra (nome_out "FINE"), per il modello in avanti. serie: le barre già caricate (la griglia).
     Una strategia con l'attributo di classe `tieni_fine = True` tiene sempre i trade FINE: le sotto-posizioni aperte
     all'ultima barra contano come trade della fase (s1, IS, OOS, x10, griglia, replica). Default: tolti."""
-    from motore import Motore
     serie = serie if serie is not None else _serie(st, dal, al)
     import dati
-    s = st["classe"](*serie[1:], **inp, **dati.argomenti_extra(st))
-    m = Motore(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"], tick=st.get("tick", 0.25),
-               esci_a_chiusura=not st.get("notte", False), molt=molt, comm_pct=st.get("comm_pct", 0.0))
+    m, s = _monta(st, st["classe"], serie, dati.argomenti_extra(st), inp, molt, avvolgi)
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
     tieni = con_fine or bool(getattr(st["classe"], "tieni_fine", False))
     return [t for t in tr if tieni or t.nome_out != "FINE"], s.p
@@ -117,7 +124,15 @@ def esegui(req: dict, cartella: Path) -> dict:
     else:
         dal, al = dt.date.fromisoformat(req["dal"]), dt.date.fromisoformat(req["al"])
 
-    trade, usati = _gira(st, dal, al, req["parametri"])
+    registro = []                                   # la meccanica annota le decisioni per il test di troncamento
+    avvolgi = None
+    if req["tipo"] == "meccanica" and not req.get("giorno"):
+        import troncamento
+
+        def avvolgi(s):
+            registro.append(troncamento.Registro(s))
+            return registro[0]
+    trade, usati = _gira(st, dal, al, req["parametri"], avvolgi=avvolgi)
     if req["tipo"] == "replica":                    # i trade, per il confronto con un report di MC
         return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": usati, "report": [], "trade": [
             {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": _qta_p_in(t)[0], "p_in": _qta_p_in(t)[1],
@@ -138,6 +153,7 @@ def esegui(req: dict, cartella: Path) -> dict:
             return out
         giorni = {b.t.date() for b in dati.barre(m["simbolo"], m["tf"][0], dal, al) if b.t.weekday() < 5}
         out["metriche"] = meccanica.meccanica(trade, len(giorni))
+        out["metriche"]["troncamento"] = _troncamento(req, st, dal, al, registro[0], len(trade), cartella)
         return out
 
     if req["tipo"] == "misura":                     # come misura.misura_strategia()
@@ -166,6 +182,25 @@ def esegui(req: dict, cartella: Path) -> dict:
                       slippage_tick=tick_lato)
         out["report"].append({"nome_file": path.name, "molt": molt})
     return out
+
+
+def _troncamento(req: dict, st: dict, dal: dt.date, al: dt.date, pieno, n_trade: int, cartella: Path) -> dict:
+    """Il test di troncamento sulla run di meccanica appena fatta. Ogni run tagliata ricarica il codice da capo (niente
+    stato di modulo o di classe della run completa). Non solleva: un errore è «non verificabile»."""
+    import dati
+    import troncamento
+
+    def monta(serie, extra, fino):
+        classe = getattr(_carica(req["codice"], cartella), req["motore"]["classe"])
+        return _monta(st, classe, serie, extra, req["parametri"], avvolgi=lambda s: troncamento.Registro(s, fino))
+
+    try:
+        extra = dati.argomenti_extra(st)
+    except BaseException as e:                       # noqa: BLE001
+        return {"esito": "non verificabile", "tagli": 0, "date_tagli": [], "non_coincidono": 0,
+                "motivo": f"errore del test ({type(e).__name__})"}
+    return troncamento.verifica(pieno, n_trade, lambda: _serie(st, dal, al), extra, monta,
+                                dt.datetime.combine(dal, dt.time(0, 0)))
 
 
 def _griglia(req: dict, st: dict, default: dict) -> dict:

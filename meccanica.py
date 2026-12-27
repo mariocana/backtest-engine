@@ -64,10 +64,38 @@ def del_giorno(trade, giorno):
             for t in trade if giorno in (t.t_in.date(), t.t_out.date())]
 
 
+def controlla_troncamento(nome, dal, al, inp):
+    """La run completa e il test di troncamento (troncamento.py) sulla strategia del registro: come esegui.gira()."""
+    import importlib.util, inspect
+    import dati, troncamento
+    from motore import Motore
+    from strategie import STRATEGIE
+    st = STRATEGIE[nome]
+    origine = inspect.getsourcefile(st['classe'])
+    carica_serie = lambda: [dati.barre(st['simbolo'], tf, dal - dt.timedelta(days=st['riscaldamento']), al,
+                                       st.get('ore', 0), st.get('sessione', False)) for tf in st['tf']]
+
+    def monta(serie, extra, fino):
+        spec = importlib.util.spec_from_file_location('strategie.' + st['classe'].__module__.split('.')[-1], origine)
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        reg = troncamento.Registro(getattr(mod, st['classe'].__name__)(*serie[1:], **inp, **extra), fino)
+        return Motore(serie[0], reg, punto=st['punto'], comm_lato=st['comm_lato'], comm_pct=st.get('comm_pct', 0.0),
+                      tick=st.get('tick', 0.25), esci_a_chiusura=not st.get('notte', False)), reg
+
+    inizio = dt.datetime.combine(dal, dt.time(0, 0))
+    motore, pieno = monta(carica_serie(), dati.argomenti_extra(st), None)
+    tieni = bool(getattr(st['classe'], 'tieni_fine', False))
+    trade = [t for t in motore.gira(inizio) if tieni or t.nome_out != 'FINE']
+    return trade, troncamento.verifica(pieno, len(trade), carica_serie, dati.argomenti_extra(st), monta, inizio)
+
+
 def stampa(m):
+    import troncamento
     print('  trade                    %d' % m['trade'])
     if not m['trade']:
         print('  nessun trade: la regola non scatta mai, o c\'e\' un bug')
+        print('  ' + troncamento.riga(m.get('troncamento')))
         return
     print('  per anno                 ' + ' · '.join('%d: %d' % kv for kv in m['per_anno'].items()))
     print('  giorni con un ingresso   %d su %d di mercato · massimo in un giorno %d' % (
@@ -83,6 +111,7 @@ def stampa(m):
     print('  durata                   la piu\' corta %s · la piu\' lunga %s' % (m['durata_piu_corta'], m['durata_piu_lunga']))
     print('  segnali                  ingresso: %s · uscita: %s' % (
         ', '.join(m['segnali_di_ingresso']), ', '.join(m['segnali_di_uscita'])))
+    print('  ' + troncamento.riga(m.get('troncamento')))
 
 
 def main():
@@ -95,16 +124,18 @@ def main():
     a = ap.parse_args()
     inp = {k: esegui.valore(v) for k, v in (x.split('=', 1) for x in a.input)}
     dal, al = esegui.IS
-    trade, _, reg = esegui.gira(a.nome, dal, al, inp)
     if a.giorno:
+        trade, _, reg = esegui.gira(a.nome, dal, al, inp)
         righe = del_giorno(trade, a.giorno)
         print('%s, %s: %d trade' % (a.nome, a.giorno, len(righe)))
         for r in righe:
             print('  %s %s  %s -> %s' % r)
         return
+    reg = esegui.STRATEGIE[a.nome]
+    trade, prova = controlla_troncamento(a.nome, dal, al, inp)
     giorni = {b.t.date() for b in dati.barre(reg['simbolo'], reg['tf'][0], dal, al) if b.t.weekday() < 5}
     print('%s su %s, %s -> %s (solo meccanica)' % (a.nome, reg['simbolo'], dal, al))
-    stampa(meccanica(trade, len(giorni)))
+    stampa(dict(meccanica(trade, len(giorni)), troncamento=prova))
 
 
 if __name__ == '__main__':

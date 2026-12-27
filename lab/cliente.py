@@ -296,6 +296,20 @@ def _attendi(a, r):
     return r
 
 
+def _troncamento_testo(t):
+    """L'esito del test di troncamento (troncamento.riga, qui senza importare il motore: il client è solo stdlib)."""
+    if not t:
+        return "troncamento non fatto"
+    s = f"troncamento: {t['esito'].upper()} · {t['tagli']} tagli"
+    if t.get("date_tagli"):
+        s += f" ({', '.join(t['date_tagli'])})"
+    s += f" · decisioni che non coincidono: {t['non_coincidono']}"
+    for k, prima in (("prima_differenza", "la prima il "), ("motivo", "")):
+        if t.get(k):
+            s += f" · {prima}{t[k]}"
+    return s
+
+
 def _run_testo(r):
     t = [f"run {r['id']} {r['tipo']} di {r['slug']}: {r['stato']}" + (f" ({r['dal']} -> {r['al']})" if r.get("dal") else "")]
     if r.get("errore"):
@@ -304,7 +318,11 @@ def _run_testo(r):
     if r.get("tipo") == "griglia" and "punti" in m:          # la griglia: i punti si leggono con `robustezza`
         m = {k: v for k, v in m.items() if k != "punti"} | {"punti_n": len(m["punti"])}
     for k, v in m.items():
+        if k == "troncamento":
+            continue
         t.append(f"  {k:30} {json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}")
+    if r.get("tipo") == "meccanica" and r.get("stato") == "fatta" and "giorno" not in m:
+        t.append("  " + _troncamento_testo(m.get("troncamento")))
     if r.get("report_ids"):
         t.append(f"  report: {', '.join('#' + str(x) for x in r['report_ids'])}")
     return "\n".join(t)

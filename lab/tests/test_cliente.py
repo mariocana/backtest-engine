@@ -79,8 +79,14 @@ def test_il_flusso_di_ricerca_dal_client(lab_url, tmp_path):
     rc, out, err = lab("run", "fine_mese", "meccanica", "--attendi", ruolo="agente")
     assert rc == 0 and "meccanica di fine_mese: fatta" in out, err + out
     assert "giorni_con_trade" in out and "ingressi_orari_piu_frequenti" in out and "netto" not in out
+    # il test di troncamento arriva all'agente con la meccanica, e solo con i campi che non dicono se guadagna
+    assert "  troncamento: " in out
+    rid_m = out.split()[1]
+    prova = json.loads(lab("--json", "run-leggi", rid_m, ruolo="agente")[1])["metriche"]["troncamento"]
+    assert prova["esito"] == "passa", prova
+    assert set(prova) <= {"esito", "tagli", "date_tagli", "non_coincidono", "prima_differenza", "motivo"}
     rc, out, _ = lab("run", "fine_mese", "meccanica", "--giorno", "2024-01-03", "--attendi", ruolo="agente")
-    assert rc == 0 and "P.L" in out
+    assert rc == 0 and "P.L" in out and "troncamento" not in out
 
     # la misura: il desk (mario) vede i numeri, l'agente no
     rc, out, _ = lab("run", "fine_mese", "misura", "--attendi")
