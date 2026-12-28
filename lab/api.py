@@ -664,7 +664,7 @@ def modello_panchina(r: Numeri, c: Conn):
     del book (tipo book), sui giorni nuovi, con la catena (idea o storico)."""
     righe = modello.panchina(c, ("book", "panchina"))
     conf = dal_vivo.per_modelli(c, [r["modello_id"] for r in righe])
-    return {"strategie": [{**r, "confronto": conf.get(r["modello_id"])} for r in righe]}
+    return {"strategie": [{**r, "confronto": conf.get(r["modello_id"])} for r in righe], "thread": modello._ULTIMO}
 
 
 @app.get("/api/modello/{modello_id}/confronto")

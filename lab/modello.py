@@ -37,7 +37,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
-from lab import impostazioni, run, strategie
+from lab import freschezza, impostazioni, run, strategie
 from lab.strategie import NonTrovata
 
 log = logging.getLogger("lab.modello")
@@ -129,6 +129,14 @@ def replica(conn: psycopg.Connection, slug: str, versione: int) -> dict:
                 {k: x.get(k) for k in ("nome_file", "fase", "quota", "scarto", "ok")} for x in e["replica"]]}
     return {"registrata": False,
             "nota": "nessuna replica di MultiCharts registrata nel Lab per questo python (entrato con lo storico)"}
+
+
+def stato_replica(r: dict) -> str:
+    """"ok" | "non registrata" | "non superata" (registrata, ma almeno un report non torna)."""
+    if not r.get("registrata"):
+        return "non registrata"
+    report = r.get("report") or []
+    return "ok" if report and all(x.get("ok") is True for x in report) else "non superata"
 
 
 def _modello(conn: psycopg.Connection, slug: str, k: dict, dal: str, tipo: str = "book") -> int:
@@ -337,8 +345,9 @@ def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) ->
         for v in vs:
             if v["fino"] is None:
                 nei_book.setdefault(v["slug"], []).append(prop)
-    for mid, slug, dal, motore, titolo, tipo, cat in conn.execute(
-            "SELECT DISTINCT ON (m.slug, m.tipo) m.id, m.slug, m.dal, m.motore, s.titolo, m.tipo, s.catena "
+    for mid, slug, dal, motore, titolo, tipo, cat, ver in conn.execute(
+            "SELECT DISTINCT ON (m.slug, m.tipo) m.id, m.slug, m.dal, m.motore, s.titolo, m.tipo, s.catena, "
+            "m.codice_versione "
             "FROM modello m JOIN strategia s ON s.slug = m.slug WHERE m.tipo = ANY(%s) "
             "ORDER BY m.slug, m.tipo, m.dal DESC, m.codice_versione DESC, m.id DESC", (list(tipi),)).fetchall():
         ult = _ultimo_giro(conn, mid)
@@ -354,7 +363,9 @@ def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) ->
                     "al": buono and buono["al"], "fino": (ult or {}).get("fino"), "esito": ult and ult["esito"],
                     "errore": ignoto or (ult and ult["errore"]), "aperti": len((buono or {}).get("aperti") or []),
                     "props": nei_book.get(slug, []) if tipo == "book" else [],
-                    "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None, **m})
+                    "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None,
+                    "replica": stato_replica(replica(conn, slug, ver)),
+                    "vecchio": freschezza.vecchi(mercato, buono and buono["al"], fino=(ult or {}).get("fino")), **m})
     return out
 
 

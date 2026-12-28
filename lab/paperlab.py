@@ -36,7 +36,7 @@ from pathlib import Path
 
 import psycopg
 
-from lab import catena, impostazioni, run, simulatore, slippage, strategie
+from lab import catena, freschezza, impostazioni, run, simulatore, slippage, strategie
 
 log = logging.getLogger("lab.paperlab")
 OGNI_S = 600.0
@@ -532,12 +532,16 @@ def elenco(conn: psycopg.Connection, con_ritirati: bool = False) -> dict:
     gen = conn.execute("SELECT n, per_giorno, creata_il, autore FROM paperlab_generazione ORDER BY n DESC LIMIT 1").fetchone()
     giri = conn.execute("SELECT DISTINCT ON (mercato) mercato, al, esito, errore, creato_il FROM paperlab_giro "
                         "ORDER BY mercato, id DESC").fetchall()
+    buoni = dict(conn.execute("SELECT mercato, max(al) FROM paperlab_giro WHERE esito = 'ok' GROUP BY mercato"))
     vivi = [g for g in genomi if g["stato"] != "RETIRED" or g["pinned"]]
     tot = provati(conn)
     return {"generazione": gen and {"n": gen[0], "per_giorno": gen[1].isoformat(), "il": gen[2].isoformat(),
                                     "autore": gen[3]},
             "giri": [{"mercato": g[0], "al": g[1] and g[1].isoformat(), "esito": g[2], "errore": g[3],
-                      "il": g[4].isoformat()} for g in giri],
+                      "il": g[4].isoformat(),
+                      # con l'ultimo giro in errore conta l'ultimo buono: i numeri mostrati sono i suoi
+                      "dati_al": (g[1] or buoni.get(g[0])) and (g[1] or buoni.get(g[0])).isoformat(),
+                      "vecchio": freschezza.vecchi(g[0], g[1] or buoni.get(g[0]))} for g in giri],
             "oggi": round(sum((g["metriche"] or {}).get("oggi", 0) for g in vivi), 2),
             "netto": round(sum((g["metriche"] or {}).get("netto", 0) for g in genomi), 2),
             "trade": sum((g["metriche"] or {}).get("trade", 0) for g in genomi),

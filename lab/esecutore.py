@@ -75,6 +75,29 @@ def _qta_p_in(t):
     return t.qta_eq, t.p_out - t.lordo / (t.lato * t.qta_eq)
 
 
+def _aperti_a_fine_dati(st: dict, trade: list, barre: list, al: dt.date, ultimo: dt.date) -> None:
+    """Modello in avanti: i dati si tagliano alla mezzanotte di `al`, e il motore chiude a fine sessione anche la
+    posizione che sta solo all'ultima barra caricata. Se la seduta dell'asset non è finita lì, il trade EOD torna
+    FINE (posizione aperta).
+
+    La sessione la dicono i dati dell'asset dopo il taglio, con la regola del motore: è finita se il primo minuto
+    successivo arriva più di 30 minuti dopo l'ultima barra (venerdì, festa, chiusura anticipata, pausa del giorno).
+    Se dopo il taglio non c'è ancora niente, non si sa: resta aperta. Solo il modello: backtest, misure, repliche e
+    Paperlab non passano di qui."""
+    import dati
+    if not barre:
+        return
+    fine = barre[-1].t
+    coda = [t for t in trade if t.nome_out == "EOD" and t.t_out == fine]
+    if not coda:                                     # il file a 1 minuto si rilegge solo quando serve
+        return
+    dopo = dati.minuti(st["simbolo"], al + dt.timedelta(days=1), ultimo)
+    if dopo and dopo[0][0] + dt.timedelta(hours=st.get("ore", 0)) - fine > dati.PAUSA:
+        return
+    for t in coda:
+        t.nome_out = "FINE"
+
+
 def esegui(req: dict, cartella: Path) -> dict:
     import dati
     import misura
@@ -104,7 +127,9 @@ def esegui(req: dict, cartella: Path) -> dict:
         if al < dal:
             return {"dal": dal.isoformat(), "al": al.isoformat(), "parametri": {}, "report": [], "trade": [],
                     "aperti": []}
-        tutti, usati = _gira(st, dal, al, req["parametri"], con_fine=True)
+        serie = _serie(st, dal, al)
+        tutti, usati = _gira(st, dal, al, req["parametri"], con_fine=True, serie=serie)
+        _aperti_a_fine_dati(st, tutti, serie[0], al, ultimo)
         riga = lambda t: {"t_in": t.t_in.isoformat(), "lato": t.lato, "qta": _qta_p_in(t)[0], "p_in": _qta_p_in(t)[1],
                           "t_out": t.t_out.isoformat() if t.t_out else None, "p_out": t.p_out,
                           "nome_out": t.nome_out}

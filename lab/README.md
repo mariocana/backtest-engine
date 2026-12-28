@@ -899,6 +899,14 @@ LAB_PG_BIN=~/.pgtools/lib/python3.12/site-packages/pgserver/pginstall/bin uv run
   `POST /api/paperlab/proposte/{id}/collega`.
 - **Il k della famiglia:** `verdetti.k_famiglia` aggiunge i genomi provati di una proposta collegata all'idea.
 
+**Tre regole del 28/12/2026.**
+- Modello in avanti: se i dati finiscono a metà seduta, la chiusura di fine sessione all'ultima barra non è un trade
+  chiuso ma una posizione aperta (`esecutore._aperti_a_fine_dati`: la seduta è finita se il primo minuto dopo il
+  taglio arriva più di 30 minuti dopo). Backtest, misure, repliche e Paperlab non cambiano. I giri salvati restano.
+- Paperlab: i dati sono «vecchi» secondo `lab/freschezza.py` (weekend, Capodanno, Venerdì Santo, Natale, 6 ore di
+  margine).
+- Strategie: la riga dice se la replica di MultiCharts manca o non torna; giudizio e conti non cambiano.
+
 ## I trade reali (10/12/2026, fase 2 del piano del live)
 
 - **`lab/trade_reali.py`:** i fill della sentinella (righe `fill` e `posizioni_iniziali` in `sentinella_riga`)
