@@ -47,7 +47,7 @@ from pathlib import Path
 
 import psycopg
 
-from lab import cancelli, catena, dati_lake, impostazioni, strategie
+from lab import cancelli, catena, dati_lake, esporta_db, impostazioni, strategie
 from lab.strategie import Doppione, NonTrovata, Rifiutata, Vietato
 
 ENGINE = Path(__file__).resolve().parents[1]
@@ -479,6 +479,7 @@ def ciclo(pool, ferma: threading.Event, pausa_s: float = 2.0) -> None:
     """Il lavoratore dentro il servizio: una run alla volta, finché `ferma` non è acceso."""
     nome = f"{socket.gethostname()}:{os.getpid()}"
     while not ferma.is_set():
+        esporta_db.se_serve()                               # il backup automatico: fra un lavoro e l'altro, mai insieme
         try:
             with pool.connection() as c:
                 recupera_interrotte(c)

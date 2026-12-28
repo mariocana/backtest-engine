@@ -62,7 +62,9 @@ L'export nel repo git (solo mario; lab/esporta.py): SPEC, codice, checklist e st
     GET  /api/export.zip                                      lo stesso export, da scaricare
 
 L'export del database (solo mario; lab/esporta_db.py): pg_dump di tutto Postgres, dal bottone in Settings del desk.
-    GET  /api/db/export                                       la cartella (LAB_BACKUP_DIR), se è montata, gli export fatti
+    GET  /api/db/export                                       la cartella (LAB_BACKUP_DIR), se è montata, gli export fatti;
+                                                             con LAB_BACKUP_AUTO_DIR anche `automatico` (ultimo backup,
+                                                             ultimo tentativo, avvisi): lo fa il lavoratore delle run
     POST /api/db/export                                       un export nella cartella montata
     GET  /api/db/export.dump                                  senza cartella: un export da scaricare
     GET  /api/db/export/{nome}                                un export della cartella, da scaricare

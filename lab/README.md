@@ -21,7 +21,8 @@ scritto *superato*. Oggi il Lab è così:
   i conti mostrano il dato dal vivo.
 - **Le regole** in vigore le dice il Lab (`GET /api/regole`, `cliente.py regole`); le soglie sono impostazioni
   versionate. Lo storico di lab.py è nella catena `storico`, in sola lettura.
-- **L'export del database** (05/12/2026): a mano, dal bottone in Settings del desk; un `.dump` da `pg_restore`.
+- **L'export del database** (05/12/2026): un `.dump` da `pg_restore`, a mano dal bottone in Settings del desk e, dal
+  28/12/2026, in automatico ogni 24 ore in iCloud Drive.
 
 ## Fase 1 (29/11/2026): la catena degli eventi
 
@@ -652,7 +653,7 @@ suo trasporto: regole Lab → bridge → VPS, connettore finto di MultiCharts, d
 
 ## L'export del database (05/12/2026)
 
-Una copia di tutto Postgres, a mano: il bottone ESPORTA in **Settings** del desk (l'ingranaggio in alto a destra), o
+Una copia di tutto Postgres. A mano: il bottone ESPORTA in **Settings** del desk (l'ingranaggio in alto a destra), o
 `python -m lab.esporta_db --cartella DIR` (`lab/esporta_db.py`, solo Mario):
 - `pg_dump --format=custom` (compresso); il file si tiene solo se `pg_restore --list` lo legge e ha dei dati, prima è
   un `.tmp` che sparisce se qualcosa va storto; uno alla volta;
@@ -665,7 +666,30 @@ API: `GET /api/db/export` (cartella, montata, gli export fatti), `POST /api/db/e
 (senza cartella), `GET /api/db/export/{nome}` (un export della cartella, da scaricare). L'immagine del Lab ha il
 client di Postgres (Debian trixie: 17): un pg_dump più vecchio del server non esporta.
 
+### Il backup automatico (28/12/2026)
+
+- **Dove**: `LAB_BACKUP_AUTO_DIR`; nel compose la cartella `trading-lab-backup` di iCloud Drive
+  (`~/Library/Mobile Documents/com~apple~CloudDocs/trading-lab-backup`, o `LAB_BACKUP_AUTO_HOST_DIR`). Se manca
+  quando il contenitore parte, la crea Docker; se la si cancella a Lab acceso il backup fallisce, e anche ricreata la si
+  ritrova solo dopo `docker compose restart lab`. Il caricamento nel cloud lo fa macOS, e dal
+  Lab non si sa se è avvenuto.
+- **Quando**: se l'ultimo automatico nella cartella ha più di 24 ore, appena il Lab è acceso. Lo fa il lavoratore
+  delle run (`lab/run.py`), fra un lavoro e l'altro: mai insieme a una run o a una simulazione, e una coda lunga lo
+  rimanda al più fino alla fine del lavoro in corso. Intanto le run nuove aspettano in coda (circa un minuto). Con
+  `LAB_WORKER=0` non parte.
+- **Come**: dump in locale, riletto per intero, copiato e confrontato; poi il nome finale
+  `lab-auto_AAAA-MM-GG_HHMMSSZ.dump`. Uno alla volta, anche con il bottone (che intanto risponde «già in corso»).
+  Dopo un fallimento riprova dopo un'ora.
+- **Rotazione**: 7 giornalieri (gli ultimi 7 giorni che hanno un backup) e 4 settimanali; solo i file `lab-auto_…`,
+  e solo dopo un backup riuscito. Fino a 11 file, circa 420 MB l'uno il 28/12/2026. I file che iCloud ha tolto dal
+  disco contano lo stesso e non si riscaricano.
+- **Esiti**: `LAB_BACKUP_STATO` (nel compose `/data/backup-auto.json`). Settings del desk avvisa se l'ultimo
+  tentativo è fallito, con il motivo, o se l'ultimo riuscito ha più di 2 giorni. Il desk non avvisa fuori da lì.
+
 **Ripristino**, in un database nuovo (prima di toccare `lab`, si prova su un altro nome):
+
+Un automatico: nel Finder, se ha l'icona della nuvola, «Scarica ora» (da terminale `brctl download <file>`); poi gli
+stessi comandi, con il suo percorso.
 
 ```bash
 docker cp ~/Documents/trading-lab-backup/lab_<data>.dump trading-lab-postgres-1:/tmp/r.dump
@@ -677,6 +701,8 @@ Il formato custom crea i trigger append-only dopo aver caricato i dati, quindi n
 rimetterlo al posto di `lab`: fermare il Lab (`docker compose stop lab`), `dropdb -U lab lab`, `createdb -U lab
 lab`, lo stesso `pg_restore` su `lab`, poi `docker compose start lab`. Provato il 05/12/2026 sul primo export (391
 MB, 36 secondi): le 24 tabelle con gli stessi conteggi e le quattro catene valide, con lo stesso ultimo hash.
+Riprovato il 28/12/2026 (422 MB, 25 secondi, Postgres 17.12): 37 tabelle con gli stessi conteggi, cinque catene e le
+impostazioni valide. Dopo il ripristino si controlla con `GET /api/verifica`.
 
 ## Il modello in avanti (09/12/2026, fase 1 del piano del live)
 
@@ -795,6 +821,8 @@ Due comandi di `lab/cliente.py`, senza niente di nuovo nel server:
 | `LAB_RUN_TIMEOUT`, `LAB_RUN_MEMORIA_MB` | limiti del processo di una run (1800 s, 6144 MB) |
 | `LAB_BRIDGE_URL`, `LAB_BRIDGE_TOKEN` | il bridge VPS-Mac su Railway e il token del Mac: regole e diario della sentinella; senza, niente sentinella |
 | `LAB_BACKUP_DIR` | la cartella degli export del database; senza, l'export si scarica |
+| `LAB_BACKUP_AUTO_DIR` | la cartella del backup automatico; senza, non si fa |
+| `LAB_BACKUP_AUTO_DOVE`, `LAB_BACKUP_STATO` | come il desk chiama quella cartella; il file con gli esiti |
 | `LAB_PG_CLIENT` | la cartella di `pg_dump` e `pg_restore`, se non sono nel PATH (i test la usano per quelli finti) |
 
 Per generare un token: `python3 -c "import secrets; print(secrets.token_urlsafe(32))"`.
