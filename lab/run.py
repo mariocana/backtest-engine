@@ -28,14 +28,19 @@ Le regole, da misura.py, cli.py e dal perimetro del Lab:
 - un'idea uccisa non si rimisura e non si rigira.
 
 Il lavoratore prende una run alla volta (FOR UPDATE SKIP LOCKED), prepara i CSV da datalake e lancia
-lab.esecutore in un processo senza DATABASE_URL né token. Una run presa e mai finita (riavvio,
-processo ucciso) dopo TIMEOUT_S diventa un errore "interrotta".
+lab.esecutore in un processo senza DATABASE_URL né token.
+
+Run interrotte (28/12/2026): chi esegue una run tiene un lock di sessione di Postgres sul suo numero, che cade quando
+il processo muore. Una run presa, senza esito e senza lock è rimasta a metà: il lavoratore la chiude subito come
+errore "interrotta" (alla partenza, senza aspettare) e la richiede da capo, una volta sola, con gli stessi cancelli
+di ogni richiesta. L'OOS mai: resta segnato e lo richiede chi decide.
 """
 from __future__ import annotations
 
 import datetime as dt
 import hashlib
 import json
+import logging
 import os
 import socket
 import subprocess
@@ -57,6 +62,8 @@ TIPI_GIUDICE = ("oos", "griglia", "ritardo")   # griglia (fase 6) e ritardo mai 
 TIMEOUT_S = int(os.environ.get("LAB_RUN_TIMEOUT", "1800"))
 TIMEOUT_GRIGLIA_S = 4 * TIMEOUT_S        # la griglia (fase 6): fino a 200 punti, circa 10 s l'uno su NQ a 1 minuto
 MEMORIA_MAX = int(os.environ.get("LAB_RUN_MEMORIA_MB", "6144")) * 2**20
+log = logging.getLogger("lab.run")
+BLOCCO_RUN = 0x72756E                     # pg_advisory_lock(BLOCCO_RUN, id): la run ha un processo vivo
 
 
 # ---------------------------------------------------------------- richiesta
@@ -118,7 +125,7 @@ def _parametri(p: dict) -> dict:
 
 
 def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri: dict | None = None,
-           codice_versione: int | None = None, giorno: str | None = None) -> dict:
+           codice_versione: int | None = None, giorno: str | None = None, rilancio_di: int | None = None) -> dict:
     if tipo not in TIPI:
         raise Rifiutata(f"il tipo è uno di {TIPI}")
     permessi = {"mario": TIPI, "agente": TIPI_AGENTE, "giudice": TIPI_GIUDICE}.get(ruolo, ())
@@ -179,7 +186,8 @@ def chiedi(conn: psycopg.Connection, slug: str, tipo: str, ruolo: str, parametri
             (slug, tipo, k["versione"], json.dumps(parametri), imp_tipo, imp_v, ruolo)).fetchone()
         catena.aggiungi(conn, s["catena"], "run", {
             "idea": slug, "run_id": rid, "tipo": tipo, "codice_versione": k["versione"], "codice_sha256": k["sha256"],
-            "parametri": parametri, f"{imp_tipo}_versione": imp_v} | extra)
+            "parametri": parametri, f"{imp_tipo}_versione": imp_v} | extra
+            | ({} if rilancio_di is None else {"rilancio_di": rilancio_di}))
     return leggi(conn, rid)
 
 
@@ -305,22 +313,71 @@ def per_ruolo(r: dict, ruolo: str) -> dict:
 
 # ---------------------------------------------------------------- il lavoratore
 
+def _blocca(conn: psycopg.Connection, run_id: int) -> bool:
+    return conn.execute("SELECT pg_try_advisory_lock(%s, %s)", (BLOCCO_RUN, run_id)).fetchone()[0]
+
+
+def _sblocca(conn: psycopg.Connection, run_id: int) -> None:
+    conn.execute("SELECT pg_advisory_unlock(%s, %s)", (BLOCCO_RUN, run_id))
+
+
 def recupera_interrotte(conn: psycopg.Connection) -> int:
-    """Run prese e mai finite da più di TIMEOUT_S: errore "interrotta" (il lavoratore è morto)."""
-    vecchie = conn.execute(
-        "SELECT p.run_id FROM run_presa p LEFT JOIN run_esito e ON e.run_id = p.run_id "
-        "JOIN run r ON r.id = p.run_id WHERE e.run_id IS NULL AND p.presa_il < now() - make_interval(secs => "
-        "CASE WHEN r.tipo = 'griglia' THEN %s ELSE %s END)", (TIMEOUT_GRIGLIA_S + 60, TIMEOUT_S + 60)).fetchall()
-    for (rid,) in vecchie:
-        _chiudi(conn, rid, {"ok": False, "errore": "interrotta: il lavoratore si è fermato prima della fine"}, None, 0.0, [])
-    return len(vecchie)
+    """Chiude le run prese e mai finite che nessun processo sta eseguendo (riavvio, lavoratore morto) e richiede da
+    capo quelle che si possono rifare da sole (_rilancia). Ritorna quante ne ha chiuse."""
+    orfane = [r for (r,) in conn.execute(
+        "SELECT p.run_id FROM run_presa p LEFT JOIN run_esito e ON e.run_id = p.run_id WHERE e.run_id IS NULL "
+        "ORDER BY p.run_id").fetchall()]
+    chiuse = 0
+    for rid in orfane:
+        if not _blocca(conn, rid):                    # qualcuno la sta eseguendo
+            continue
+        try:
+            with conn.transaction():
+                conn.execute("SELECT 1 FROM run WHERE id = %s FOR UPDATE", (rid,))
+                if conn.execute("SELECT 1 FROM run_esito WHERE run_id = %s", (rid,)).fetchone():
+                    continue                          # finita nel frattempo
+                errore = "interrotta: " + _rilancia(conn, leggi(conn, rid))
+                _chiudi(conn, rid, {"ok": False, "errore": errore}, None, 0.0, [])
+            chiuse += 1
+            log.warning("run %d %s", rid, errore)
+        except Exception:                             # noqa: BLE001 - una run non chiudibile non ferma le altre
+            log.exception("run %d interrotta: non riesco a chiuderla", rid)
+        finally:
+            _sblocca(conn, rid)
+    return chiuse
+
+
+def _rilancia(conn: psycopg.Connection, r: dict) -> str:
+    """Richiede da capo una run interrotta, se si può fare da soli, e dice com'è andata (finisce nel suo errore).
+    Mai l'OOS (si guarda una volta sola: decide chi lo chiede) e una volta sola: una run che fa cadere il Lab lo
+    farebbe a ogni partenza."""
+    if r["tipo"] == "oos":
+        visto = conn.execute("SELECT 1 FROM report WHERE slug = %s AND fase = 'oos' LIMIT 1", (r["slug"],)).fetchone()
+        return "l'OOS non si rifà da solo. " + ("C'è già un report OOS: non si rigira" if visto else
+                                               "Nessun risultato salvato: va richiesto a mano")
+    voce = next((v for v in strategie.eventi(conn, r["slug"]) if v["kind"] == "run" and v["run_id"] == r["id"]), {})
+    if "rilancio_di" in voce:
+        return "era già un rilancio, non la rifaccio da sola: va richiesta a mano"
+    par = dict(r["parametri"])
+    giorno = par.pop("__giorno__", None)
+    try:
+        nuova = chiedi(conn, r["slug"], r["tipo"], r["autore"], par, r["codice_versione"], giorno, rilancio_di=r["id"])
+    except strategie.ErroreStrategia as e:
+        return f"non rifatta: {e}"
+    except Exception as e:                       # noqa: BLE001 - si chiude comunque: la coda non si deve fermare
+        log.exception("run %d: rilancio fallito", r["id"])
+        return f"non rifatta: {type(e).__name__}: {e}"
+    return f"rifatta da sola nella run #{nuova['id']}"
 
 
 def prendi(conn: psycopg.Connection, lavoratore: str) -> int | None:
+    """La prossima run in coda, con il suo lock (da prima che la presa si veda): lo toglie esegui_prossima."""
     with conn.transaction():
         r = conn.execute("SELECT r.id FROM run r WHERE NOT EXISTS (SELECT 1 FROM run_presa p WHERE p.run_id = r.id) "
                          "ORDER BY r.id LIMIT 1 FOR UPDATE OF r SKIP LOCKED").fetchone()
         if r is None:
+            return None
+        if not _blocca(conn, r[0]):
             return None
         conn.execute("INSERT INTO run_presa (run_id, lavoratore) VALUES (%s, %s)", (r[0], lavoratore))
     return r[0]
@@ -466,15 +523,18 @@ def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: 
     r = leggi(conn, run_id)
     s = strategie.strategia(conn, r["slug"])
     rep_ids, errore = [], None if ris.get("ok") else ris.get("errore", "errore")
-    if ris.get("ok") and file_report:
-        try:
-            for nome, dati in file_report:
-                rep_ids.append(strategie.carica_report(conn, r["slug"], r["tipo"], k["doc_versione"], nome, dati,
-                                                       "motore")["id"])
-        except strategie.ErroreStrategia as e:            # es. idea uccisa mentre la run girava
-            errore = f"report non salvato: {e}"
-    esito = "fatta" if errore is None else "errore"
-    with conn.transaction():
+    with conn.transaction():                      # report ed esito insieme: un riavvio non lascia report a metà
+        conn.execute("SELECT 1 FROM run WHERE id = %s FOR UPDATE", (run_id,))
+        if conn.execute("SELECT 1 FROM run_esito WHERE run_id = %s", (run_id,)).fetchone():
+            return leggi(conn, run_id)            # già chiusa: di esiti ce n'è uno solo
+        if ris.get("ok") and file_report:
+            try:
+                for nome, dati in file_report:
+                    rep_ids.append(strategie.carica_report(conn, r["slug"], r["tipo"], k["doc_versione"], nome, dati,
+                                                           "motore")["id"])
+            except strategie.ErroreStrategia as e:            # es. idea uccisa mentre la run girava
+                errore = f"report non salvato: {e}"
+        esito = "fatta" if errore is None else "errore"
         conn.execute(
             "INSERT INTO run_esito (run_id, esito, dal, al, motore_commit, dati, parametri, metriche, report_ids, "
             "errore, durata_s) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)",
@@ -501,7 +561,12 @@ def _chiudi(conn: psycopg.Connection, run_id: int, ris: dict, impronta, durata: 
 
 def esegui_prossima(conn: psycopg.Connection, lavoratore: str = "") -> dict | None:
     rid = prendi(conn, lavoratore or socket.gethostname())
-    return esegui(conn, rid) if rid is not None else None
+    if rid is None:
+        return None
+    try:
+        return esegui(conn, rid)
+    finally:
+        _sblocca(conn, rid)
 
 
 def ciclo(pool, ferma: threading.Event, pausa_s: float = 2.0) -> None:
