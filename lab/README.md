@@ -717,9 +717,12 @@ conti.
   `modello` dell'esecutore), con i parametri di default del codice. Il thread `lab-modello` controlla ogni 10
   minuti l'impronta dei dati di ogni strategia e rifà il giro solo se è cambiata (o se è cambiato il book). A mano:
   `python -m lab.modello [--forza]`.
-- **Il passato non cambia in silenzio:** un trade chiuso nel giro prima che ora manca, è nuovo o ha uscita, lato o
-  punti diversi fa l'esito `cambiato`, con la lista. Il confronto è sui punti: a ogni rollover i contratti continui
-  aggiustati spostano i prezzi, non i punti.
+- **Il passato non cambia in silenzio:** un trade chiuso nel giro prima che ora manca, è nuovo o ha uscita, quantità
+  o punti diversi fa l'esito `cambiato`, con la lista. Il confronto è sui punti: a ogni rollover i contratti continui
+  aggiustati spostano i prezzi, non i punti. La finestra finisce alla mezzanotte di Chicago (nell'orologio della
+  strategia). Il desk (Paperlab, Strategie) rifà il confronto in lettura su tutti i giri segnati, così il cambiamento
+  resta visibile dopo i giri `ok`. Le chiusure provvisorie del vecchio calcolo (posizione notturna chiusa `EOD`
+  all'ultima barra, prima del 28/12/2026) sono elencate a parte e non fanno `cambiato`; i giri salvati non si toccano.
 - **Crudo:** prezzi e punti, senza costi né slippage (li mettono le fasi che confrontano, con il perimetro). La
   posizione ancora aperta all'ultima barra sta nel giro (`aperti`), non tra i trade.
 - **La replica:** il modello dice se il python ha una replica di MultiCharts registrata nel Lab (VaultBreak v8 sì,

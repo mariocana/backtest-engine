@@ -11,9 +11,10 @@ dal giorno in cui è entrata nel book. I suoi trade sono "il modello" contro cui
   processo separato delle run (run.in_processo, tipo "modello"), con i parametri di default del codice.
 - Si rifà solo quando cambiano i dati della strategia (l'impronta del datalake) o il punto di arrivo: lo fa il
   thread del Lab ogni OGNI_S secondi, `python -m lab.modello` a mano.
-- Il passato non cambia in silenzio: un trade chiuso nel giro prima che ora manca o ha uscita, lato o punti
-  diversi fa l'esito "cambiato", con la lista. Con i contratti continui aggiustati i prezzi si spostano a ogni
-  rollover, i punti no: per questo il confronto è sui punti.
+- Il passato non cambia in silenzio: un trade chiuso nel giro prima che ora manca o ha uscita, quantità o punti
+  diversi fa l'esito "cambiato", con la lista (confronta()); storia_cambiati() la rifà in lettura per il desk, anche
+  dopo i giri "ok". Con i contratti continui aggiustati i prezzi si spostano a ogni rollover, i punti no: per questo
+  il confronto è sui punti.
 - `replica` dice se il python ha una replica di MultiCharts registrata nel Lab (lab/python_storico.py). Il python
   di DPB, OBO e Gold pct1 è entrato con lo storico, calibrato fuori dal Lab: il modello lo dice invece di darlo
   per verificato.
@@ -37,6 +38,7 @@ from zoneinfo import ZoneInfo
 
 import psycopg
 
+import dati as barre
 from lab import freschezza, impostazioni, run, strategie
 from lab.strategie import NonTrovata
 
@@ -178,23 +180,96 @@ def _sig(tr: list[dict]) -> list[tuple]:
     return [(t["t_in"][:16], t["lato"], t["qta"], (t["t_out"] or "")[:16], round(_punti(t), 6)) for t in tr]
 
 
-def cambiati(prima: list[dict], ora: list[dict], al_prima: str) -> list[str]:
-    """I trade chiusi fino al giorno del giro prima che ora mancano, sono nuovi o hanno uscita, quantità o punti
-    diversi. Chiave: ora d'ingresso e lato."""
+def taglio(al: str, ore: int = 0) -> str:
+    """Dove finiscono i dati di un giro fino ad `al`, nell'orologio della strategia: la mezzanotte di Chicago dopo
+    `al`, spostata di `ore` (oro: New York, l'1:00)."""
+    fine = dt.datetime.combine(dt.date.fromisoformat(al) + dt.timedelta(days=1), dt.time(0, 0))
+    return (fine + dt.timedelta(hours=ore)).isoformat()[:16]
+
+
+def _lato(t: dict | None) -> dict | None:
+    return None if t is None else {"t_out": t["t_out"], "p_out": t["p_out"], "qta": t["qta"],
+                                   "punti": round(_punti(t), 6)}
+
+
+def confronta(prima: list[dict], ora: list[dict], al_prima: str, ore: int = 0, aperti_prima: list[dict] = (),
+              aperti_ora: list[dict] = (), al_ora: str | None = None) -> list[dict]:
+    """I trade chiusi di un giro che il giro dopo non conferma. Chiave: ora d'ingresso e lato. Una voce per trade:
+    tipo "uscita" (chiuso in tutti e due, con uscita, quantità o punti diversi), "riaperto" (ora è ancora aperto),
+    "sparito", "nuovo" (chiuso dentro i dati del giro di prima e allora assente); prima, dopo; vecchio_difetto.
+
+    Il confronto si fa sulla finestra che i due giri hanno in comune (`al` più basso: chi esce dal book si accorcia),
+    con il taglio nell'orologio della strategia (taglio()). Chi c'era si cerca fra tutti i chiusi e gli aperti di ora:
+    un'uscita spostata oltre la finestra è un'uscita cambiata, non un trade sparito.
+
+    vecchio_difetto: fino al 28/12/2026 una posizione notturna ancora aperta all'ultima barra caricata risultava chiusa
+    "EOD". Si riconosce da lì (EOD sul taglio, poi ancora aperta o uscita più tardi): non è il passato che cambia.
+
+    Non è un cambiamento nemmeno la barra tagliata a metà: un'uscita sul taglio che resta a quell'ora con un altro
+    prezzo (il minuto della mezzanotte appartiene al giorno dopo, e il giro di prima non lo aveva)."""
     chiave = lambda t: (t["t_in"][:16], t["lato"])
     firma = lambda t: (t["t_out"][:16], t["qta"], round(_punti(t), 6))
-    a = {chiave(t): t for t in prima}
-    b = {chiave(t): t for t in ora if t["t_out"][:10] <= al_prima}
+    fine = taglio(min(al_prima, al_ora or al_prima), ore)
+    ultima = (dt.datetime.fromisoformat(fine) - barre.PAUSA).isoformat()[:16]
+    accorciato = al_ora is not None and al_ora < al_prima
+    tutti_prima = {chiave(t) for t in prima}
+    a = {chiave(t): t for t in prima if not (accorciato and t["t_out"][:16] >= fine)}
+    b = {chiave(t): t for t in ora}
+    aperti = {chiave(t) for t in aperti_ora}
+    erano_aperti = {chiave(t) for t in aperti_prima}
     out = []
     for k in sorted(set(a) | set(b)):
-        if k not in b:
-            out.append(f"{k[0]} lato {k[1]:+d}: c'era, ora non c'è")
-        elif k not in a:
-            out.append(f"{k[0]} lato {k[1]:+d}: non c'era, ora c'è")
-        elif firma(a[k]) != firma(b[k]):
-            out.append(f"{k[0]} lato {k[1]:+d}: uscita {a[k]['t_out'][:16]} → {b[k]['t_out'][:16]}, "
-                       f"punti {_punti(a[k]):+.2f} → {_punti(b[k]):+.2f}")
+        x, y = a.get(k), b.get(k)
+        if x is None:
+            if k in tutti_prima or k in erano_aperti or y["t_out"][:16] >= fine:
+                continue
+            tipo = "nuovo"
+        elif y is None:
+            tipo = "riaperto" if k in aperti else "sparito"
+        elif firma(x) == firma(y) or (x["t_out"][:16] >= fine and y["t_out"][:16] == x["t_out"][:16]
+                                      and x["qta"] == y["qta"]):
+            continue
+        else:
+            tipo = "uscita"
+        difetto = (x is not None and x.get("nome_out") == "EOD" and x["t_out"][:16] >= ultima
+                   and (tipo == "riaperto" or (tipo == "uscita" and y["t_out"][:16] > x["t_out"][:16])))
+        out.append({"t_in": (x or y)["t_in"], "lato": k[1], "tipo": tipo, "prima": _lato(x), "dopo": _lato(y),
+                    "vecchio_difetto": difetto})
     return out
+
+
+def _testo(d: dict) -> str:
+    """Una voce di confronta() in una riga, per modello_giro.cambiati."""
+    testa = f"{d['t_in'][:16]} lato {d['lato']:+d}: "
+    a, b = d["prima"], d["dopo"]
+    if d["tipo"] == "sparito":
+        out = "c'era, ora non c'è"
+    elif d["tipo"] == "nuovo":
+        out = "non c'era, ora c'è"
+    elif d["tipo"] == "riaperto":
+        out = f"era chiuso (uscita {a['t_out'][:16]}, punti {a['punti']:+.2f}), ora è ancora aperto"
+    else:
+        out = (f"uscita {a['t_out'][:16]} → {b['t_out'][:16]}, prezzo {a['p_out']:.2f} → {b['p_out']:.2f}, "
+               f"punti {a['punti']:+.2f} → {b['punti']:+.2f}")
+    if d["vecchio_difetto"]:
+        out += " (chiusura provvisoria del vecchio calcolo: non è un cambiamento)"
+    return testa + out
+
+
+def storia_cambiati(conn: psycopg.Connection, mid: int, ore: int = 0) -> list[dict]:
+    """Tutti i trade chiusi che un giro del modello ha cambiato, dal più recente, anche se i giri dopo sono "ok". Si
+    ricalcola dai trade salvati (ogni giro segnato contro il giro buono prima di lui): vale anche per i giri già
+    scritti, che non si toccano. A ogni voce di confronta() si aggiungono giro_id e il (quando è stato visto)."""
+    giri = conn.execute("SELECT id, al, aperti, creato_il, cambiati <> '[]'::jsonb FROM modello_giro "
+                        "WHERE modello_id = %s AND esito <> 'errore' ORDER BY id", (mid,)).fetchall()
+    out = []
+    for prec, (gid, al, aperti, il, segnato) in zip(giri, giri[1:]):
+        if not segnato or prec[1] is None or al is None:
+            continue
+        diff = confronta(trade(conn, prec[0]), trade(conn, gid), prec[1].isoformat(), ore, prec[2], aperti,
+                         al.isoformat())
+        out += [d | {"giro_id": gid, "il": il.isoformat()} for d in diff]
+    return out[::-1]
 
 
 def gira(conn: psycopg.Connection, voce: dict, forza: bool = False, dati: dict | None = None) -> dict:
@@ -251,8 +326,10 @@ def _gira(conn: psycopg.Connection, voce: dict, forza: bool, dati: dict) -> dict
         chiusi = [t for t in ris["trade"] if t["t_out"]]
         buono = _ultimo_giro(conn, mid, solo_buoni=True)
         prima = trade(conn, buono["id"]) if buono else []
-        diff = cambiati(prima, chiusi, buono["al"]) if buono and buono["al"] else []
         aperti = ris.get("aperti", [])
+        diff = confronta(prima, chiusi, buono["al"], k["motore"].get("ore", 0), buono["aperti"], aperti,
+                         ris["al"]) if buono and buono["al"] else []
+        veri = [d for d in diff if not d["vecchio_difetto"]]
         if buono and not diff and buono["al"] == ris["al"] and buono["fino"] == fino and prec["esito"] != "errore" \
                 and _sig(prima) == _sig(chiusi) and _sig(buono["aperti"]) == _sig(aperti):
             _VISTI[mid] = visto                        # dati nuovi (il recente di oggi), stessi trade: niente giro
@@ -260,8 +337,8 @@ def _gira(conn: psycopg.Connection, voce: dict, forza: bool, dati: dict) -> dict
         (gid,) = conn.execute(
             "INSERT INTO modello_giro (modello_id, fino, al, impronta, commit_motore, esito, trade, punti, aperti, "
             "cambiati) VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING id",
-            (mid, fino, ris["al"], json.dumps(impronta), commit, "cambiato" if diff else "ok", len(chiusi),
-             round(sum(_punti(t) for t in chiusi), 6), json.dumps(aperti), json.dumps(diff))
+            (mid, fino, ris["al"], json.dumps(impronta), commit, "cambiato" if veri else "ok", len(chiusi),
+             round(sum(_punti(t) for t in chiusi), 6), json.dumps(aperti), json.dumps([_testo(d) for d in diff]))
         ).fetchone()
         with conn.cursor() as cur:
             cur.executemany(
@@ -270,9 +347,9 @@ def _gira(conn: psycopg.Connection, voce: dict, forza: bool, dati: dict) -> dict
                 [(gid, i + 1, t["lato"], t["qta"], t["t_in"], t["p_in"], t["t_out"], t["p_out"], t.get("nome_out"),
                   _punti(t)) for i, t in enumerate(chiusi)])
     _VISTI[mid] = visto
-    if diff:
-        log.warning("modello %s: %d trade del passato cambiati", slug, len(diff))
-    return {"giro_id": gid, "esito": "cambiato" if diff else "ok", "motivo": None}
+    if veri:
+        log.warning("modello %s: %d trade del passato cambiati", slug, len(veri))
+    return {"giro_id": gid, "esito": "cambiato" if veri else "ok", "motivo": None}
 
 
 def aggiorna(conn: psycopg.Connection, forza: bool = False) -> list[dict]:
@@ -365,6 +442,7 @@ def panchina(conn: psycopg.Connection, tipi: tuple[str, ...] = ("panchina",)) ->
                     "props": nei_book.get(slug, []) if tipo == "book" else [],
                     "costo_micro": costo, "ultimo_trade": tr[-1]["t_out"] if tr else None,
                     "replica": stato_replica(replica(conn, slug, ver)),
+                    "cambiati": storia_cambiati(conn, mid, motore.get("ore", 0)),
                     "vecchio": freschezza.vecchi(mercato, buono and buono["al"], fino=(ult or {}).get("fino")), **m})
     return out
 
