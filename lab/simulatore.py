@@ -8,6 +8,9 @@ come andrebbe il book (book_sim di multicharts) e, se lo chiede, quanto rende il
 - I costi (lab/slippage.py): al report si ridanno i costi che ha già nel profitto e si mette la commissione vera del
   micro della prop (comm_rt, o comm_micro_rt se il micro non c'è, con un avviso) più lo slippage del perimetro in
   vigore per il simbolo, un decimo di quello del contratto intero.
+- Gli avvisi (`affidabilita`): replica MultiCharts non ok, al lancio e oggi, e periodi dei report che non
+  coincidono. Si ricavano leggendo, anche per le simulazioni già fatte; non cambiano il calcolo. Periodi senza
+  nessun giorno in comune: la richiesta è rifiutata.
 
 Gira in background (lo stesso lavoratore delle run, lab/run.py), con le copie identiche dei simulatori in
 lab/giudici/, in un processo a parte. Il risultato resta salvato con la richiesta: si riapre e si confronta.
@@ -16,6 +19,7 @@ scelte sugli stessi dati: il pass rate vero sarà più basso (lo dice book_sim).
 """
 from __future__ import annotations
 
+import datetime as dt
 import hashlib
 import itertools
 import json
@@ -30,7 +34,7 @@ from pathlib import Path
 import psycopg
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from lab import giudice, impostazioni, slippage, strategie
+from lab import giudice, impostazioni, numeri, slippage, strategie
 from lab.strategie import NonTrovata, Rifiutata
 
 SIMULATORI = ("book_sim.py", "audit_stress.py", "funded_sim.py", "rovina_sim.py")
@@ -39,6 +43,7 @@ SOGLIE_FUNDED = (1000.0, 2000.0, 3000.0, 4000.0, 5000.0, 6000.0)
 MAX_COMBINAZIONI = 200
 TIMEOUT_S = 3600
 PRESA_SCADUTA_MIN = 90
+TOLLERANZA_GIORNI = 7          # per MultiCharts il periodo va dal primo all'ultimo trade: qualche giorno non è un buco
 
 
 class Parte(BaseModel):
@@ -176,6 +181,7 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
                                   "slippage_micro_rt": slip, "slippage_tick_per_lato": tick_lato}
         parti.append({"nome": nome, "slug": p.slug, "titolo": s["titolo"], "report_id": rid, "fase": rep["fase"],
                       "nome_file": rep["nome_file"], "micro": p.micro, "costi": costi})
+    _periodi_con_un_giorno_in_comune(conn, parti)
     if r.micro is not None:
         combo = [list(c) for c in r.micro]
         if any(len(c) != len(parti) or min(c) < 0 for c in combo):
@@ -209,6 +215,89 @@ def chiedi(conn: psycopg.Connection, corpo: dict, autore: str) -> dict:
     return leggi(conn, sid)
 
 
+# ---------------------------------------------------------------- quanto ci si può fidare del risultato
+
+def _giorno(d: dt.date) -> str:
+    return d.strftime("%d/%m/%Y")
+
+
+def _periodo(conn: psycopg.Connection, report_id: int) -> tuple[dt.date, dt.date] | None:
+    m = numeri.di_report(conn, report_id)
+    return (dt.date.fromisoformat(m["periodo_dal"]), dt.date.fromisoformat(m["periodo_al"])) if m["n"] else None
+
+
+def _elenco_periodi(periodi: dict) -> str:
+    return "; ".join(f"{n} {_giorno(a)} → {_giorno(b)}" for n, (a, b) in periodi.items())
+
+
+def _periodi_con_un_giorno_in_comune(conn: psycopg.Connection, parti: list[dict]) -> None:
+    periodi = {p["nome"]: x for p in parti if (x := _periodo(conn, p["report_id"]))}
+    if periodi and max(a for a, _ in periodi.values()) > min(b for _, b in periodi.values()):
+        raise Rifiutata(f"i periodi dei report non si sovrappongono: {_elenco_periodi(periodi)}. "
+                        "Scegli report che hanno dei giorni in comune")
+
+
+def avvisi_periodo(periodi: dict, dal: str | None = None, al: str | None = None) -> list[str]:
+    """`periodi`: {nome: (dal, al)}. Dentro la finestra chiesta, i giorni coperti solo da alcune strategie (i pezzi
+    fino a TOLLERANZA_GIORNI non contano)."""
+    da = dt.date.fromisoformat(dal) if dal else dt.date.min
+    fino = dt.date.fromisoformat(al) if al else dt.date.max
+    dentro = {n: (max(a, da), min(b, fino)) for n, (a, b) in periodi.items() if max(a, da) <= min(b, fino)}
+    out = [f"{n}: nessun giorno nella finestra scelta" for n in periodi if n not in dentro]
+    if not dentro:
+        return out
+    uno = dt.timedelta(days=1)
+    tagli = sorted({a for a, _ in dentro.values()} | {b + uno for _, b in dentro.values()})
+    pezzi = []
+    for a, dopo in zip(tagli, tagli[1:]):
+        chi = tuple(n for n, (x, y) in dentro.items() if x <= a and dopo - uno <= y)
+        if pezzi and pezzi[-1][2] == chi:
+            pezzi[-1][1] = dopo - uno
+        else:
+            pezzi.append([a, dopo - uno, chi])
+    parziali = [(a, b, chi) for a, b, chi in pezzi
+                if len(chi) < len(periodi) and (b - a).days + 1 > TOLLERANZA_GIORNI]
+    if not parziali:
+        return out
+    inizio, fine = max(a for a, _ in dentro.values()), min(b for _, b in dentro.values())
+    comune = (f"Tutte insieme dal {_giorno(inizio)} al {_giorno(fine)}" if len(dentro) == len(periodi) and inizio <= fine
+              else "Nessun giorno con tutte le strategie")
+    pezzi = "; ".join(f"dal {_giorno(a)} al {_giorno(b)} {('solo ' + ', '.join(chi)) if chi else 'nessuna'}"
+                      for a, b, chi in parziali)
+    return out + [f"I periodi non coincidono. {comune}. Negli altri giorni il book ha solo una parte delle strategie: {pezzi}."]
+
+
+def _testo_replica(allora: list[str], oggi: list[str], fase: str) -> str | None:
+    if not (allora or oggi):
+        return None
+    f = lambda x: ", ".join(y.upper() for y in x)
+    if allora == oggi:
+        t = f"replica non ok ({f(oggi)})"
+    elif not oggi:
+        t = f"al lancio la replica non era ok ({f(allora)}); oggi è a posto"
+    elif not allora:
+        t = f"oggi la replica non è ok ({f(oggi)}); al lancio non risultava"
+    else:
+        t = f"replica non ok ({f(oggi)}); al lancio era ({f(allora)})"
+    return t + (" · è la fase usata qui" if fase in allora + oggi else "")
+
+
+def affidabilita(conn: psycopg.Connection, richiesta: dict, chiesta_il: dt.datetime) -> dict:
+    """Ricavata da quello che c'è nel Lab: la richiesta salvata non si riscrive. `allora` = le repliche registrate
+    fino al lancio, `oggi` = tutte; conta l'ultima per fase (strategie.stato)."""
+    parti, periodi = [], {}
+    for p in richiesta["strategie"]:
+        ev = strategie.eventi(conn, p["slug"])
+        prima = [e for e in ev if dt.datetime.fromisoformat(e["ts"]) <= chiesta_il]
+        allora, oggi = (strategie.stato(conn, p["slug"], x)["ferma"] for x in (prima, ev))
+        per = _periodo(conn, p["report_id"])
+        if per:
+            periodi[p["nome"]] = per
+        parti.append({"nome": p["nome"], "fase": p["fase"], "dal": per and per[0].isoformat(),
+                      "al": per and per[1].isoformat(), "replica": _testo_replica(allora, oggi, p["fase"])})
+    return {"strategie": parti, "periodi": avvisi_periodo(periodi, richiesta.get("dal"), richiesta.get("al"))}
+
+
 _COLS = ("s.id, s.titolo, s.richiesta, s.prop_eval_versione, s.prop_funded_versione, s.autore, s.chiesta_il, "
          "e.esito, e.risultato, e.errore, e.simulatori, e.durata_s, e.finita_il, "
          "(SELECT max(p.presa_il) FROM simulazione_presa p WHERE p.simulazione_id = s.id)")
@@ -231,7 +320,8 @@ def leggi(conn: psycopg.Connection, sid: int) -> dict:
                      "WHERE s.id = %s", (sid,)).fetchone()
     if r is None:
         raise NonTrovata(f"nessuna simulazione {sid}")
-    return _riga(r)
+    d = _riga(r)
+    return d | {"affidabilita": affidabilita(conn, d["richiesta"], r[6])}
 
 
 def elenco(conn: psycopg.Connection, limite: int = 100) -> list[dict]:

@@ -12,6 +12,8 @@ import psycopg
 
 import misura
 
+from lab import impostazioni
+
 _CACHE: dict[int, dict] = {}
 
 
@@ -57,9 +59,53 @@ def calcola(trade: list[tuple]) -> dict:
     }
 
 
+def _data_iso(v) -> dt.date | None:
+    try:
+        return dt.date.fromisoformat(str(v).strip()[:10])
+    except ValueError:
+        return None
+
+
+def _data_el(v) -> dt.date | None:
+    """TradeStartEL / TradeEndEL (1AAMMGG). Vuoto o 0: non dichiarata."""
+    try:
+        n = int(float(v))
+        return dt.date(1900 + n // 10000, (n // 100) % 100, n % 100)
+    except (TypeError, ValueError, OverflowError):
+        return None
+
+
+def periodo(settings: dict, dal_trade: str, al_trade: str, esportato: dt.date | None = None) -> tuple[str, str]:
+    """Il periodo che il report copre. Il motore lo dichiara (riga Finestra). MultiCharts no: Start Date ed End Date
+    sono il primo e l'ultimo trade, e TradeStartEL / TradeEndEL valgono solo se i dati ci arrivano (entro 31 giorni,
+    come in check_report), mai oltre il giorno dell'export. Senza niente: primo e ultimo trade."""
+    if "->" in (finestra := str(settings.get("Finestra") or "")):
+        a, b = (_data_iso(x) for x in finestra.split("->", 1))
+        if a and b:
+            return a.isoformat(), b.isoformat()
+    primo = _data_iso(settings.get("Start Date")) or dt.date.fromisoformat(dal_trade)
+    ultimo = _data_iso(settings.get("End Date")) or dt.date.fromisoformat(al_trade)
+    inizio, fine = _data_el(settings.get("TradeStartEL")), _data_el(settings.get("TradeEndEL"))
+    if inizio and (primo - inizio).days <= 31:
+        primo = inizio
+    if fine and (fine - ultimo).days <= 31:
+        ultimo = min(fine, esportato) if esportato else fine        # dopo l'export non ci sono dati
+    return primo.isoformat(), ultimo.isoformat()
+
+
 def di_report(conn: psycopg.Connection, report_id: int) -> dict:
+    """I numeri e il periodo coperto (periodo_dal, periodo_al) di un report."""
     if report_id not in _CACHE:
         rows = conn.execute("SELECT t_in, t_out, profitto FROM trade WHERE report_id = %s ORDER BY n",
                             (report_id,)).fetchall()
-        _CACHE[report_id] = calcola(rows)
+        m = calcola(rows)
+        if rows:
+            fase, settings, esportato = conn.execute("SELECT fase, settings, export_time FROM report WHERE id = %s",
+                                                     (report_id,)).fetchone()
+            m["periodo_dal"], m["periodo_al"] = periodo(settings, m["dal"], m["al"], esportato and esportato.date())
+            pipe = impostazioni.ultima(conn, "pipeline") if fase == "is" else None
+            if pipe:          # un IS finisce prima dell'OOS, anche se il grafico va oltre
+                oos = impostazioni.modello(conn, "pipeline", pipe["versione"]).finestre.oos_dal
+                m["periodo_al"] = min(m["periodo_al"], (oos - dt.timedelta(days=1)).isoformat())
+        _CACHE[report_id] = m
     return _CACHE[report_id]

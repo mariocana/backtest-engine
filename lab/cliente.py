@@ -106,6 +106,59 @@ class Errore(Exception):
     pass
 
 
+# ---------------------------------------------------------------- lo S1 nascosto
+
+# Lo S1 gira sugli ultimi giorni, che sono OOS: con il ruolo mario il client non mostra netto, PF, t, win rate né i
+# P&L dei trade. Solo a video: il Lab, i file e il ruolo giudice (che lo giudica) non cambiano.
+S1_NUMERI = ("n", "trade_al_giorno", "dal", "al", "periodo_dal", "periodo_al", "report_id")
+S1_NASCOSTO = "risultati dello S1 nascosti (gira su giorni che sono OOS)"
+
+
+def _output_s1(testo: str) -> str:
+    """Dell'output del giudizio restano i preliminari e i controlli della meccanica, senza MISURE e punti."""
+    misure, stage = testo.find("\nMISURE"), testo.find("STAGE 1")
+    if misure < 0 or stage < 0:
+        return S1_NASCOSTO
+    controlli = [re.sub(r"\s+punti:.*$", "", r) for r in testo[stage:].split("\n")
+                 if "(uno stop o un target" not in r and "il valore e' lo stop" not in r]
+    return testo[:misure] + f"\n\n{S1_NASCOSTO}\n\n" + "\n".join(controlli)
+
+
+def _solo(d, chiavi):
+    return {k: v for k, v in d.items() if k in chiavi} if isinstance(d, dict) else d
+
+
+def senza_s1(d):
+    """Una risposta del Lab senza i risultati dello S1: run (`tipo`), report, giudizi e repliche (`fase`), e i
+    numeri per fase delle strategie (`numeri.s1`)."""
+    if isinstance(d, list):
+        return [senza_s1(x) for x in d]
+    if not isinstance(d, dict):
+        return d
+    out = {k: senza_s1(v) for k, v in d.items()}
+    if isinstance(out.get("numeri"), dict) and "s1" in out["numeri"]:
+        out["numeri"] = out["numeri"] | {"s1": _solo(out["numeri"]["s1"], S1_NUMERI)}
+    if out.get("tipo") == "s1" and out.get("metriche"):
+        out["metriche"] = _solo(out["metriche"], ("trade",))
+    if out.get("fase") != "s1":
+        return out
+    for k in ("netto", "quota", "scarto"):
+        out.pop(k, None)
+    if isinstance(out.get("trade"), list):
+        del out["trade"]
+    if "numeri" in out:                                   # la riga di un report, nel dettaglio della strategia
+        out["numeri"] = _solo(out["numeri"], S1_NUMERI)
+    if "metriche" in out:
+        out["metriche"] = _solo(out["metriche"], ("n",))
+    if out.get("output"):
+        out["output"] = _output_s1(out["output"])
+    if out.get("testo"):                                  # la replica: resta quanti trade coincidono e l'esito
+        out["testo"] = "\n".join(r for r in out["testo"].split("\n") if "punti netti" not in r)
+    if out.get("nota"):
+        out["nota"] = "nota nascosta (può contenere risultati dello S1)"
+    return out
+
+
 # ---------------------------------------------------------------- HTTP
 
 def _chiama(a, metodo: str, percorso: str, corpo=None, dati: bytes | None = None, grezzo: bool = False):
@@ -122,7 +175,10 @@ def _chiama(a, metodo: str, percorso: str, corpo=None, dati: bytes | None = None
     try:
         with urllib.request.urlopen(urllib.request.Request(url, data=body, method=metodo, headers=h), timeout=600) as r:
             b = r.read()
-            return b if grezzo else json.loads(b)
+            if grezzo:
+                return b
+            d = json.loads(b)
+            return senza_s1(d) if a.ruolo == "mario" else d
     except urllib.error.HTTPError as e:
         try:
             d = json.loads(e.read()).get("detail")
@@ -161,6 +217,8 @@ def _num(m, tr_g: bool = False) -> str:
 def _numeri_report(m) -> str:
     if not m or not m.get("n"):
         return "nessun trade"
+    if "netto" not in m:                                   # lo S1 (senza_s1)
+        return f"N {m['n']} · {m['dal']} → {m['al']} · {S1_NASCOSTO}"
     f = lambda x, d=2: "—" if x is None else f"{x:,.{d}f}"
     anni = " ".join(f"{a}:{v:+,.0f}" for a, v in m["anni"].items())
     return (f"N {m['n']} · {f(m['trade_al_giorno'])}/g · PF {f(m['pf'])} · WIN {m['win']:.1%} · R:R {f(m['rr'])} · "
@@ -363,6 +421,8 @@ def _run_testo(r):
         if k == "troncamento":
             continue
         t.append(f"  {k:30} {json.dumps(v, ensure_ascii=False) if isinstance(v, (dict, list)) else v}")
+    if r.get("tipo") == "s1" and m and "netto" not in m:
+        t.append("  " + S1_NASCOSTO)
     if r.get("tipo") == "meccanica" and r.get("stato") == "fatta" and "giorno" not in m:
         t.append("  " + _troncamento_testo(m.get("troncamento")))
     if r.get("report_ids"):
@@ -767,7 +827,14 @@ def _tab_simulazione(d) -> str:
     t = [f"SIMULAZIONE #{d['id']} {d['titolo']} · {d['stato']}"
          + (f" · {d['durata_s']:.0f} s" if d.get("durata_s") else "")]
     ric = d["richiesta"]
-    t += [f"  {p['nome']}: {p['nome_file']} ({p['fase']})" for p in ric["strategie"]]
+    aff = d.get("affidabilita") or {}                      # un Lab non ancora ricostruito non la manda
+    per = {x["nome"]: x for x in aff.get("strategie", [])}
+    for p in ric["strategie"]:
+        x = per.get(p["nome"]) or {}
+        t.append(f"  {p['nome']}: {p['nome_file']} ({p['fase']})"
+                 + (f" · periodo {x['dal']} → {x['al']}" if x.get("dal") else ""))
+    t += [f"  REPLICA NON OK · {x['nome']}: {x['replica']}" for x in per.values() if x.get("replica")]
+    t += [f"  PERIODI: {x}" for x in aff.get("periodi", [])]
     t += [f"  AVVISO: {x}" for x in ric.get("avvisi", [])]
     if d["stato"] == "errore":
         return "\n".join(t + [d.get("errore") or ""])
