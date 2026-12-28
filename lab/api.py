@@ -502,8 +502,12 @@ def strategia_dettaglio(r: Ruolo, c: Conn, slug: str):
     sorelle = [x for x, rr in rad.items() if rr == ver["strategia"]]
     ver["versioni"] = sorted(({"slug": x, "nome": strategie.versione_di(c, x, rad=rad)["nome"]} for x in sorelle),
                              key=lambda v: (v["slug"] != ver["strategia"], v["slug"]))
-    return s | strategie.stato(c, slug, ev) | ind | {"numeri": num, "versione": ver} | {
-        "cronologia": [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]}
+    cronologia = [per_ruolo(e, r) | {"catena": e["catena"]} for e in ev]
+    if auth.vede_numeri(r):                                 # accanto a «sopra i minimi», quanti tentativi nel mese
+        for e in cronologia:
+            if e["kind"] == "measure":
+                e["nel_mese"] = run.misurate_e_passate(c, e["catena"], e["ts"][:7])
+    return s | strategie.stato(c, slug, ev) | ind | {"numeri": num, "versione": ver} | {"cronologia": cronologia}
 
 
 class Scheda(BaseModel):
@@ -919,7 +923,8 @@ def run_elenco(r: Ruolo, c: Conn, slug: str):
 
 @app.get("/api/run/{run_id}")
 def run_leggi(r: Ruolo, c: Conn, run_id: int):
-    return run.per_ruolo(_esegui(run.leggi, c, run_id), r)
+    x = _esegui(run.leggi, c, run_id)
+    return run.per_ruolo(run.con_la_misura(c, x) if auth.vede_numeri(r) else x, r)
 
 
 # ---------------------------------------------------------------- i cancelli (lab/cancelli.py)

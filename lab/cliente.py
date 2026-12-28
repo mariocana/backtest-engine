@@ -292,9 +292,13 @@ def c_mostra(a):
                     "i verdetti sono di lab.py; un nuovo tentativo è un'idea nuova con --madre")
     if d["report"] is not None:
         t.append(f"  report: {rep or '—'}")
+    misura = next((e for e in reversed(d["cronologia"]) if e["kind"] == "measure"), None)
+    if misura and ("sopra_per" in misura or "sotto_soglia" in misura):
+        t.append(f"  misura del {misura['ts'][:10]}:")
+        t += ["  " + x for x in _soglie_righe(misura)]
     t.append("  cronologia:")
     for e in d["cronologia"][-15:]:
-        info = {k: v for k, v in e.items() if k not in ("seq", "ts", "kind", "catena", "idea", "hash", "prev", "importato")}
+        info = {k: v for k, v in e.items() if k not in ("seq", "ts", "kind", "catena", "idea", "hash", "prev", "importato", "nel_mese")}
         t.append(f"    {e['ts'][:16]} {e['kind']:12} {json.dumps(info, ensure_ascii=False)[:150]}")
     _stampa(a, d, "\n".join(t))
 
@@ -407,6 +411,27 @@ def _ritardo_righe(m):
             f"chiesta {i['segnale']}"]
 
 
+MESI = ("gennaio", "febbraio", "marzo", "aprile", "maggio", "giugno", "luglio", "agosto", "settembre", "ottobre",
+        "novembre", "dicembre")
+
+
+def _soglie_righe(x):
+    """«sopra i minimi» con accanto quanti tentativi nello stesso mese (x: la voce measure, o `misura` di una run).
+    Un Lab non ancora ricostruito non manda il conto."""
+    sopra = x.get("sopra_per")
+    if sopra is None and x.get("sotto_soglia") is None:
+        return []
+    ok = bool(sopra) if sopra is not None else not x["sotto_soglia"]
+    t = [(f"  sopra i minimi di: {', '.join(sopra)}" if sopra else "  sopra soglia") if ok
+         else "  sotto i minimi: " + "; ".join(x.get("sotto_soglia") or [])]
+    n = x.get("nel_mese")
+    if n:
+        anno, mese = n["mese"].split("-")
+        t.append(f"  a {MESI[int(mese) - 1]} {anno}: idee misurate {n['provate']}, sopra i minimi {n['passate']} "
+                 "(con tanti tentativi qualcuna passa per caso; solo informazione)")
+    return t
+
+
 def _run_testo(r):
     t = [f"run {r['id']} {r['tipo']} di {r['slug']}: {r['stato']}" + (f" ({r['dal']} -> {r['al']})" if r.get("dal") else "")]
     if r.get("errore"):
@@ -425,6 +450,7 @@ def _run_testo(r):
         t.append("  " + S1_NASCOSTO)
     if r.get("tipo") == "meccanica" and r.get("stato") == "fatta" and "giorno" not in m:
         t.append("  " + _troncamento_testo(m.get("troncamento")))
+    t += _soglie_righe(r.get("misura") or {})
     if r.get("report_ids"):
         t.append(f"  report: {', '.join('#' + str(x) for x in r['report_ids'])}")
     return "\n".join(t)

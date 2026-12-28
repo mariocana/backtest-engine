@@ -77,6 +77,35 @@ def idee_misurate_nel_mese(conn: psycopg.Connection, catena_: str, mese: str) ->
     return {i: ts for i, ts in prima.items() if _mese(ts) == mese}
 
 
+def misurate_e_passate(conn: psycopg.Connection, catena_: str, mese: str) -> dict:
+    """Quanti tentativi ci sono stati in un mese, per leggere accanto a un «sopra i minimi» (28/12/2026). Solo
+    informazione: nessuna soglia la usa.
+
+    provate: le idee di quella catena con almeno una misura finita (voce `measure`) nel mese "AAAA-MM" (UTC). Ogni
+    slug conta una volta, anche se misurato più volte; una variante è un'idea a sé; una run di misura in errore non
+    conta. passate: fra quelle, le idee con almeno una misura del mese sopra i minimi di almeno una destinazione,
+    ognuna con il perimetro del suo giorno."""
+    passate: dict[str, bool] = {}
+    for (raw,) in conn.execute("SELECT raw FROM evento WHERE catena = %s AND kind = 'measure' AND idea IS NOT NULL "
+                               "ORDER BY seq", (catena_,)):
+        v = json.loads(raw)
+        if _mese(v["ts"]) == mese:
+            sopra = bool(v["sopra_per"]) if "sopra_per" in v else not v.get("sotto_soglia")
+            passate[v["idea"]] = passate.get(v["idea"], False) or sopra
+    return {"mese": mese, "provate": len(passate), "passate": sum(passate.values())}
+
+
+def con_la_misura(conn: psycopg.Connection, r: dict) -> dict:
+    """Una run di misura finita, con l'esito sulle soglie (la sua voce `measure`) e i tentativi del suo mese."""
+    if r["tipo"] != "misura" or r["stato"] != "fatta":
+        return r
+    for e in reversed(strategie.eventi(conn, r["slug"])):
+        if e.get("kind") == "measure" and e.get("run_id") == r["id"]:
+            return r | {"misura": {"sopra_per": e.get("sopra_per"), "sotto_soglia": e.get("sotto_soglia"),
+                                   "nel_mese": misurate_e_passate(conn, e["catena"], _mese(e["ts"]))}}
+    return r
+
+
 def _parametri(p: dict) -> dict:
     if not isinstance(p, dict):
         raise Rifiutata("parametri: un oggetto nome -> valore")

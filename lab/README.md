@@ -288,6 +288,14 @@ in vigore, vedi «Le destinazioni»; la fase `book` dei giudizi è stata tolta.)
   dell'OOS) passa dallo stesso cancello quando non c'è ancora un report OOS né l'OOS del motore.
 - Un rifiuto non lascia righe, non occupa posti nel tetto e non è uno sguardo.
 
+**Quante idee provate** (28/12/2026). Accanto a «sopra i minimi» (scheda della strategia nel desk; `mostra`,
+`run --attendi` e `run-leggi` nel client) ci sono, per il mese di quella misura, le idee misurate e quante sono
+passate. Misurate: le idee della stessa catena con almeno una misura finita (voce `measure`) nel mese (UTC); ogni
+slug conta una volta anche se rimisurato, una variante è un'idea a sé, una run di misura in errore non conta (il
+tetto mensile invece conta le richieste). Passate: fra quelle, chi ha almeno una misura del mese sopra i minimi di
+almeno una destinazione, con il perimetro di quel giorno. È solo informazione (con tanti tentativi qualcuna passa
+per caso): nessuna soglia cambia. Il conto si fa in lettura, `lab/run.misurate_e_passate`; lo vede chi vede i numeri.
+
 **L'OOS dal motore** (`run` di tipo `oos`):
 - è il passo di pipeline: solo dopo l'IS passato, una volta sola. Il server rifiuta la run se:
   - c'è già un OOS giudicato;
