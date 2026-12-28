@@ -278,6 +278,36 @@ def test_la_replica_dopo_l_oos_del_motore_non_chiede_revisione(lab):  # noqa: F8
     st.carica_report(lab, "prova_run", "oos", k["doc_versione"], "replica.xlsx", xlsx(trade, export=ora), "mario")
 
 
+def test_un_report_book_non_apre_l_oos_senza_revisione(lab):  # noqa: F811
+    """Il report book ha solo trade dell'OOS: stesso cancello del report OOS (28/12/2026)."""
+    k = _spec(lab)
+    ora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    trade = [(dt.datetime(2025, 2, 3, 9, 30), 1.0, dt.datetime(2025, 2, 3, 10, 0), 2.0, 20.0)]
+    carica = lambda fase, nome: st.carica_report(lab, "prova_run", fase, k["doc_versione"], nome,
+                                                 xlsx(trade, export=ora + dt.timedelta(seconds=len(nome))), "mario")
+    with pytest.raises(st.Rifiutata, match="report book rifiutato: manca la revisione critica"):
+        carica("book", "book.xlsx")
+    aiuti.revisione(lab, "prova_run", errori=1)
+    with pytest.raises(st.Rifiutata, match="errori dimostrati aperti"):
+        carica("book", "book.xlsx")
+    assert lab.execute("SELECT count(*) FROM report").fetchone()[0] == 0
+    aiuti.revisione(lab, "prova_run")
+    assert carica("book", "book.xlsx")["fase"] == "book"
+
+
+def test_un_report_book_dopo_l_oos_non_chiede_revisione(lab):  # noqa: F811
+    """A OOS già aperto (report OOS caricato) il book non apre niente."""
+    k = _spec(lab)
+    ora = dt.datetime.now(dt.timezone.utc).replace(tzinfo=None)
+    trade = [(dt.datetime(2025, 2, 3, 9, 30), 1.0, dt.datetime(2025, 2, 3, 10, 0), 2.0, 20.0)]
+    aiuti.revisione(lab, "prova_run")
+    st.carica_report(lab, "prova_run", "oos", k["doc_versione"], "oos.xlsx", xlsx(trade, export=ora), "mario")
+    aiuti.revisione(lab, "prova_run", errori=1)
+    r = st.carica_report(lab, "prova_run", "book", k["doc_versione"], "book.xlsx",
+                         xlsx(trade, export=ora + dt.timedelta(seconds=5)), "mario")
+    assert r["fase"] == "book"
+
+
 # ---------------------------------------------------------------- ruoli, API, client
 
 def test_i_ruoli_dal_client(lab_url, tmp_path, monkeypatch):  # noqa: F811

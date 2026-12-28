@@ -14,7 +14,8 @@
    quel codice con gli stessi parametri (l'IS valido di un codice vecchio non basta) e l'ultima revisione di quel
    codice e di quella SPEC senza errori dimostrati aperti. Il report OOS di MultiCharts vuole la stessa revisione
    (anche sull'EasyLanguage in vigore) quando è lui ad aprire l'OOS; dopo l'OOS del motore è una replica e non
-   chiede niente. I verdetti non cambiano.
+   chiede niente. Lo stesso per il report `book`, che ha solo trade dell'OOS: senza un report OOS già caricato (o
+   l'OOS del motore) è lui ad aprirlo. I verdetti non cambiano.
 """
 from __future__ import annotations
 
@@ -237,12 +238,17 @@ def oos_visto_dal_motore(conn: psycopg.Connection, slug: str) -> bool:
         (slug, slug)).fetchone() is not None
 
 
-def oos_multicharts(conn: psycopg.Connection, slug: str, spec_versione: int) -> None:
-    """Il report OOS caricato a mano quando è lui che apre l'OOS."""
+def oos_caricato(conn: psycopg.Connection, slug: str) -> bool:
+    """C'è già un report OOS: l'OOS è aperto."""
+    return conn.execute("SELECT 1 FROM report WHERE slug = %s AND fase = 'oos' LIMIT 1", (slug,)).fetchone() is not None
+
+
+def oos_multicharts(conn: psycopg.Connection, slug: str, spec_versione: int, fase: str = "oos") -> None:
+    """Il report OOS (o book: i suoi trade sono tutti nell'OOS) caricato a mano quando è lui che apre l'OOS."""
     from lab import verdetti
     if oos_visto_dal_motore(conn, slug):
         return
-    cosa = "report OOS rifiutato"
+    cosa = f"report {fase.upper() if fase == 'oos' else fase} rifiutato"
     spec = _spec_in_vigore(conn, slug)
     if spec_versione != spec:
         raise Rifiutata(f"{cosa}: è sulla SPEC v{spec_versione}, in vigore c'è la v{spec}")

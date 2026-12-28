@@ -284,7 +284,8 @@ in vigore, vedi «Le destinazioni»; la fase `book` dei giudizi è stata tolta.)
 - **Revisione critica.** La run OOS vuole il codice e la SPEC in vigore, una run `is` fatta su quel codice con gli
   stessi parametri, e l'ultima revisione registrata (`revisione-registra`) senza errori dimostrati aperti; si
   ricontrolla quando la run parte dalla coda. Il report OOS di MultiCharts la vuole (anche sull'EasyLanguage) se è
-  lui ad aprire l'OOS, non quando replica quello del motore.
+  lui ad aprire l'OOS, non quando replica quello del motore. Il report `book` (solo trade
+  dell'OOS) passa dallo stesso cancello quando non c'è ancora un report OOS né l'OOS del motore.
 - Un rifiuto non lascia righe, non occupa posti nel tetto e non è uno sguardo.
 
 **L'OOS dal motore** (`run` di tipo `oos`):
