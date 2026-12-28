@@ -2,9 +2,8 @@
 
 Scritto il 02/12/2026. **Si parte quando Mario compra la prop**: la fase 0b ha bisogno di un conto vero (o demo)
 Rithmic. La fase 0a (lo scambio dei dati, aggiunta il 05/12/2026) no: le serve solo il VPS con MultiCharts. Fonte
-delle funzioni da ricostruire: `~/Desktop/desk2.0/ANALISI-PROGRAMMI.md` (Lab Terminal, BSS Desk, FABLE, hub), con i
-fotogrammi in `riferimenti/`. Aggiunto l'08/12/2026 quello che serviva dal video "How to scale a $500k Funded"
-(il Prop Desk del corso, trascrizione in `riferimenti/trascrizioni/scale_500k_funded.txt`): nelle fasi 3 e 5b.
+delle funzioni da ricostruire: i programmi visti nei video (Lab Terminal, BSS Desk, FABLE, hub). Aggiunto
+l'08/12/2026 quello che serviva dal video "How to scale a $500k Funded" (il Prop Desk del corso): nelle fasi 3 e 5b.
 
 Già fatto (fino al punto 8, 02/12/2026): Lab con catena, versioni, verdetti s1/IS/OOS e storico; simulatore delle
 prop; book, prova d'ingresso e gate marginale; conti nel Lab; `live-sentinel` (connettore MultiCharts, sentinella,

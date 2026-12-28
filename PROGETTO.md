@@ -2,7 +2,7 @@
 
 Il registro di ricerca e il backtester del laboratorio diventano **un servizio solo su Railway, con Postgres**.
 È `backtest-engine` esteso con API, worker e DB: motore e Lab vivono nello stesso processo e nello stesso repo,
-come nello schema di Mario del 29/11/2026 (`desk2.0/Senza titolo-2026-11-29-1414.png`).
+come nello schema di Mario del 29/11/2026.
 
 ```
 mario-desk (fe) ──▶ lab (= backtest-engine + API) ──▶ Postgres
