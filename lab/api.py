@@ -111,6 +111,7 @@ Fase 5b (mario e giudice):
     POST /api/strategie/{slug}/run {tipo: "oos"}              l'OOS dal motore: dopo l'IS passato, una volta sola
     (la verifica prop con un book scritto a mano non c'è più dal 02/12/2026: è la prova d'ingresso, /api/destinazioni)
     POST /api/giudizi/{id}/replica {report_mc_id}             il report MC che replica un giudizio del motore
+    POST /api/strategie/{slug}/replica-python                 la replica sul python che c'è già (storico); esito dal Lab
 
 Si avvia con:  DATABASE_URL=... LAB_TOKEN_MARIO=... uvicorn lab.api:app
 Le migrazioni si applicano all'avvio.
@@ -133,7 +134,7 @@ from starlette.background import BackgroundTask
 from psycopg_pool import ConnectionPool
 from pydantic import BaseModel, ConfigDict, Field
 
-from lab import auth, book, cancelli, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, regole, trade_reali, robustezza, run, simulatore, slippage, strategie, verdetti, verifica_book
+from lab import auth, book, cancelli, catena, conti, dal_vivo, db, sentinella, esporta, esporta_db, impostazioni, ingressi, modello, numeri, paperlab, python_storico, regole, trade_reali, robustezza, run, simulatore, slippage, strategie, verdetti, verifica_book
 from lab.schemi import SUPERATI, TIPI
 
 # Cosa vede un agente di un evento: chi, quando, cosa, di quale idea. Mai metriche, motivi o
@@ -988,6 +989,12 @@ def giudizio_nuovo(r: Giudica, c: Conn, slug: str, body: NuovoGiudizio):
 @app.post("/api/giudizi/{giudizio_id}/replica", status_code=201)
 def giudizio_replica(r: Giudica, c: Conn, giudizio_id: int, body: Replica):
     return _esegui(verdetti.replica, c, giudizio_id, body.report_mc_id, r)
+
+
+@app.post("/api/strategie/{slug}/replica-python", status_code=201)
+def replica_python(r: Giudica, c: Conn, slug: str):
+    # senza corpo di proposito: l'esito lo calcola il Lab dai report, chi chiede non lo può dire
+    return _esegui(python_storico.registra_replica, c, slug, r)
 
 
 @app.get("/api/strategie/{slug}/giudizi")

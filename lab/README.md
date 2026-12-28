@@ -735,7 +735,11 @@ conti.
 - **Crudo:** prezzi e punti, senza costi né slippage (li mettono le fasi che confrontano, con il perimetro). La
   posizione ancora aperta all'ultima barra sta nel giro (`aperti`), non tra i trade.
 - **La replica:** il modello dice se il python ha una replica di MultiCharts registrata nel Lab (VaultBreak v8 sì,
-  con `lab.python_storico`); DPB, OBO e Gold pct1 hanno il python dello storico, calibrato fuori dal Lab.
+  con `lab.python_storico`). Sul python che c'è già si registra dopo con `cliente.py replica-python <slug>` (ruolo
+  mario o giudice): il Lab gira il motore contro i report MC IS e OOS rappresentativi e scrive una voce
+  `replica_python` con esito, autore e ora, senza versione né modello nuovi e senza toccare verdetti o passi.
+- **Tornare indietro col python dello storico:** `python -m lab.python_storico <slug> --torna-a <versione>` rimette
+  in vigore il testo di una versione già entrata (come versione nuova: la storia non si cancella).
 - **VaultBreak v8:** nel Lab è intraday e il motore chiude a fine sessione; in MultiCharts tiene la posizione nei
   festivi a sessione corta (circa 8 trade su 1.607 nel backtest). Nelle fasi 2 e 3 sono differenze note.
 - API: `GET /api/modello` (ogni modello con l'ultimo giro), `GET /api/modello/giro/{id}/trade`. Sola aggiunta.

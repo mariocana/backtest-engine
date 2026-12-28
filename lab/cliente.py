@@ -57,6 +57,7 @@ Comandi (al posto di `ricerca ...` e del vecchio `lab.py` di multicharts):
   verbale <giudizio_id> [--esito invalido|sospeso|bug] [--nota TESTO]   l'esito è quello dello script
   giudizi <slug>                                    i giudizi con i verdetti
   replica <giudizio_id> <report_mc_id>              il report MC che replica un giudizio del motore
+  replica-python <slug>                             la replica sul python che c'è già (storico); gira il motore
   uccidi <slug> --passo critic|measure|user --motivo TESTO
   annota <slug|-> <testo>                           il diario (lab.py annota); - = log generale
   impostazione <tipo> [--versione N] [--chiave PROP]   perimetro, pipeline, verifica_prop, verifica_live, prop_eval,
@@ -839,6 +840,16 @@ def c_replica(a):
     _stampa(a, r, r["testo"])
 
 
+def c_replica_python(a):
+    r = post(a, f"/strategie/{q(a.slug)}/replica-python", {})
+    righe = [f"{a.slug}: replica del python v{r['versione']} registrata: {r['esito'].upper()}"]
+    righe += [f"  {x['fase'].upper()} {x['nome_file']}: {100 * x['quota']:.1f}% dei trade di MC "
+              f"({x['in_comune']}/{x['trade_mc']}, il motore ne fa {x['trade_motore']}), scarto "
+              + (f"{100 * x['scarto']:+.2f}%" if x["scarto"] is not None else "non calcolabile")
+              + ("" if x["ok"] else "  NON OK") for x in r["report"]]
+    _stampa(a, r, "\n".join(righe))
+
+
 def c_uccidi(a):
     r = post(a, f"/strategie/{q(a.slug)}/uccidi", {"passo": a.passo, "motivo": a.motivo})
     _stampa(a, r, f"{a.slug}: chiusa al passo {r['uccisa']['passo']}")
@@ -1128,6 +1139,7 @@ def parser() -> argparse.ArgumentParser:
     cmd("verbale", c_verbale, A("id", type=int), A("--esito"), A("--nota"))
     cmd("giudizi", c_giudizi, A("slug"))
     cmd("replica", c_replica, A("id", type=int), A("report_mc_id", type=int))
+    cmd("replica-python", c_replica_python, A("slug"))
     cmd("uccidi", c_uccidi, A("slug"), A("--passo", required=True, choices=["critic", "measure", "user"]), A("--motivo", required=True))
     cmd("annota", c_annota, A("slug"), A("testo"))
     cmd("simula", c_simula, A("--strat", action="append", required=True), A("--micro"), A("--prop"), A("--dal"),

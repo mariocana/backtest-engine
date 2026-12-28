@@ -15,9 +15,9 @@ dal giorno in cui è entrata nel book. I suoi trade sono "il modello" contro cui
   diversi fa l'esito "cambiato", con la lista (confronta()); storia_cambiati() la rifà in lettura per il desk, anche
   dopo i giri "ok". Con i contratti continui aggiustati i prezzi si spostano a ogni rollover, i punti no: per questo
   il confronto è sui punti.
-- `replica` dice se il python ha una replica di MultiCharts registrata nel Lab (lab/python_storico.py). Il python
-  di DPB, OBO e Gold pct1 è entrato con lo storico, calibrato fuori dal Lab: il modello lo dice invece di darlo
-  per verificato.
+- `replica` dice se il python ha una replica di MultiCharts registrata nel Lab (lab/python_storico.py): con il
+  codice, o dopo sul python che c'era già (registra_replica). Senza, il modello lo dice invece di darlo per
+  verificato.
 - **La panchina** (14/12/2026, migrazione 022): ogni altra strategia con il Python nel motore, uccise comprese, ha
   un modello di tipo "panchina", solo per vedere che fa. Parte dal giorno dopo la sua entrata in panchina (solo
   giorni nuovi, come i genomi del Paperlab: per le strategie mai arrivate all'OOS, partire prima sarebbe fare il loro
@@ -124,9 +124,10 @@ def voci_panchina(conn: psycopg.Connection, book: list[dict] | None = None) -> l
 
 
 def replica(conn: psycopg.Connection, slug: str, versione: int) -> dict:
+    """L'ultima replica registrata per quella versione del python: con il codice, o dopo ("replica_python")."""
     for e in reversed(strategie.eventi(conn, slug)):
-        if e.get("kind") == "codice" and e.get("linguaggio") == "python" and e.get("versione") == versione \
-                and e.get("replica"):
+        di_codice = e.get("kind") == "codice" and e.get("linguaggio") == "python"
+        if (di_codice or e.get("kind") == "replica_python") and e.get("versione") == versione and e.get("replica"):
             return {"registrata": True, "report": [
                 {k: x.get(k) for k in ("nome_file", "fase", "quota", "scarto", "ok")} for x in e["replica"]]}
     return {"registrata": False,
@@ -377,8 +378,8 @@ def aggiorna(conn: psycopg.Connection, forza: bool = False) -> list[dict]:
 def elenco(conn: psycopg.Connection) -> list[dict]:
     """Per l'API: ogni modello con il suo ultimo giro (e l'ultimo buono, se l'ultimo è un errore)."""
     out = []
-    for mid, slug, ver, dal, rep, creato, tipo in conn.execute(
-            "SELECT id, slug, codice_versione, dal, replica, creato_il, tipo FROM modello ORDER BY slug, id"):
+    for mid, slug, ver, dal, creato, tipo in conn.execute(
+            "SELECT id, slug, codice_versione, dal, creato_il, tipo FROM modello ORDER BY slug, id").fetchall():
         ult = conn.execute(
             "SELECT id, fino, al, esito, errore, trade, punti, aperti, cambiati, commit_motore, creato_il "
             "FROM modello_giro WHERE modello_id = %s ORDER BY id DESC LIMIT 1", (mid,)).fetchone()
@@ -387,7 +388,8 @@ def elenco(conn: psycopg.Connection) -> list[dict]:
             "esito": ult[3], "errore": ult[4], "trade": ult[5], "punti": float(ult[6]), "aperti": ult[7],
             "cambiati": ult[8], "commit_motore": ult[9], "il": ult[10].isoformat()}
         buono = _ultimo_giro(conn, mid, solo_buoni=True)
-        out.append({"id": mid, "slug": slug, "tipo": tipo, "codice_versione": ver, "dal": dal.isoformat(), "replica": rep,
+        out.append({"id": mid, "slug": slug, "tipo": tipo, "codice_versione": ver, "dal": dal.isoformat(),
+                    "replica": replica(conn, slug, ver),      # di oggi: la colonna è quella di quando è nato
                     "creato_il": creato.isoformat(), "ultimo_giro": g, "ultimo_buono": buono and buono["id"]})
     return out
 
