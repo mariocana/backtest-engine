@@ -60,7 +60,7 @@ def _gira(st: dict, dal: dt.date, al: dt.date, inp: dict, molt: int = 1, con_fin
     all'ultima barra contano come trade della fase (s1, IS, OOS, x10, griglia, replica). Default: tolti."""
     serie = serie if serie is not None else _serie(st, dal, al)
     import dati
-    m, s = _monta(st, st["classe"], serie, dati.argomenti_extra(st), inp, molt, avvolgi)
+    m, s = _monta(st, st["classe"], serie, dati.argomenti_extra(st, al), inp, molt, avvolgi)
     tr = m.gira(dt.datetime.combine(dal, dt.time(0, 0)))
     tieni = con_fine or bool(getattr(st["classe"], "tieni_fine", False))
     return [t for t in tr if tieni or t.nome_out != "FINE"], s.p
@@ -222,7 +222,7 @@ def _troncamento(req: dict, st: dict, dal: dt.date, al: dt.date, pieno, n_trade:
         return _monta(st, classe, serie, extra, req["parametri"], avvolgi=lambda s: troncamento.Registro(s, fino))
 
     try:
-        extra = dati.argomenti_extra(st)
+        extra = dati.argomenti_extra(st, al)
     except BaseException as e:                       # noqa: BLE001
         return {"esito": "non verificabile", "tagli": 0, "date_tagli": [], "non_coincidono": 0,
                 "motivo": f"errore del test ({type(e).__name__})"}
@@ -297,7 +297,7 @@ def _ritardo(req: dict, st: dict, default: dict, cartella: Path) -> dict:
     normale = netti(trade)
     try:
         classe = getattr(_carica(req["codice"], cartella), m["classe"])
-        s = classe(*serie[1:], **req["parametri"], **dati.argomenti_extra(st))
+        s = classe(*serie[1:], **req["parametri"], **dati.argomenti_extra(st, al))
         motore = ritardo.MotoreRitardo(serie[0], s, punto=st["punto"], comm_lato=st["comm_lato"],
                                        tick=st.get("tick", 0.25), esci_a_chiusura=not st.get("notte", False),
                                        comm_pct=st.get("comm_pct", 0.0))

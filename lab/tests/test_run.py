@@ -478,3 +478,32 @@ def test_misura_con_lo_slippage_del_perimetro(lab):
     run.chiedi(lab, "prova_run", "misura", "agente")
     nq2 = run.esegui_prossima(lab, "test")["metriche"]
     assert nq2["slippage_tick_per_lato"] == 2 and nq2["media_per_trade"] == pytest.approx(senza["media_per_trade"] - 20)
+
+
+CON_SERIE = STRATEGIA.replace("def __init__(self, **inp):", "def __init__(self, extra=None, **inp):")
+
+
+def _scrivi_serie(dati, ultimo, eta=",14"):
+    (dati / "multicharts" / "NQ_cot.csv").write_text(
+        "date,time,asof,nc_long" + (",eta_max_giorni" if eta else "") + f"\n{ultimo},1430,{ultimo},7{eta}\n")
+
+
+def test_serie_in_piu_vecchia_ferma_la_run_e_si_vede(lab, dati):
+    _spec(lab, testo=CON_SERIE)
+    st.carica_codice(lab, "prova_run", "python", CON_SERIE, "prova.py",
+                     st.documento(lab, "prova_run", "spec")["versione"], "agente", MOTORE | {"extra": ["cot"]})
+    aiuti.meccanica(lab, "prova_run")
+    _scrivi_serie(dati, 20231201)                                 # la run s1 finisce il 30/01/2024
+    run.chiedi(lab, "prova_run", "s1", "agente")
+    f = run.esegui_prossima(lab)
+    assert f["stato"] == "errore" and "serie troppo vecchia" in f["errore"] and "NQ_cot.csv" in f["errore"]
+    _scrivi_serie(dati, 20240126)
+    run.chiedi(lab, "prova_run", "s1", "agente")
+    f = run.esegui_prossima(lab)
+    assert f["stato"] == "fatta", f["errore"]
+    assert [(x["nome"], x.get("eta_max_giorni")) for x in f["dati"]] == [("NQ_1min.csv", None), ("NQ_cot.csv", 14)]
+
+
+def test_una_serie_senza_eta_si_vede_nell_impronta(tmp_path, monkeypatch, dati):
+    _scrivi_serie(dati, 20200103, eta="")
+    assert dati_lake.prepara("NQ", ["cot"])[-1]["eta_max_giorni"] is None

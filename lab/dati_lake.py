@@ -20,6 +20,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import dati
+
 ENGINE = Path(__file__).resolve().parents[1]
 TIMEOUT_S = 600
 
@@ -131,5 +133,6 @@ def prepara(simbolo: str, extra=()) -> list[dict]:
             _scarica(url, nome, p)
         if not p.exists():
             raise ErroreDati(f"la strategia chiede {nome}, che non c'è")
-        out.append(_locale(p))
+        # l'età massima dichiarata dal datalake finisce nell'impronta: None = questa serie non è controllata (NQ_flip)
+        out.append(_locale(p) | {"eta_max_giorni": dati.eta_max(str(p))})
     return out

@@ -18,7 +18,7 @@ CSV recente nuovo non riscrive niente. La cache ha un tetto (DATI_CACHE_MAX_GB, 
 si tolgono i file di un CSV cambiato e, oltre il tetto, quelli usati da piu' tempo. Non puo' far fallire una run: un file
 sparito o rovinato si rifa', una scrittura che non riesce (disco pieno) si salta.
 """
-import csv, gc, hashlib, os, pickle, re, time, uuid, datetime as dt
+import csv, gc, hashlib, os, pickle, re, sys, time, uuid, datetime as dt
 
 DATI = os.environ.get('DATALAKE_DATA', os.path.join(
     os.path.dirname(os.path.dirname(os.path.abspath(__file__))), 'datalake', 'data'))
@@ -349,12 +349,27 @@ def barre(simbolo, tf, dal, al, ore=0, sessione=False):
             gc.enable()
 
 
+ETA_MAX = 'eta_max_giorni'          # colonna scritta da datalake (applications/serie_motore.py): non e' un dato
+
+
+def file_extra(simbolo, nome):
+    return os.path.join(DATI, 'multicharts', '%s_%s.csv' % (simbolo, nome))
+
+
+def eta_max(p):
+    """L'eta' massima dichiarata nel CSV di una serie (giorni), o None se il file non la porta (NQ_flip.csv)."""
+    with open(p, newline='') as f:
+        r = csv.reader(f)
+        testa, riga = next(r), next(r, None)
+    return int(riga[testa.index(ETA_MAX)]) if riga and ETA_MAX in testa else None
+
+
 def extra(simbolo, nome):
     """Serie in piu' accanto alle barre: <SIMBOLO>_<nome>.csv con colonne date, time (come le barre: Chicago,
     chiusura) e poi numeri. Ritorna {datetime di chiusura: {colonna: valore}}. La strategia che la usa la
     dichiara nel registro (extra=('<nome>',)), la riceve nel costruttore come extra={nome: serie} e legge solo i minuti
     fino a quello della barra corrente."""
-    p = os.path.join(DATI, 'multicharts', '%s_%s.csv' % (simbolo, nome))
+    p = file_extra(simbolo, nome)
     if not os.path.exists(p):
         raise SystemExit('mancano i dati: %s (DATALAKE_DATA=%s)' % (p, DATI))
     out = {}
@@ -364,15 +379,32 @@ def extra(simbolo, nome):
         for riga in r:
             d, hm = int(riga[0]), int(riga[1])
             t = dt.datetime(d // 10000, d // 100 % 100, d % 100, hm // 100, hm % 100)
-            out[t] = {c: float(v) for c, v in zip(colonne, riga[2:])}
+            out[t] = {c: float(v) for c, v in zip(colonne, riga[2:]) if c != ETA_MAX}
     return out
 
 
-def argomenti_extra(st):
+def argomenti_extra(st, al):
     """Gli argomenti in piu' per il costruttore della strategia: {} oppure {'extra': {nome: serie}}. La strategia non
-    legge file (il controllo del Lab non le lascia importare dati): la serie gliela passa chi la costruisce."""
+    legge file (il controllo del Lab non le lascia importare dati): la serie gliela passa chi la costruisce.
+
+    al: l'ultimo giorno del periodo chiesto. Se la serie finisce piu' di eta_max_giorni prima, la run si ferma: la
+    strategia leggerebbe in silenzio un valore vecchio. Un file che continua dopo `al` passa, anche se ha buchi prima
+    (i ritardi veri, come ION). Un file senza la colonna dell'eta' non si controlla, e lo si dice."""
     nomi = st.get('extra') or ()
-    return {'extra': {n: extra(st['simbolo'], n) for n in nomi}} if nomi else {}
+    out = {}
+    for n in nomi:
+        serie = out[n] = extra(st['simbolo'], n)
+        limite = eta_max(file_extra(st['simbolo'], n))
+        nome = '%s_%s.csv' % (st['simbolo'], n)
+        if limite is None:
+            print('%s: nessuna eta\' massima dichiarata, eta\' del dato non controllata' % nome, file=sys.stderr)
+            continue
+        ultimo = max(serie).date()
+        if (al - ultimo).days > limite:
+            raise SystemExit('serie troppo vecchia: l\'ultimo dato di %s e\' del %s, il periodo chiesto finisce il %s '
+                             '(massimo %d giorni). Aggiorna la sorgente dalla scheda Raccolta di datalake.'
+                             % (nome, ultimo, al, limite))
+    return {'extra': out} if nomi else {}
 
 
 def ultimo_giorno(simbolo):

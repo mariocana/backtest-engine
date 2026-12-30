@@ -84,10 +84,10 @@ def controlla_troncamento(nome, dal, al, inp):
                       tick=st.get('tick', 0.25), esci_a_chiusura=not st.get('notte', False)), reg
 
     inizio = dt.datetime.combine(dal, dt.time(0, 0))
-    motore, pieno = monta(carica_serie(), dati.argomenti_extra(st), None)
+    motore, pieno = monta(carica_serie(), dati.argomenti_extra(st, al), None)
     tieni = bool(getattr(st['classe'], 'tieni_fine', False))
     trade = [t for t in motore.gira(inizio) if tieni or t.nome_out != 'FINE']
-    return trade, troncamento.verifica(pieno, len(trade), carica_serie, dati.argomenti_extra(st), monta, inizio)
+    return trade, troncamento.verifica(pieno, len(trade), carica_serie, dati.argomenti_extra(st, al), monta, inizio)
 
 
 def stampa(m):
