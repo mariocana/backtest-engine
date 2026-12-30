@@ -199,6 +199,11 @@ def test_il_processo_della_strategia_non_ha_segreti(monkeypatch, tmp_path):
     assert env["DATALAKE_DATA"] == str(tmp_path)
 
 
+def test_il_tetto_della_cache_arriva_al_processo(monkeypatch, tmp_path):
+    monkeypatch.setenv("DATI_CACHE_MAX_GB", "3")
+    assert run.ambiente(tmp_path)["DATI_CACHE_MAX_GB"] == "3"
+
+
 def test_datalake_via_http(tmp_path, monkeypatch):
     """HEAD per l'ETag, GET solo se cambia; un file che sparisce su datalake sparisce dalla cache."""
     sorgente = tmp_path / "sorgente"

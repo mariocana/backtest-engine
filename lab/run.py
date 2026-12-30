@@ -387,6 +387,8 @@ def ambiente(dati_dir: Path) -> dict:
     """L'ambiente del processo della strategia: niente segreti."""
     env = {"PATH": os.environ.get("PATH", "/usr/bin:/bin"), "PYTHONPATH": str(ENGINE),
            "DATALAKE_DATA": str(dati_dir), "LANG": "C.UTF-8", "PYTHONDONTWRITEBYTECODE": "1"}
+    if os.environ.get("DATI_CACHE_MAX_GB"):          # il tetto della cache dei minuti (dati.py)
+        env["DATI_CACHE_MAX_GB"] = os.environ["DATI_CACHE_MAX_GB"]
     return env
 
 

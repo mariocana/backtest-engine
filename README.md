@@ -80,7 +80,7 @@ python3 backtest-engine/lab/cliente.py --ruolo mario giudica <slug> <fase> <repo
 
 | file | cosa |
 |---|---|
-| `dati.py` | CSV da 1 minuto → barre con le barre da 1 minuto dentro, cache |
+| `dati.py` | CSV da 1 minuto → barre con le barre da 1 minuto dentro; in cache solo i minuti dello storico, per anno, con un tetto (`DATI_CACHE_MAX_GB`, default 10) |
 | `motore.py` | ordini, fill, trade (P&L in punti, escursioni), contesto con i nomi di EasyLanguage |
 | `strategie/` | una strategia per file, registrata in `strategie/__init__.py` |
 | `mc_report.py` | List of Trades di un report MC |
